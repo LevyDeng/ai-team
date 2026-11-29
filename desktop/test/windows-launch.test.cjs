@@ -1,4 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events'),path=require('node:path');
+const { readFileSync } = require('node:fs');
+const { createRequire } = require('node:module');
 const {quote,launchDetails,configureWindowsLaunch}=require('../windows-launch.cjs');
 test('Classic and workbench taskbar launches explicitly select different application entries and identities',()=>{
   const root=path.resolve('Fixture Project'),executable=path.join(root,'electron.exe');
@@ -25,4 +27,14 @@ test('Windows argument quoting preserves spaces, quotation marks and trailing ba
   assert.equal(quote('C:\\Program Files\\ai-team\\main.cjs'),'"C:\\Program Files\\ai-team\\main.cjs"');
   assert.equal(quote('a"b'),'"a\\"b"');assert.equal(quote('C:\\fixture\\'),'"C:\\fixture\\\\"');
   assert.throws(()=>quote('bad\rargument'),/Invalid/);assert.throws(()=>quote('bad\0argument'),/Invalid/);
+});
+
+test('Workbench entry point resolves its relative imports', () => {
+  const entry = path.join(__dirname, '..', 'workbench', 'main.cjs');
+  const requireFromEntry = createRequire(entry);
+  const source = readFileSync(entry, 'utf8');
+  const relativeImports = source.matchAll(/\brequire\(\s*(['"])(\.\.?\/[^'"]+)\1\s*\)/g);
+  for (const [, , request] of relativeImports) {
+    assert.doesNotThrow(() => requireFromEntry.resolve(request), request);
+  }
 });
