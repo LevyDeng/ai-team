@@ -265,7 +265,7 @@ class DirectoryAccess {
   }
 }
 
-async function createDirectoryAccessBridge(access) {
+async function createDirectoryAccessBridge(access, commands) {
   const token = randomBytes(32).toString('hex');
   const authorization = Buffer.from('Bearer ' + token);
   const server = http.createServer(async (request, response) => {
@@ -285,13 +285,14 @@ async function createDirectoryAccessBridge(access) {
         chunks.push(chunk);
       }
       const { principal, name, args } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const handler = commands?.handles(name) ? commands : access;
       if (typeof principal !== 'string' || principal.length > 128 ||
-          !['RequestDirectoryAccess', 'CheckDirectoryAccess', 'ReadProjectFiles', 'WriteProjectFile'].includes(name) ||
+          (handler === access && !['RequestDirectoryAccess', 'CheckDirectoryAccess', 'ReadProjectFiles', 'WriteProjectFile'].includes(name)) ||
           !args || typeof args !== 'object' || Array.isArray(args)) return reply(400, {});
-      return reply(200, { value: access.call(principal, name, args) });
+      return reply(200, { value: handler.call(principal, name, args) });
     } catch (error) {
       return reply(200, { error: error.code || error instanceof SyntaxError || error instanceof TypeError
-        ? '无法处理文件请求，请检查路径、文本编码和文件状态。' : error.message });
+        ? '无法处理远程 MCP 请求，请检查参数和本机状态。' : error.message });
     }
   });
   await new Promise((resolve, reject) => {
@@ -300,9 +301,10 @@ async function createDirectoryAccessBridge(access) {
   });
   return { token, url: 'http://127.0.0.1:' + server.address().port + '/rpc', close() {
     access.close();
+    commands?.close();
     server.close();
     server.closeAllConnections();
   } };
 }
 
-module.exports = { DirectoryAccess, createDirectoryAccessBridge };
+module.exports = { DirectoryAccess, createDirectoryAccessBridge, validateDirectory, directoryStillExists, permittedName, inspect, sameFile };

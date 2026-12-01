@@ -1,4 +1,5 @@
 const http = require('node:http');
+const net = require('node:net');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,7 +35,30 @@ const directoryTools = [
       revision: { type: 'string', description: 'Revision from ReadProjectFiles, or "create" when creating a file.' } },
     ['requestId', 'path', 'content', 'revision'], false),
 ];
-const directoryToolNames = new Set(directoryTools.map(tool => tool.name));
+const commandGrantProperty = { type: 'string', description: 'Authorization ID returned by RequestProjectCommands.' };
+const commandTools = [
+  directoryTool('RequestProjectCommands', 'Request one local approval for up to six exact project commands. Choose Node.js or Python and provide the program and each argument separately. Commands run offline in a fresh Linux Docker copy, with no write-back to Windows. After the user approves on their PC, call CheckProjectCommands and reuse the returned authorization ID for the approved commands.',
+    {
+      directory: { type: 'string', description: 'Absolute path to the Windows project directory.' },
+      runtime: { type: 'string', enum: ['node', 'python'], description: 'Use node for node/npm or python for python/python3.' },
+      commands: { type: 'array', minItems: 1, maxItems: 6, items: {
+        type: 'object', properties: {
+          program: { type: 'string', enum: ['node', 'npm', 'python', 'python3'] },
+          args: { type: 'array', items: { type: 'string' }, description: 'Exact argument strings, with no shell quoting.' },
+        }, required: ['program', 'args'], additionalProperties: false,
+      } },
+      reason: { type: 'string', maxLength: 500 },
+    }, ['directory', 'runtime', 'commands', 'reason'], false),
+  directoryTool('CheckProjectCommands', 'Check the status of a local project command approval. The command list is numbered from 1.',
+    { commandGrantId: commandGrantProperty }, ['commandGrantId'], true),
+  directoryTool('RunProjectCommand', 'Run one of the exact project commands listed in an approved command authorization. Reuse the same authorization ID and command number on later runs. Call GetProjectCommandResult with the returned run ID to retrieve the output.',
+    { commandGrantId: commandGrantProperty, commandNumber: { type: 'integer', minimum: 1, maximum: 6 } },
+    ['commandGrantId', 'commandNumber'], false),
+  directoryTool('GetProjectCommandResult', 'Get the status, exit code, and bounded output of a project command run. If it is still running, wait before checking again.',
+    { commandGrantId: commandGrantProperty, runId: { type: 'string' } }, ['commandGrantId', 'runId'], true),
+];
+const reservedToolNames = new Set([...directoryTools, ...commandTools].map(tool => tool.name));
+const commandToolNames = new Set(commandTools.map(tool => tool.name));
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -178,6 +202,23 @@ function jsonResponse(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+function renderPhoneOfflineHtml() {
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 小队 · 暂时离线</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f5; color: #1d2420; margin: 0; padding: 24px; display: grid; place-items: center; min-height: 100vh; }
+  .card { background: #fff; border: 1px solid #d9e2dc; border-radius: 16px; max-width: 420px; width: 100%; padding: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.06); }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  p { font-size: 14px; line-height: 1.65; color: #4f5d55; margin: 0 0 16px; }
+  button { width: 100%; padding: 11px; border: 0; border-radius: 10px; background: #17a74e; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+</style></head><body><main class="card">
+<h1>电脑端 AI 小队当前离线</h1>
+<p>无法连接到本机 AI 小队手机桥接通道。请确认电脑已开机、AI 小队已运行，且已在「手机连接」中开启公网远程访问并保持 MCP 隧道在线。</p>
+<button type="button" onclick="location.reload()">重新连接</button>
+</main></body></html>`;
+}
+
 function loadState(stateFile) {
   if (!stateFile || !fs.existsSync(stateFile)) {
     return { clients: {}, refreshTokens: {}, accessTokens: {} };
@@ -225,7 +266,7 @@ function saveState(stateFile, state) {
 }
 
 function createGatewayServer(options) {
-  const issuer = String(options.issuer || 'https://mcp.ptrees.org').replace(/\/$/, '');
+  const issuer = String(options.issuer || 'https://mcp.example.com').replace(/\/$/, '');
   const resourceUrl = String(options.resourceUrl || `${issuer}/mcp`);
   const allowedTools = new Set(
     (Array.isArray(options.allowedTools) ? options.allowedTools : String(options.allowedTools || 'ControlStatus,DisplayInventory,Screenshot,Snapshot').split(','))
@@ -234,7 +275,16 @@ function createGatewayServer(options) {
   );
   const authPasswordHash = String(options.authPasswordHash || '');
   const directoryAccessEnabled = Boolean(options.directoryAccessEnabled);
+  const projectCommandsEnabled = directoryAccessEnabled && Boolean(options.projectCommandsEnabled);
+  const phoneBridgeEnabled = options.phoneBridgeEnabled !== false;
+  const localTools = [
+    ...(directoryAccessEnabled ? directoryTools : []),
+    ...(projectCommandsEnabled ? commandTools : []),
+  ];
+  const localToolNames = new Set(localTools.map(tool => tool.name));
   if (directoryAccessEnabled) allowedTools.delete('FileSystem');
+  if (projectCommandsEnabled) allowedTools.delete('PowerShell');
+  for (const name of reservedToolNames) allowedTools.delete(name);
   const staticClientId = String(options.staticClientId || '');
   const staticClientSecretHash = String(options.staticClientSecretHash || '');
   const stateFile = options.stateFile || '';
@@ -282,6 +332,101 @@ function createGatewayServer(options) {
     return { url, secret };
   }
 
+  function resolvePhoneBridge() {
+    const fileEnv = parseDotEnvFile(tunnelEnvFile);
+    const raw = (fileEnv.PHONE_BRIDGE_URL || options.phoneBridgeUrl || '').trim();
+    const match = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(raw);
+    if (!match) return null;
+    const port = Number(match[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { url: raw, port };
+  }
+
+  function sendPhoneOffline(req, res) {
+    const wantsHtml = String(req.headers.accept || '').includes('text/html') && !String(req.url || '').includes('/api/');
+    if (wantsHtml) {
+      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(renderPhoneOfflineHtml());
+      return;
+    }
+    jsonResponse(res, 503, { ok: false, error: '电脑端 AI 小队未开启公网手机访问或 MCP 隧道未连接。' });
+  }
+
+  function proxyPhoneHttp(req, res, url, bridge) {
+    const upstreamPath = (url.pathname.slice(4) || '/') + url.search;
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const lower = k.toLowerCase();
+      if (['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade'].includes(lower)) continue;
+      if (v !== undefined) headers[k] = v;
+    }
+    headers.host = `127.0.0.1:${bridge.port}`;
+    headers['x-forwarded-prefix'] = '/app';
+    headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || (issuer.startsWith('https:') ? 'https' : 'http');
+    headers['x-real-ip'] = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+
+    const proxyReq = http.request({
+      hostname: '127.0.0.1',
+      port: bridge.port,
+      path: upstreamPath,
+      method: req.method,
+      headers,
+    }, proxyRes => {
+      if (!res.headersSent) {
+        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      }
+      proxyRes.pipe(res);
+    });
+    proxyReq.on('error', () => {
+      if (!res.headersSent) sendPhoneOffline(req, res);
+      else res.destroy();
+    });
+    req.on('aborted', () => proxyReq.destroy());
+    req.pipe(proxyReq);
+  }
+
+  function proxyPhoneUpgrade(req, socket, head) {
+    let url;
+    try { url = new URL(req.url || '/', issuer); }
+    catch { socket.destroy(); return; }
+    if (!phoneBridgeEnabled || !url.pathname.startsWith('/app/')) {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const bridge = resolvePhoneBridge();
+    if (!bridge) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const upstreamPath = (url.pathname.slice(4) || '/') + url.search;
+    const upstream = net.connect({ host: '127.0.0.1', port: bridge.port }, () => {
+      const lines = [`GET ${upstreamPath} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        const name = req.rawHeaders[i];
+        const value = req.rawHeaders[i + 1];
+        const lower = name.toLowerCase();
+        if (['host', 'x-forwarded-prefix', 'x-forwarded-proto', 'x-real-ip'].includes(lower)) continue;
+        lines.push(`${name}: ${value}`);
+      }
+      lines.push(`Host: 127.0.0.1:${bridge.port}`);
+      lines.push('X-Forwarded-Prefix: /app');
+      lines.push(`X-Forwarded-Proto: ${req.headers['x-forwarded-proto'] || (issuer.startsWith('https:') ? 'https' : 'http')}`);
+      lines.push(`X-Real-IP: ${String(req.headers['x-real-ip'] || req.socket.remoteAddress || '').replace(/^::ffff:/, '')}`);
+      upstream.write(lines.join('\r\n') + '\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    });
+    upstream.on('error', () => {
+      try { socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); } catch {}
+      socket.destroy();
+    });
+    socket.on('error', () => upstream.destroy());
+    socket.on('close', () => upstream.destroy());
+    upstream.on('close', () => socket.destroy());
+  }
+
   function authenticateBearer(req) {
     const auth = req.headers.authorization || '';
     if (!auth.startsWith('Bearer ')) return null;
@@ -320,7 +465,7 @@ function createGatewayServer(options) {
   }
 
   function renderAuthorizeForm({ clientId, redirectUri, scope, stateParam, codeChallenge, codeChallengeMethod, resource, csrf, errorText = '' }) {
-    const toolsText = [...allowedTools, ...(directoryAccessEnabled ? directoryToolNames : [])].join(', ') || '（无）';
+    const toolsText = [...allowedTools, ...localToolNames].join(', ') || '（无）';
     return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AI 小队 · 远程 MCP 授权</title>
@@ -336,7 +481,7 @@ function createGatewayServer(options) {
   .err { color: #b83232; background: #fdf2f2; border: 1px solid #f5c2c2; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 10px 0; }
 </style></head><body><main class="card">
 <h1>授权访问 AI 小队远程 MCP</h1>
-<p>以下外部应用请求接入你的 Windows-MCP 工具网关，请输入网关授权密码以确认。${directoryAccessEnabled ? '项目目录权限需要在 AI 小队本机另行批准。' : ''}</p>
+<p>以下外部应用请求接入你的 Windows-MCP 工具网关，请输入网关授权密码以确认。${projectCommandsEnabled ? '项目目录和命令权限分别在 AI 小队本机批准。' : directoryAccessEnabled ? '项目目录权限需要在 AI 小队本机另行批准。' : ''}</p>
 <div class="meta">
   <div><strong>客户端 ID：</strong>${escapeHtml(clientId)}</div>
   <div><strong>回调地址：</strong>${escapeHtml(redirectUri)}</div>
@@ -379,7 +524,8 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
     const env = parseDotEnvFile(tunnelEnvFile);
     const url = env.DIRECTORY_ACCESS_URL || '';
     const token = env.DIRECTORY_ACCESS_TOKEN || '';
-    return /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/rpc$/.test(url) && /^[a-f0-9]{64}$/.test(token) ? { url, token } : null;
+    return /^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/rpc$/.test(url) && /^[a-f0-9]{64}$/.test(token)
+      ? { url, token, commands: env.PROJECT_COMMANDS_CONFIGURED === '1' } : null;
   }
 
   async function callDirectoryTool(msg, oauthToken) {
@@ -391,8 +537,11 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
       },
     });
     const offline = '本机目录权限通道未连接。请保持 AI 小队开启，并在对应位置启动 MCP 隧道和远端配置同步。';
-    if (!branch) return result(null, offline);
     const { name, arguments: args = {} } = msg.params;
+    if (commandToolNames.has(name) && !branch?.commands) {
+      return result(null, '本机命令权限通道尚未就绪。请更新 AI 小队后重新连接 MCP 隧道，并保持远端配置同步开启。');
+    }
+    if (!branch) return result(null, offline);
     try {
       const response = await fetchImpl(branch.url, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
@@ -415,7 +564,7 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
     for (const msg of messages) {
       if (msg?.method === 'tools/call') {
         const toolName = msg.params?.name;
-        if (directoryAccessEnabled && directoryToolNames.has(toolName)) {
+        if (localToolNames.has(toolName)) {
           if (msg.id !== undefined) responses.set(msg.id, await callDirectoryTool(msg, oauthToken));
           continue;
         }
@@ -480,8 +629,7 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
           if (reply && listRequestIds.has(reply.id) && Array.isArray(reply.result?.tools)) {
             reply.result = {
               ...reply.result,
-              tools: [...reply.result.tools.filter(tool => allowedTools.has(tool?.name) && !directoryToolNames.has(tool?.name)),
-                ...(directoryAccessEnabled ? directoryTools : [])],
+              tools: [...reply.result.tools.filter(tool => allowedTools.has(tool?.name)), ...localTools],
             };
           }
           if (reply && reply.id !== undefined) responses.set(reply.id, reply);
@@ -495,11 +643,24 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
       .filter(Boolean);
   }
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       pruneExpired();
       const url = new URL(req.url || '/', issuer);
       const pathname = url.pathname;
+
+      if (phoneBridgeEnabled && pathname === '/app') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('<!doctype html><meta charset="utf-8"><script>location.replace("/app/workbench/" + location.search + location.hash);</script>');
+        return;
+      }
+
+      if (phoneBridgeEnabled && pathname.startsWith('/app/')) {
+        const bridge = resolvePhoneBridge();
+        if (!bridge) return sendPhoneOffline(req, res);
+        proxyPhoneHttp(req, res, url, bridge);
+        return;
+      }
 
       if (req.method === 'GET' && pathname === '/healthz') {
         const upstream = resolveUpstream();
@@ -510,6 +671,14 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
           ...(directoryAccessEnabled ? {
             directoryAccessEnabled: true,
             directoryAccessConfigured: Boolean(resolveDirectoryBridge()),
+          } : {}),
+          ...(projectCommandsEnabled ? {
+            projectCommandsEnabled: true,
+            projectCommandsConfigured: Boolean(resolveDirectoryBridge()?.commands),
+          } : {}),
+          ...(phoneBridgeEnabled ? {
+            phoneBridgeEnabled: true,
+            phoneBridgeConfigured: Boolean(resolvePhoneBridge()),
           } : {}),
         });
       }
@@ -750,16 +919,21 @@ ${errorText ? `<div class="err">${escapeHtml(errorText)}</div>` : ''}
       jsonResponse(res, status, { error: 'server_error', error_description: error?.message || 'Internal error' });
     }
   });
+
+  server.on('upgrade', proxyPhoneUpgrade);
+  return server;
 }
 
 if (require.main === module) {
   const host = process.env.LISTEN_HOST || '127.0.0.1';
   const port = Number(process.env.LISTEN_PORT || 18080);
   const server = createGatewayServer({
-    issuer: process.env.ISSUER || 'https://mcp.ptrees.org',
+    issuer: process.env.ISSUER || 'https://mcp.example.com',
     resourceUrl: process.env.RESOURCE_URL,
     allowedTools: process.env.ALLOWED_TOOLS,
     directoryAccessEnabled: process.env.DIRECTORY_ACCESS_ENABLED === '1',
+    projectCommandsEnabled: process.env.PROJECT_COMMANDS_ENABLED === '1',
+    phoneBridgeEnabled: process.env.PHONE_BRIDGE_ENABLED !== '0',
     authPasswordHash: process.env.AUTH_PASSWORD_HASH,
     staticClientId: process.env.STATIC_CLIENT_ID,
     staticClientSecretHash: process.env.STATIC_CLIENT_SECRET_HASH,
@@ -767,6 +941,7 @@ if (require.main === module) {
     tunnelEnvFile: process.env.TUNNEL_ENV_FILE || '/run/windows-mcp/tunnel.env',
     upstreamUrl: process.env.WINDOWS_MCP_URL,
     upstreamSecret: process.env.WINDOWS_MCP_SECRET,
+    phoneBridgeUrl: process.env.PHONE_BRIDGE_URL,
   });
   server.listen(port, host, () => {
     console.log(`MCP OAuth gateway listening on http://${host}:${port}`);

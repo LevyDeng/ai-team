@@ -14,7 +14,8 @@ function launchDetails({root,executable,classic=false,packaged=false}){
 }
 function configureWindowsLaunch(app,{root,classic=false,disabled=false,platform=process.platform,executable=process.execPath}){
   const details=launchDetails({root,classic,executable,packaged:app.isPackaged});
-  app.setName('AI 小队');app.setAppUserModelId(details.appId);
+  app.setName('AI 小队');
+  if(platform==='win32'&&typeof app.setAppUserModelId==='function')app.setAppUserModelId(details.appId);
   if(platform==='win32'&&!disabled)app.on('browser-window-created',(_event,window)=>window.setAppDetails(details.window));
   return details;
 }

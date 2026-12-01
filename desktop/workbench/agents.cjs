@@ -82,7 +82,7 @@ function argumentsFor(role,session) {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...(session?[session.resumed?'--resume':'--session-id',session.id]:['--no-session-persistence']), '--permission-mode', mode];
     if (role.model) args.push('--model', role.model);
     if (role.effort) args.push('--effort', role.effort);
-    if (role.workflowRouting) args.push('--max-turns', '1');
+    if (role.workflowRouting && !session) args.push('--max-turns', '1');
     return args;
   }
   const args = ['run', '--standalone', '--format', 'json'];
@@ -168,6 +168,8 @@ class Agents {
       ? await sharedTaskArgs(executable, env, project.directories.find(d => d.locationId === 'local').path, {inheritTools:usesDesktopTools(role)}) : [];
     let bridge;
     if (role.provider !== 'native') {
+      // The CLI only calls the local bridge. Explicit loopback exclusions work with Windows proxy discovery.
+      if (env.NO_PROXY === '*') env.NO_PROXY = env.no_proxy = 'localhost,127.0.0.1,::1';
       const settings = { ...defaults[role.provider], ...(role.baseUrl ? { baseUrl: role.baseUrl } : {}), model: role.model, id: role.provider };
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
       const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key) throw new Error('Save an API key for this role first.');
@@ -214,7 +216,7 @@ class Agents {
       const entries = Object.fromEntries(Object.entries(mcp).map(([name, config]) => [name, config.command ? { type: 'local', command: [config.command, ...config.args], environment: config.env, enabled: true } : { type: 'remote', url: config.url, headers: { Authorization: config.headers.Authorization.replace(/\$\{([^}]+)\}/g, (_m, key) => env[key]) }, enabled: true }]));
       env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ mcp: entries });
     }
-    if(role.moderatorTask&&role.engine==='claude'){
+    if((role.moderatorTask||role.workflowRouting)&&role.engine==='claude'){
       extra.push('--strict-mcp-config','--tools','','--settings','{"disableAllHooks":true}');if(!Object.keys(mcp).length)extra.push('--mcp-config','{"mcpServers":{}}');
     }
     return { executable, env, bridge, tools, extra, ...(shared?{desktopToolPolicy:usesDesktopTools(role)?'inherit':'isolated'}:{}) };
@@ -228,11 +230,19 @@ class Agents {
     if (!directory) throw new Error(formatMissingProjectDirectories(project, [role], () => location.name || location.id));
     let nativeSession;
     if(!moderation&&!summary&&!context.workflowContextRunId){let executable='';if(location.type==='local')try{executable=findExecutable(role);}catch{}nativeSession=require('./native-sessions.cjs').plan({store:this.store,chatId,role,project,location,directory,executable,desktopHome:usesDesktopLogin(role)?this.desktopHome():'',env:location.type==='local'?this.environment(role):{},apiKey:role.provider!=='native'?this.vault.get('api:'+role.id)||'':'',relayReplies:context.relayReplies});}
-    const makeTransfer=()=>{if(moderation)return {prompt:moderation.prompt,history:moderation.history};const base={...this.store.get('chats',chatId),...context};const value=require('./chat-context.cjs').prepare(role,project,nativeSession?nativeSession.context(base):base,summary,buildPrompt);if(nativeSession?.resumed)value.prompt+='\n\n'+nativeSession.instructions();return value;};
+    const makeTransfer = () => {
+      if (moderation) return { prompt: moderation.prompt, history: moderation.history };
+      const base = { ...this.store.get('chats', chatId), ...context };
+      const chat = nativeSession ? nativeSession.context(base) : base;
+      const value = require('./chat-context.cjs').prepare(role, project, chat, summary, context.promptBuilder || buildPrompt);
+      if (nativeSession?.resumed) value.prompt += '\n\n' + nativeSession.instructions(context.continuationInstruction);
+      return value;
+    };
     let transfer=makeTransfer(),prompt=transfer.prompt;
     const jobId = crypto.randomUUID(); const runHome = path.join(this.store.directory, 'jobs', jobId); fs.mkdirSync(runHome, { recursive: true });
     const diagnostics=role.engine==='codex'&&!detached?require('./codex-diagnostics.cjs').create(this.store.directory,{traceId:jobId,chatId,roleId:role.id,provider:role.provider||'native',model:role.model,effort:role.effort,locationType:location.type,callKind:moderation?'moderator':summary?'summary':'chat'}):undefined;
     const fields = { kind: 'assistant', roleId: role.id, roleName: role.name, model: role.model, effort: role.effort,permission:role.permission||'workspace-write', locationId: role.locationId, text: '', status: 'running' };
+    if (context.replyMessageId) fields.id = context.replyMessageId;
     if (context.workflowContextRunId) Object.assign(fields, {workflowRunId:context.workflowContextRunId,
       workflowTitle:context.workflowTitle, workflowPath:context.workflowPath, workflowAttemptId:context.workflowAttemptId});
     const message = detached ? fields : this.store.message(chatId, fields);
@@ -395,7 +405,7 @@ class Agents {
         }
         const remoteCommand=launchSession=>{
         const command = [role.executable || role.engine, ...argumentsFor(role,launchSession)];
-        if(moderation&&role.engine==='claude'){command.push('--strict-mcp-config','--tools','','--settings','{"disableAllHooks":true}');if(!transfer.history)command.push('--mcp-config','{"mcpServers":{}}');}
+        if((moderation||role.workflowRouting)&&role.engine==='claude'){command.push('--strict-mcp-config','--tools','','--settings','{"disableAllHooks":true}');if(!transfer.history)command.push('--mcp-config','{"mcpServers":{}}');}
         if (location.managed && role.workflowRouting) {
           // The managed launchers supply Windows MCP independently of the workspace tools.
           if (role.engine === 'claude') command.push('--disallowedTools', 'mcp__windows-mcp__*');

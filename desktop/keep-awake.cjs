@@ -6,19 +6,20 @@ class KeepAwake {
   constructor(root, { enabled, disabled = false, changed, log }) {
     this.root = root;
     this.enabled = enabled;
-    this.available = process.platform === 'win32' && !disabled;
+    this.usesHelper = process.platform === 'win32';
+    this.available = (process.platform === 'win32' || process.platform === 'darwin') && !disabled;
     this.changed = changed;
     this.log = log;
     this.blocker = null;
     this.helper = null;
-    this.ready = false;
+    this.ready = !this.usesHelper;
     this.locked = false;
     this.suspended = false;
     this.closed = false;
     this.error = '';
   }
   snapshot() {
-    return { enabled: this.enabled, available: this.available, active: this.blocker !== null && this.ready, starting: Boolean(this.helper && !this.ready && !this.error), locked: this.locked, suspended: this.suspended, error: this.error };
+    return { enabled: this.enabled, available: this.available, active: this.blocker !== null && (!this.usesHelper || this.ready), starting: Boolean(this.usesHelper && this.helper && !this.ready && !this.error), locked: this.locked, suspended: this.suspended, error: this.error };
   }
   start() {
     powerMonitor.on('lock-screen', () => { this.locked = true; this.update(); });
@@ -37,7 +38,7 @@ class KeepAwake {
     if (this.closed) return;
     const active = this.available && this.enabled && !this.locked && !this.suspended && !this.error;
     if (!active) this.stopHelper();
-    if (active && !this.helper) this.startHelper();
+    if (this.usesHelper && active && !this.helper) this.startHelper();
     if (active && this.blocker === null) {
       try { this.blocker = powerSaveBlocker.start('prevent-display-sleep'); }
       catch (error) { this.error = error.message; this.stopHelper(); this.log(`Keep-awake failed: ${error.message}`); }
@@ -86,7 +87,7 @@ class KeepAwake {
   stopHelper() {
     const helper = this.helper;
     this.helper = null;
-    this.ready = false;
+    this.ready = !this.usesHelper;
     if (!helper) return;
     helper.stdin.end();
     const timer = setTimeout(() => { if (helper.exitCode === null) helper.kill(); }, 1500);

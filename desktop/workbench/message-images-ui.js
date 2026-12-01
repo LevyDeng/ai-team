@@ -5,6 +5,7 @@
   const status = document.getElementById('message-image-status');
   const size = document.getElementById('message-image-size');
   const originalButton = document.getElementById('message-image-open');
+  const quoteButton = document.getElementById('message-image-quote');
   const imageData = /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/;
   let previewRequest = 0;
 
@@ -21,6 +22,7 @@
     previewRequest++;
     image.removeAttribute('src');
     originalButton.onclick = null;
+    if (quoteButton) quoteButton.onclick = null;
   });
 
   async function showPreview(file, { load, open }) {
@@ -34,6 +36,18 @@
     image.src = file.thumbnail;
     status.textContent = '正在加载原图…';
     originalButton.disabled = true;
+    if (quoteButton) {
+      quoteButton.disabled = false;
+      quoteButton.onclick = async () => {
+        quoteButton.disabled = true;
+        try {
+          await root.deskChatRef?.quoteFile({ path: file.path || reference, reference: file.reference || file.sourcePath || file.path, name });
+          if (viewer.open) viewer.close();
+        } finally {
+          if (current()) quoteButton.disabled = false;
+        }
+      };
+    }
     if (!viewer.open) viewer.showModal();
     toggleSize(false);
 
@@ -68,6 +82,17 @@
         if (current()) originalButton.disabled = false;
       }
     };
+    if (quoteButton) {
+      quoteButton.onclick = async () => {
+        quoteButton.disabled = true;
+        try {
+          await root.deskChatRef?.quoteFile({ path: original?.path || file.path || reference, reference: file.reference || file.sourcePath || file.path, name });
+          if (viewer.open) viewer.close();
+        } finally {
+          if (current()) quoteButton.disabled = false;
+        }
+      };
+    }
   }
 
   const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);entry.target._load?.();}},{root:document.getElementById('messages'),rootMargin:'400px'}):null;
@@ -95,7 +120,12 @@
           else view.textContent='预览不可用，原始路径已保留';
           view.onclick=()=>Promise.resolve(hasPreview ? preview(file) : open(file.reference||file.path)).catch(error);
           const caption=document.createElement('figcaption');const name=document.createElement('span');name.textContent=file.name+(file.width?' · '+file.width+'×'+file.height:'');name.title=file.path;caption.append(name);
-          for(const [label,action]of [['打开原图',()=>open(file.reference||file.path)],['复制路径',()=>copy(file.path)]]){const button=document.createElement('button');button.type='button';button.className='quiet';button.textContent=label;button.onclick=()=>Promise.resolve(action()).catch(error);caption.append(button);}
+          const actions=[
+            ['引用',()=>root.deskChatRef?.quoteFile({path:file.path,reference:file.reference||file.sourcePath||file.path,name:file.name,chatId,messageId:message.id})],
+            ['打开原图',()=>open(file.reference||file.path)],
+            ['复制路径',()=>copy(file.path)],
+          ];
+          for(const [label,action]of actions){const button=document.createElement('button');button.type='button';button.className='quiet';button.textContent=label;button.onclick=()=>Promise.resolve(action()).catch(error);caption.append(button);}
           figure.append(view,caption);if(file.warning){const original=document.createElement('code');original.className='message-image-original-path';original.textContent=file.path;figure.append(original);}host.append(figure);
         }
         layout?.(follow);

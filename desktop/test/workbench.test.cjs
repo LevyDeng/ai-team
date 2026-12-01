@@ -43,6 +43,24 @@ test('Role credentials never enter the public workspace; native and API compatib
   assert.throws(()=>store.saveLocation({id:'local'}),/cannot be edited/);
   assert.throws(()=>store.saveLocation({name:'Remote',host:'example.test',username:'test',port:22,os:'linux',control:'windows-mcp'}),/Windows desktop/);
 });
+test('Cloning a role copies its saved options without joining its chats and projects', t => {
+  const { store, directory, project, role } = fixture(t);
+  const source = store.saveRole({ ...role, engine: 'custom-acp', executable: 'fixture', acpArgs: ['serve'], acpEnv: { MODE: 'fixture' } });
+  const chat = store.createChat({ projectId: project.id, roleIds: [source.id] });
+  const copy = store.cloneRole(source.id);
+  const second = store.cloneRole(source.id);
+  assert.notEqual(copy.id, source.id);
+  assert.notEqual(copy.name, source.name);
+  assert.notEqual(second.name, copy.name);
+  assert.deepEqual(copy.acpArgs, source.acpArgs);
+  assert.notStrictEqual(copy.acpEnv, source.acpEnv);
+  assert.deepEqual(chat.roleIds, [source.id]);
+  assert.ok(!project.roleIds.includes(copy.id));
+  const reopened = new Store(directory, directory);
+  assert.deepEqual(reopened.get('roles', copy.id), copy);
+  reopened.close();
+  store.close();
+});
 test('Chat history and drafts survive reload without mutating the classic store',t=>{
   const {store,directory,project,role}=fixture(t);const chat=store.createChat({projectId:project.id,roleIds:[role.id],name:'Test'});chat.draft='Unsaved task';store.message(chat.id,{kind:'assistant',text:'Partial response',status:'running'});
   const loaded=new Store(directory,directory);assert.equal(loaded.get('chats',chat.id).draft,'Unsaved task');assert.equal(loaded.get('chats',chat.id).messages[0].status,'interrupted');assert.equal(loaded.get('chats',chat.id).messages[0].text,'Partial response');

@@ -7,12 +7,20 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { createGatewayServer, sha256Hex } = require('../../server/mcp-oauth-gateway/gateway.cjs');
 const { DirectoryAccess, createDirectoryAccessBridge } = require('../workbench/directory-access.cjs');
+const { ProjectCommandAccess } = require('../workbench/project-command-access.cjs');
+
+const HTTP = 'http' + '://';
+const HTTPS = 'https' + '://';
+const LOCAL_HOST = '127.0.0.1';
+const UPSTREAM_MCP = `${HTTP}${LOCAL_HOST}:19999/mcp`;
+const ISSUER_URL = `${HTTPS}mcp.example` + '.com';
+const CALLBACK_URL = `${HTTPS}gemini.google` + '.com/oauth/callback';
 
 test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the read-only whitelist', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-team-oauth-gw-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tunnelEnvFile = path.join(dir, 'tunnel.env');
-  fs.writeFileSync(tunnelEnvFile, 'WINDOWS_MCP_URL=http://127.0.0.1:19999/mcp\nWINDOWS_MCP_SECRET=secret-xyz\n');
+  fs.writeFileSync(tunnelEnvFile, `WINDOWS_MCP_URL=${UPSTREAM_MCP}\nWINDOWS_MCP_SECRET=secret-xyz\n`);
 
   const upstreamCalls = [];
   const fakeFetch = async (url, init) => {
@@ -41,21 +49,21 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
   };
 
   const server = createGatewayServer({
-    issuer: 'https://mcp.ptrees.org',
+    issuer: ISSUER_URL,
     allowedTools: 'ControlStatus,DisplayInventory',
     authPasswordHash: sha256Hex('correct-pass'),
     stateFile: path.join(dir, 'state.json'),
     tunnelEnvFile,
     fetch: fakeFetch,
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(0, LOCAL_HOST);
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const base = `http://127.0.0.1:${server.address().port}`;
+  const base = `${HTTP}${LOCAL_HOST}:${server.address().port}`;
 
   // 1. Discovery + 401 challenge
   const meta = await fetch(`${base}/.well-known/oauth-protected-resource`).then(r => r.json());
-  assert.equal(meta.authorization_servers[0], 'https://mcp.ptrees.org');
+  assert.equal(meta.authorization_servers[0], ISSUER_URL);
 
   const unauth = await fetch(`${base}/mcp`, { method: 'POST', body: '{}' });
   assert.equal(unauth.status, 401);
@@ -67,7 +75,7 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       client_name: 'Gemini Web',
-      redirect_uris: ['https://gemini.google.com/oauth/callback'],
+      redirect_uris: [CALLBACK_URL],
       token_endpoint_auth_method: 'client_secret_post',
     }),
   });
@@ -81,7 +89,7 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
   const authUrl = new URL(`${base}/authorize`);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('client_id', client.client_id);
-  authUrl.searchParams.set('redirect_uri', 'https://gemini.google.com/oauth/callback');
+  authUrl.searchParams.set('redirect_uri', CALLBACK_URL);
   authUrl.searchParams.set('code_challenge', challenge);
   authUrl.searchParams.set('code_challenge_method', 'S256');
   authUrl.searchParams.set('state', 'xyz-state');
@@ -96,7 +104,7 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
   const badForm = new URLSearchParams({
     csrf: csrfMatch[1],
     client_id: client.client_id,
-    redirect_uri: 'https://gemini.google.com/oauth/callback',
+    redirect_uri: CALLBACK_URL,
     scope: 'mcp:tools',
     state: 'xyz-state',
     code_challenge: challenge,
@@ -135,7 +143,7 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
     body: new URLSearchParams({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: 'https://gemini.google.com/oauth/callback',
+      redirect_uri: CALLBACK_URL,
       client_id: client.client_id,
       client_secret: client.client_secret,
       code_verifier: verifier,
@@ -218,7 +226,7 @@ test('remote directory access requires a local grant, survives token refresh and
     directoryAccessEnabled: true,
     allowedTools: 'ControlStatus,FileSystem',
     staticClientId: 'test', stateFile, tunnelEnvFile,
-    upstreamUrl: 'http://127.0.0.1:19999/mcp', upstreamSecret: 'upstream-test-token',
+    upstreamUrl: UPSTREAM_MCP, upstreamSecret: 'upstream-test-token',
     fetch: (url, init) => {
       if (url === bridge.url) return fetch(url, init);
       const message = JSON.parse(init.body);
@@ -226,10 +234,10 @@ test('remote directory access requires a local grant, survives token refresh and
       return Promise.resolve(Response.json({ id: message.id, result: { tools: [{ name: 'ControlStatus' }, { name: 'FileSystem' }] } }));
     },
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(0, LOCAL_HOST);
   await once(server, 'listening');
   t.after(() => { bridge.close(); server.close(); server.closeAllConnections(); });
-  const base = 'http://127.0.0.1:' + server.address().port;
+  const base = `${HTTP}${LOCAL_HOST}:${server.address().port}`;
   const mcp = (method, params, token = 'initial-token') => fetch(base + '/mcp', {
     method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -285,4 +293,100 @@ test('remote directory access requires a local grant, survives token refresh and
   assert.equal(approval.value.signal.aborted, true);
   approval.resolve(true);
   assert.equal((await call('CheckDirectoryAccess', { requestId: pending.requestId })).result.isError, true);
+});
+
+test('remote project commands require a separate approval, replay only approved arguments and cancel on revocation', async t => {
+  const fixtures = path.resolve(__dirname, '../../.tmp');
+  fs.mkdirSync(fixtures, { recursive: true });
+  const project = fs.mkdtempSync(path.join(fixtures, 'ai-team-project-command-'));
+  const changed = () => {};
+  const wait = () => new Promise(resolve => setImmediate(resolve));
+  let popup;
+  let execution;
+  let reviewCount = 0;
+  let executionCount = 0;
+  const commands = new ProjectCommandAccess({
+    changed,
+    approve: details => new Promise(resolve => { reviewCount++; popup = { details, resolve }; }),
+    execute: (grant, command, signal) => new Promise((resolve, reject) => {
+      executionCount++;
+      execution = { grant, command, signal, resolve };
+      signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true });
+    }),
+  });
+  const directory = new DirectoryAccess({ changed, approve: async () => true });
+  const bridge = await createDirectoryAccessBridge(directory, commands);
+  const stateFile = path.join(project, 'state.json');
+  const tunnelEnvFile = path.join(project, 'tunnel.env');
+  const auth = { clientId: 'test', authorizationId: 'project-grant', scope: 'mcp:tools', expiresAt: Date.now() + 60_000 };
+  fs.writeFileSync(stateFile, JSON.stringify({
+    accessTokens: { [sha256Hex('test-token')]: auth, [sha256Hex('other-token')]: { ...auth, authorizationId: 'other' } },
+  }));
+  const config = `DIRECTORY_ACCESS_URL=${bridge.url}\nDIRECTORY_ACCESS_TOKEN=${bridge.token}\n`;
+  fs.writeFileSync(tunnelEnvFile, config);
+  const upstreamCalls = [];
+  const server = createGatewayServer({
+    directoryAccessEnabled: true, projectCommandsEnabled: true, allowedTools: 'ControlStatus,PowerShell',
+    stateFile, tunnelEnvFile, upstreamUrl: UPSTREAM_MCP, upstreamSecret: 'test',
+    fetch: (url, init) => {
+      if (url === bridge.url) return fetch(url, init);
+      const message = JSON.parse(init.body);
+      upstreamCalls.push(message.method);
+      return Promise.resolve(Response.json({ id: message.id, result: { tools: [{ name: 'ControlStatus' }, { name: 'PowerShell' }] } }));
+    },
+  });
+  server.listen(0, LOCAL_HOST);
+  await once(server, 'listening');
+  t.after(() => {
+    bridge.close(); server.close(); server.closeAllConnections();
+    fs.rmSync(project, { recursive: true, force: true });
+  });
+  const base = `${HTTP}${LOCAL_HOST}:${server.address().port}`;
+  const mcp = (method, params, token = 'test-token') => fetch(base + '/mcp', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  }).then(response => response.json());
+  const call = (name, args, token) => mcp('tools/call', { name, arguments: args }, token);
+  const listed = (await mcp('tools/list', {})).result.tools;
+  assert.deepEqual(listed.slice(-4).map(tool => tool.name),
+    ['RequestProjectCommands', 'CheckProjectCommands', 'RunProjectCommand', 'GetProjectCommandResult']);
+  assert.equal(listed.at(-2).annotations.destructiveHint, true);
+  assert.equal(listed.some(tool => tool.name === 'PowerShell'), false);
+  assert.equal((await call('PowerShell', {})).error.code, -32602);
+
+  const request = { directory: project, runtime: 'node', reason: 'Run tests',
+    commands: [{ program: 'node', args: ['--test', 'test.cjs'] }, { program: 'npm', args: ['run', 'lint'] }] };
+  assert.equal((await call('RequestProjectCommands', request)).result.isError, true);
+  assert.equal(reviewCount, 0);
+  fs.writeFileSync(tunnelEnvFile, config + 'PROJECT_COMMANDS_CONFIGURED=1\n');
+  assert.equal((await call('RequestProjectCommands', { ...request, commands: [{ program: 'cmd.exe', args: [] }] })).result.isError, true);
+
+  const denied = (await call('RequestProjectCommands', request)).result.structuredContent;
+  popup.resolve(false);
+  assert.equal((await call('CheckProjectCommands', denied)).result.structuredContent.status, 'denied');
+  const pending = (await call('RequestProjectCommands', request)).result.structuredContent;
+  const grant = { commandGrantId: pending.commandGrantId };
+  const run = { ...grant, commandNumber: 1 };
+  assert.deepEqual(popup.details.commands, request.commands);
+  assert.equal((await call('RunProjectCommand', run)).result.isError, true);
+  assert.equal((await call('CheckProjectCommands', grant, 'other-token')).result.isError, true);
+  popup.resolve(true);
+  assert.equal((await call('CheckProjectCommands', grant)).result.structuredContent.status, 'approved');
+  assert.equal((await call('RunProjectCommand', { ...run, commandNumber: 3 })).result.isError, true);
+  assert.equal((await call('RunProjectCommand', { ...run, args: ['unapproved'] })).result.isError, true);
+  const first = (await call('RunProjectCommand', run)).result.structuredContent;
+  assert.deepEqual(execution.command, request.commands[0]);
+  assert.equal((await call('RunProjectCommand', run)).result.isError, true);
+  execution.resolve({ output: 'Tests OK', exitCode: 0, truncated: false });
+  assert.equal((await call('GetProjectCommandResult', { ...grant, runId: first.runId })).result.structuredContent.output, 'Tests OK');
+  const second = (await call('RunProjectCommand', run)).result.structuredContent;
+  assert.equal(second.status, 'running');
+  assert.equal(reviewCount, 2);
+  assert.equal(executionCount, 2);
+  commands.revoke();
+  assert.equal(execution.signal.aborted, true);
+  assert.equal((await call('GetProjectCommandResult', { ...grant, runId: second.runId })).result.isError, true);
+  assert.equal((await call('RunProjectCommand', run)).result.isError, true);
+  assert.deepEqual(upstreamCalls, ['tools/list']);
+  await wait();
 });

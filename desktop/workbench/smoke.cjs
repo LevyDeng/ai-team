@@ -105,6 +105,27 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--role-clone-only')) {
+    const original = fixture.roles[0];
+    const memberIds = [...fixture.chat.roleIds];
+    await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(role(${JSON.stringify(original.id)}));})()`);
+    await js(`$('role-clone').onclick()`);
+    const copy = store.state.roles.find(role => role.name === original.name + '（副本）');
+    assert.ok(copy);
+    assert.notEqual(copy.id, original.id);
+    assert.equal(copy.engine, original.engine);
+    assert.equal(copy.model, original.model);
+    assert.equal(await js(`$('r-name').value`), copy.name);
+    assert.deepEqual(fixture.chat.roleIds, memberIds);
+    await js(`$('r-name').value = 'Independent role'; $('role-form').requestSubmit()`);
+    for(let i=0;i<50 && store.get('roles',copy.id).name !== 'Independent role';i++)await wait(20);
+    assert.equal(store.get('roles', copy.id).name, 'Independent role');
+    assert.equal(store.get('roles', original.id).name, original.name);
+    assert.deepEqual(errors, []);
+    console.log('Role clone smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--role-enabled-only')) {
     const id = fixture.chat.roleIds[0], projectId = fixture.chat.projectId;
     const direct = store.createChat({ projectId, roleIds:[id], name:'Disabled-role fixture' });

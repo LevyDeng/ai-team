@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { parseEnv, shellQuote } = require('../config.cjs');
 const reverseRoutes = require('../reverse-routes.cjs');
 const { DirectoryAccess, createDirectoryAccessBridge } = require('./directory-access.cjs');
+const { ProjectCommandAccess } = require('./project-command-access.cjs');
 
 function defaultTunnelConfig(location) {
   const cfg = location?.mcpTunnel || {};
@@ -15,7 +16,7 @@ function defaultTunnelConfig(location) {
   };
 }
 
-function formatTunnelEnv(remotePort, secret, directoryBridge) {
+function formatTunnelEnv(remotePort, secret, directoryBridge, commandAccess = false, phoneBridgeUrl = '') {
   return [
     '# Managed by ai-team workbench. Do not edit manually.',
     `WINDOWS_MCP_URL=http://127.0.0.1:${remotePort}/mcp`,
@@ -24,16 +25,19 @@ function formatTunnelEnv(remotePort, secret, directoryBridge) {
       `DIRECTORY_ACCESS_URL=${directoryBridge.url}`,
       `DIRECTORY_ACCESS_TOKEN=${directoryBridge.token}`,
     ] : []),
+    ...(commandAccess ? ['PROJECT_COMMANDS_CONFIGURED=1'] : []),
+    ...(phoneBridgeUrl ? [`PHONE_BRIDGE_URL=${phoneBridgeUrl}`] : []),
     '',
   ].join('\n');
 }
 
 class McpTunnels {
-  constructor({ root, store, locations, backend, emit, approveDirectory }) {
-    Object.assign(this, { root, store, locations, backend, emit, approveDirectory });
+  constructor({ root, store, locations, backend, emit, approveDirectory, approveCommands }) {
+    Object.assign(this, { root, store, locations, backend, emit, approveDirectory, approveCommands });
     this.active = new Map();
     this.pending = new Map();
     this.lastError = new Map();
+    this.phoneBridgeTarget = null; // { localPort, locationId }
     this.closed = false;
   }
 
@@ -161,14 +165,14 @@ class McpTunnels {
     return ports;
   }
 
-  async syncRemoteTunnelEnv(locationId, client, remotePort, secret, directoryBridge) {
+  async syncRemoteTunnelEnv(locationId, client, remotePort, secret, directoryBridge, commandAccess, phoneBridgeUrl = '') {
     const home = (await this.locations.exec(locationId, 'printf %s "$HOME"')).trim();
     if (!home.startsWith('/') || /[\r\n\0]/.test(home)) throw new Error('无法识别服务器用户主目录。');
     const dir = `${home}/.windows-mcp`;
     const target = `${dir}/tunnel.env`;
     const tmp = `${target}.${crypto.randomUUID()}`;
     await this.locations.exec(locationId, `umask 077; mkdir -p -- ${shellQuote(dir)}; chmod 700 -- ${shellQuote(dir)}`);
-    const content = formatTunnelEnv(remotePort, secret, directoryBridge);
+    const content = formatTunnelEnv(remotePort, secret, directoryBridge, commandAccess, phoneBridgeUrl);
     const sftp = await new Promise((resolve, reject) => client.sftp((err, value) => err ? reject(err) : resolve(value)));
     try {
       await new Promise((resolve, reject) => {
@@ -184,12 +188,98 @@ class McpTunnels {
     return target;
   }
 
+  async _syncPhoneForward(location, entry, allowForward) {
+    const target = this.phoneBridgeTarget;
+    const want = Boolean(allowForward && target && target.localPort && (!target.locationId || target.locationId === location.id));
+    if (!want) {
+      if (!entry.phoneForward) return false;
+      entry.phoneForward.close();
+      entry.phoneForward = null;
+      return true;
+    }
+    if (entry.phoneForward && entry.phoneForward.localPort === target.localPort) return false;
+    if (entry.phoneForward) {
+      entry.phoneForward.close();
+      entry.phoneForward = null;
+    }
+    const remotePort = await new Promise((resolve, reject) =>
+      entry.client.forwardIn('127.0.0.1', 0, (err, port) => err ? reject(err) : resolve(port))
+    );
+    const remove = reverseRoutes.add(entry.client, remotePort, target.localPort);
+    let closed = false;
+    entry.phoneForward = {
+      remotePort,
+      localPort: target.localPort,
+      url: `http://127.0.0.1:${remotePort}`,
+      close() {
+        if (closed) return;
+        closed = true;
+        remove();
+        try { entry.client.unforwardIn('127.0.0.1', remotePort, () => {}); } catch {}
+      },
+    };
+    return true;
+  }
+
+  async syncPhoneBridge(target) {
+    this.phoneBridgeTarget = target && target.enabled && Number.isInteger(target.localPort) && target.localPort > 0
+      ? { localPort: target.localPort, locationId: String(target.locationId || '') }
+      : null;
+    if (this.closed) return;
+    for (const [locationId, entry] of this.active) {
+      if (!entry.syncedRemoteEnv) continue;
+      const location = this.store.state.locations.find(l => l.id === locationId);
+      if (!location) continue;
+      try {
+        const changed = await this._syncPhoneForward(location, entry, true);
+        if (changed) {
+          entry.remoteEnvPath = await this.syncRemoteTunnelEnv(
+            location.id, entry.client, entry.remotePort, entry.secret,
+            entry.directoryBridge, Boolean(entry.commandAccess), entry.phoneForward?.url || ''
+          );
+        }
+      } catch (error) {
+        console.warn('Could not sync phone bridge tunnel:', error.message);
+      }
+    }
+    this.emit?.();
+  }
+
+  phoneTunnelStatus(preferredLocationId = '') {
+    const candidates = [];
+    for (const location of this.store.state.locations) {
+      if (location.type !== 'ssh' || location.os !== 'linux' || location.managed) continue;
+      const entry = this.active.get(location.id);
+      candidates.push({
+        id: location.id,
+        name: location.name,
+        host: location.host,
+        state: entry ? 'ready' : this.pending.has(location.id) ? 'connecting' : 'off',
+        syncedRemoteEnv: Boolean(entry?.syncedRemoteEnv),
+        phoneForwarded: Boolean(entry?.phoneForward),
+      });
+    }
+    const active = candidates.find(item => item.phoneForwarded && (!preferredLocationId || item.id === preferredLocationId))
+      || candidates.find(item => item.phoneForwarded);
+    return {
+      ready: Boolean(active),
+      activeLocationId: active?.id || '',
+      activeLocationName: active?.name || '',
+      candidates,
+    };
+  }
+
   async syncEntry(location, entry, syncEnv) {
     if (!syncEnv) {
+      const pending = entry.commandAccess?.waitForRunning();
       entry.directoryBridge?.close();
       entry.directoryBridge = null;
       entry.directoryAccess = null;
+      entry.commandAccess = null;
+      entry.phoneForward?.close();
+      entry.phoneForward = null;
       entry.syncedRemoteEnv = false;
+      await pending;
       return;
     }
     if (this.approveDirectory && !entry.directoryBridge) {
@@ -197,16 +287,25 @@ class McpTunnels {
         approve: details => this.approveDirectory(location.name, details),
         changed: () => this.emit?.(),
       });
-      const bridge = await createDirectoryAccessBridge(access);
+      const commandAccess = this.approveCommands ? new ProjectCommandAccess({
+        approve: details => this.approveCommands(location.name, details),
+        changed: () => this.emit?.(),
+      }) : undefined;
+      const bridge = await createDirectoryAccessBridge(access, commandAccess);
       try {
         entry.directoryBridge = await reverseRoutes.expose(entry.client, bridge);
         entry.directoryAccess = access;
+        entry.commandAccess = commandAccess;
       } catch (error) {
         bridge.close();
         throw error;
       }
     }
-    entry.remoteEnvPath = await this.syncRemoteTunnelEnv(location.id, entry.client, entry.remotePort, entry.secret, entry.directoryBridge);
+    await this._syncPhoneForward(location, entry, true);
+    entry.remoteEnvPath = await this.syncRemoteTunnelEnv(
+      location.id, entry.client, entry.remotePort, entry.secret,
+      entry.directoryBridge, Boolean(entry.commandAccess), entry.phoneForward?.url || ''
+    );
     entry.syncedRemoteEnv = true;
   }
 
@@ -306,12 +405,17 @@ class McpTunnels {
         owned,
         syncedRemoteEnv: false,
         remoteEnvPath: '',
+        phoneForward: null,
         cleanup: () => {
+          const pending = entry.commandAccess?.waitForRunning();
           entry.directoryBridge?.close();
+          entry.phoneForward?.close();
+          entry.phoneForward = null;
           removeRoute();
           if (owned) {
             try { client.unforwardIn('127.0.0.1', boundPort, () => {}); } catch {}
           }
+          return pending;
         },
       };
       try {
@@ -346,7 +450,7 @@ class McpTunnels {
     const entry = this.active.get(locationId);
     if (entry) {
       this.active.delete(locationId);
-      entry.cleanup();
+      await entry.cleanup();
     }
     this.lastError.delete(locationId);
     this.emit?.();
@@ -355,6 +459,10 @@ class McpTunnels {
 
   revokeDirectoryAccess(locationId) {
     this.active.get(locationId)?.directoryAccess?.revoke();
+  }
+
+  revokeCommandAccess(locationId) {
+    return this.active.get(locationId)?.commandAccess?.revoke();
   }
 
   async ensureForAgent(locationId) {
@@ -411,7 +519,9 @@ class McpTunnels {
         localPort: entry.localPort,
         syncedRemoteEnv: entry.syncedRemoteEnv,
         remoteEnvPath: entry.remoteEnvPath,
+        phoneForwarded: Boolean(entry.phoneForward),
         directoryRequests: entry.directoryAccess?.summary() || [],
+        commandRequests: entry.commandAccess?.summary() || [],
         error: '',
       };
     }
@@ -453,12 +563,11 @@ class McpTunnels {
     };
   }
 
-  close() {
+  async close() {
     this.closed = true;
-    for (const entry of this.active.values()) {
-      try { entry.cleanup(); } catch {}
-    }
+    const entries = [...this.active.values()];
     this.active.clear();
+    await Promise.allSettled(entries.map(async entry => entry.cleanup()));
   }
 }
 

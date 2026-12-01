@@ -1,0 +1,400 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+const { PhoneBridge, normalizePublicDomain, decodeRpcArgs } = require('../workbench/phone-bridge.cjs');
+const { formatTunnelEnv } = require('../workbench/mcp-tunnels.cjs');
+const { createGatewayServer } = require('../../server/mcp-oauth-gateway/gateway.cjs');
+
+const HTTP = 'http' + '://';
+const HTTPS = 'https' + '://';
+const LOCAL_HOST = '127.0.0.1';
+
+async function drain(res) {
+  await res.body?.cancel().catch(() => {});
+  return res;
+}
+
+function openRawWebSocket(port, reqPath, extraHeaders = {}) {
+  return new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const socket = net.connect({ host: LOCAL_HOST, port }, () => {
+      const lines = [
+        `GET ${reqPath} HTTP/1.1`,
+        `Host: ${LOCAL_HOST}:${port}`,
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Key: ${key}`,
+        'Sec-WebSocket-Version: 13',
+        ...Object.entries(extraHeaders).map(([k, v]) => `${k}: ${v}`),
+      ];
+      socket.write(lines.join('\r\n') + '\r\n\r\n');
+    });
+    let buffer = Buffer.alloc(0);
+    let upgraded = false;
+    const messages = [];
+    const waiters = [];
+    let closedInfo = null;
+    const closeWaiters = [];
+
+    function notifyClose(info) {
+      if (closedInfo) return;
+      closedInfo = info;
+      while (closeWaiters.length) closeWaiters.shift()(closedInfo);
+    }
+
+    function parseFrames() {
+      while (buffer.length >= 2) {
+        const opcode = buffer[0] & 0x0f;
+        const lenByte = buffer[1] & 0x7f;
+        let offset = 2;
+        let length = lenByte;
+        if (lenByte === 126) {
+          if (buffer.length < 4) return;
+          length = buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (lenByte === 127) {
+          if (buffer.length < 10) return;
+          length = Number(buffer.readBigUInt64BE(2));
+          offset = 10;
+        }
+        if (buffer.length < offset + length) return;
+        const payload = buffer.subarray(offset, offset + length);
+        buffer = buffer.subarray(offset + length);
+        if (opcode === 0x1) {
+          const text = payload.toString('utf8');
+          if (waiters.length) waiters.shift()(text);
+          else messages.push(text);
+        } else if (opcode === 0x8) {
+          const code = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+          notifyClose({ code });
+        }
+      }
+    }
+
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!upgraded) {
+        const sep = buffer.indexOf('\r\n\r\n');
+        if (sep === -1) return;
+        const head = buffer.subarray(0, sep).toString('utf8');
+        buffer = buffer.subarray(sep + 4);
+        if (!/^HTTP\/1\.1 101 /i.test(head)) {
+          socket.destroy();
+          reject(new Error(head.split('\r\n')[0]));
+          return;
+        }
+        upgraded = true;
+        parseFrames();
+        resolve({
+          socket,
+          nextMessage() {
+            if (messages.length) return Promise.resolve(messages.shift());
+            return new Promise(res => waiters.push(res));
+          },
+          waitClose() {
+            if (closedInfo) return Promise.resolve(closedInfo);
+            return new Promise(res => closeWaiters.push(res));
+          },
+          close() { socket.destroy(); },
+        });
+      } else {
+        parseFrames();
+      }
+    });
+    socket.on('close', () => notifyClose({ code: 1006 }));
+    socket.on('error', err => {
+      if (!upgraded) reject(err);
+      else notifyClose({ code: 1006 });
+    });
+  });
+}
+
+function createTestBridge(t, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-team-phone-bridge-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  const handlers = new Map([
+    ['chat-messages', {
+      withSender: false,
+      fn: (chatId, cursor = { limit: 50 }) => {
+        calls.push({ method: 'chat-messages', chatId, cursor });
+        return { chatId, limit: cursor.limit, items: [] };
+      },
+    }],
+    ['echo-args', {
+      withSender: false,
+      fn: (a = 'defA', b = 'defB', c = 'defC') => ({ a, b, c }),
+    }],
+    ['workbench-quit', {
+      withSender: false,
+      fn: () => ({ quit: true }),
+    }],
+    ['open', {
+      withSender: false,
+      fn: (filename, projectId, opts) => ({ filename, projectId, opts }),
+    }],
+  ]);
+  const bridge = new PhoneBridge({
+    data: dir,
+    desktopDir: path.resolve(__dirname, '..'),
+    handlers,
+    snapshot: () => ({ ok: true, phoneBridge: bridge.status() }),
+    avatars: { import: () => ({ id: 'a1' }) },
+    attachments: { add: () => [] },
+    emit: () => {},
+    store: { get: () => ({}) },
+    ...extra,
+  });
+  t.after(() => bridge.close());
+  return { bridge, dir, calls };
+}
+
+test('PhoneBridge caches LAN address enumeration across status() calls and refreshes on demand', async t => {
+  let probeCount = 0;
+  let currentList = [{ name: 'WLAN', address: '192.168.1.50' }];
+  const { bridge } = createTestBridge(t, {
+    listLanAddresses: () => {
+      probeCount++;
+      return currentList;
+    },
+    lanCacheTtlMs: 40,
+  });
+
+  const first = bridge.status();
+  assert.equal(probeCount, 1);
+  assert.deepEqual(first.addresses, [{ name: 'WLAN', address: '192.168.1.50' }]);
+  first.addresses[0].address = 'mutated';
+
+  const second = bridge.status();
+  assert.equal(probeCount, 1);
+  assert.deepEqual(second.addresses, [{ name: 'WLAN', address: '192.168.1.50' }]);
+
+  currentList = [{ name: 'WLAN', address: '192.168.1.99' }];
+  const forced = bridge.status({ refreshAddresses: true });
+  assert.equal(probeCount, 2);
+  assert.deepEqual(forced.addresses, [{ name: 'WLAN', address: '192.168.1.99' }]);
+
+  await new Promise(resolve => setTimeout(resolve, 55));
+  currentList = [{ name: 'Ethernet', address: '10.0.0.15' }];
+  const expired = bridge.status();
+  assert.equal(probeCount, 3);
+  assert.deepEqual(expired.addresses, [{ name: 'Ethernet', address: '10.0.0.15' }]);
+});
+
+test('PhoneBridge pairing, undefined RPC arg restoration, method guards, and WebSocket revocation', async t => {
+  const { bridge, calls } = createTestBridge(t);
+  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  const port = bridge.listeningPort;
+  const base = `${HTTP}${LOCAL_HOST}:${port}`;
+
+  // Unauthenticated RPC is rejected
+  const unauthRpc = await drain(await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method: 'snapshot', args: [] }),
+  }));
+  assert.equal(unauthRpc.status, 401);
+
+  // Create one-time pairing code and redeem
+  const pairedStatus = await bridge.createPairing({ mode: 'lan' });
+  const token = pairedStatus.pairing.token;
+  assert.ok(token && pairedStatus.pairing.qr.startsWith('data:image/svg+xml'));
+
+  // Wrong pairing token fails with 403
+  const wrongRes = await drain(await fetch(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairToken: '00000000000000000000000000000000' }),
+  }));
+  assert.equal(wrongRes.status, 403);
+
+  // Valid pairing succeeds and invalidates one-time token
+  const pairRes = await fetch(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairToken: token, deviceName: 'Test Phone' }),
+  });
+  assert.equal(pairRes.status, 200);
+  const pairData = await pairRes.json();
+  assert.equal(pairData.ok, true);
+  assert.ok(pairData.deviceToken && pairData.deviceId);
+
+  const reuseRes = await drain(await fetch(`${base}/api/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairToken: token }),
+  }));
+  assert.equal(reuseRes.status, 403);
+
+  const authHeaders = {
+    Authorization: `Bearer ${pairData.deviceToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  // RPC with undefined argument (trailing omitted & middle undefinedIndexes restored)
+  const msgRes = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'chat-messages', args: ['chat-1'] }),
+  }).then(r => r.json());
+  assert.equal(msgRes.ok, true);
+  assert.equal(msgRes.result.limit, 50);
+  assert.equal(calls[0].chatId, 'chat-1');
+
+  const midUndef = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'echo-args', args: ['x', null, 'z'], undefinedIndexes: [1] }),
+  }).then(r => r.json());
+  assert.deepEqual(midUndef.result, { a: 'x', b: 'defB', c: 'z' });
+
+  // Blocked admin method & sensitive method guard
+  const blocked = await drain(await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'phone-pair', args: [] }),
+  }));
+  assert.equal(blocked.status, 400);
+
+  const quitBlocked = await drain(await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'workbench-quit', args: [] }),
+  }));
+  assert.equal(quitBlocked.status, 400);
+
+  await bridge.updateSettings({ allowSensitiveRemote: true });
+  const quitAllowed = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'workbench-quit', args: [] }),
+  }).then(r => r.json());
+  assert.deepEqual(quitAllowed.result, { quit: true });
+
+  // Snapshot redacts pairing & device list for mobile clients
+  const snap = await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'snapshot', args: [] }),
+  }).then(r => r.json());
+  assert.equal(snap.result.phoneBridge.remoteClient, true);
+  assert.equal(snap.result.phoneBridge.devices, undefined);
+
+  // Static traversal & disallowed extension blocked
+  assert.equal((await drain(await fetch(`${base}/workbench/phone-bridge.cjs`))).status, 404);
+  assert.equal((await drain(await fetch(`${base}/workbench/../package.json`))).status, 404);
+  assert.equal((await drain(await fetch(`${base}/workbench/sw.js`))).status, 200);
+  assert.equal((await drain(await fetch(`${base}/workbench/voice-input.js`))).status, 200);
+
+  // WebSocket connects, receives hello, and disconnects with 4001 on revoke
+  const ws = await openRawWebSocket(port, `/api/ws?token=${encodeURIComponent(pairData.deviceToken)}`);
+  t.after(() => ws.close());
+  const hello = JSON.parse(await ws.nextMessage());
+  assert.equal(hello.type, 'hello');
+  assert.equal(hello.deviceId, pairData.deviceId);
+
+  const closePromise = ws.waitClose();
+  bridge.revokeDevice(pairData.deviceId);
+  const closed = await closePromise;
+  assert.equal(closed.code, 4001);
+
+  const afterRevoke = await drain(await fetch(`${base}/api/rpc`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ method: 'snapshot', args: [] }),
+  }));
+  assert.equal(afterRevoke.status, 401);
+});
+
+test('PhoneBridge public tunnel sync and MCP gateway /app/ HTTP + WebSocket proxy', async t => {
+  const syncedTargets = [];
+  const fakeMcpTunnels = {
+    async syncPhoneBridge(target) { syncedTargets.push(target); },
+    phoneTunnelStatus() {
+      return {
+        ready: Boolean(syncedTargets.at(-1)?.enabled),
+        activeLocationId: 'loc-vps',
+        activeLocationName: 'VPS',
+        candidates: [{ id: 'loc-vps', name: 'VPS', state: 'ready', syncedRemoteEnv: true, phoneForwarded: true }],
+      };
+    },
+  };
+  const { bridge, dir } = createTestBridge(t, { mcpTunnels: fakeMcpTunnels });
+  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+
+  // Configure public domain & generate public HTTPS pairing URL
+  const domain = `${HTTPS}mcp.example.invalid`;
+  assert.equal(normalizePublicDomain('mcp.example.invalid/'), domain);
+  await bridge.updateSettings({ remoteEnabled: true, publicBaseUrl: domain, remoteLocationId: 'loc-vps' });
+  assert.equal(syncedTargets.at(-1).enabled, true);
+  assert.equal(syncedTargets.at(-1).localPort, bridge.listeningPort);
+
+  const pubStatus = await bridge.createPairing({ mode: 'public' });
+  assert.equal(pubStatus.pairing.mode, 'public');
+  assert.ok(pubStatus.pairing.url.startsWith(`${domain}/app/workbench/#pair=`));
+
+  // Verify formatTunnelEnv writes PHONE_BRIDGE_URL
+  const envText = formatTunnelEnv(18111, 'abc', null, false, `${HTTP}${LOCAL_HOST}:${bridge.listeningPort}`);
+  assert.ok(envText.includes(`PHONE_BRIDGE_URL=${HTTP}${LOCAL_HOST}:${bridge.listeningPort}`));
+
+  // Start MCP OAuth gateway pointing at tunnel.env
+  const tunnelEnvFile = path.join(dir, 'tunnel.env');
+  const gw = createGatewayServer({
+    issuer: domain,
+    tunnelEnvFile,
+    stateFile: path.join(dir, 'gw-state.json'),
+    phoneBridgeEnabled: true,
+  });
+  gw.listen(0, LOCAL_HOST);
+  await once(gw, 'listening');
+  t.after(() => new Promise(resolve => {
+    gw.close(() => resolve());
+    gw.closeAllConnections();
+  }));
+  const gwPort = gw.address().port;
+  const gwBase = `${HTTP}${LOCAL_HOST}:${gwPort}`;
+
+  // When PHONE_BRIDGE_URL is absent, /app/ returns 503 offline page/JSON
+  const offlineHtml = await fetch(`${gwBase}/app/workbench/`, { headers: { Accept: 'text/html' } });
+  assert.equal(offlineHtml.status, 503);
+  assert.match(await offlineHtml.text(), /电脑端 AI 小队当前离线/);
+
+  const offlineApi = await drain(await fetch(`${gwBase}/app/api/health`));
+  assert.equal(offlineApi.status, 503);
+
+  // Write PHONE_BRIDGE_URL into tunnel.env -> gateway proxies HTTP & WebSocket
+  fs.writeFileSync(tunnelEnvFile, envText);
+  const healthz = await fetch(`${gwBase}/healthz`).then(r => r.json());
+  assert.equal(healthz.phoneBridgeEnabled, true);
+  assert.equal(healthz.phoneBridgeConfigured, true);
+
+  const appHealth = await fetch(`${gwBase}/app/api/health`).then(r => r.json());
+  assert.deepEqual(appHealth, { ok: true, app: 'ai-team' });
+
+  // Pair through gateway /app/api/pair -> cookie scoped to Path=/app and Secure
+  const pairRes = await fetch(`${gwBase}/app/api/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairToken: pubStatus.pairing.token, deviceName: 'Public Phone' }),
+  });
+  assert.equal(pairRes.status, 200);
+  const setCookie = pairRes.headers.get('set-cookie') || '';
+  assert.match(setCookie, /Path=\/app/);
+  assert.match(setCookie, /Secure/);
+  const { deviceToken } = await pairRes.json();
+
+  // WebSocket upgrade proxied via /app/api/ws
+  const ws = await openRawWebSocket(gwPort, `/app/api/ws?token=${encodeURIComponent(deviceToken)}`);
+  t.after(() => ws.close());
+  const hello = JSON.parse(await ws.nextMessage());
+  assert.equal(hello.type, 'hello');
+  assert.equal(hello.deviceName, 'Public Phone');
+
+  // decodeRpcArgs unit check
+  assert.deepEqual(decodeRpcArgs(['a', null, 'c'], [1]), ['a', undefined, 'c']);
+});

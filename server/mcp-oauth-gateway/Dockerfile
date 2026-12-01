@@ -8,6 +8,8 @@ ENV LISTEN_PORT=18080
 ENV STATE_FILE=/data/oauth-state.json
 ENV TUNNEL_ENV_FILE=/run/windows-mcp/tunnel.env
 ENV DIRECTORY_ACCESS_ENABLED=1
+ENV PROJECT_COMMANDS_ENABLED=1
+ENV PHONE_BRIDGE_ENABLED=1
 
 USER node
 CMD ["node", "/app/gateway.cjs"]

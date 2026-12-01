@@ -5,7 +5,8 @@ const path=require('node:path');
 const {Store}=require('../workbench/store.cjs');
 const {Agents}=require('../workbench/agents.cjs');
 const {startBridge}=require('../workbench/api/bridge.cjs');
-test('Real Codex CLI completes a tool round trip through the isolated role adapter', {timeout:60000},async()=>{
+const {environment}=require('../workbench/proxy.cjs');
+test('Real Codex CLI reaches the local role adapter in direct mode and completes a tool round trip', {timeout:60000},async()=>{
   const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/workbench-cli-test-'));
   const store=new Store(directory,directory);const project=store.state.projects[0];project.directories=[{locationId:'local',path:directory},{locationId:'fixture-ssh',path:'/tmp/fixture'}];
   store.state.locations.push({id:'fixture-ssh',name:'Fixture SSH',type:'ssh',control:'ssh',os:'linux'});
@@ -20,7 +21,19 @@ test('Real Codex CLI completes a tool round trip through the isolated role adapt
     const delta=!returned&&tool ? {tool_calls:[{index:0,id:'fixture_call',type:'function',function:{name:tool.function.name,arguments:JSON.stringify({locationId:'fixture-ssh',command:'printf RELAY_WORKBENCH_OK'})}}]} : {content:'RELAY_PROTOCOL_COMPLETE'};
     return new Response('data: '+JSON.stringify({choices:[{delta,finish_reason:!returned&&tool?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
   };
-  const agents=new Agents(store,{get:()=> 'fixture-only'},{exec:async(id,command)=>{assert.equal(id,'fixture-ssh');assert(command.includes('RELAY_WORKBENCH_OK'));sshCalled=true;return 'SSH_TOOL_FIXTURE_OK';}},()=>{},{fetch:upstreamFetch});
+  const network={
+    environmentFor:async(_role,env)=>environment(env,{mode:'direct'}),
+    fetchFor:async()=>upstreamFetch,
+  };
+  const agents=new Agents(store,{get:()=> 'fixture-only'},{exec:async(id,command)=>{assert.equal(id,'fixture-ssh');assert(command.includes('RELAY_WORKBENCH_OK'));sshCalled=true;return 'SSH_TOOL_FIXTURE_OK';}},()=>{},{network});
+  const prepare=agents.prepareLocal.bind(agents);
+  agents.prepareLocal=async(...args)=>{
+    const prepared=await prepare(...args);
+    assert.equal(prepared.env.NO_PROXY,'localhost,127.0.0.1,::1');
+    assert.equal(prepared.env.no_proxy,prepared.env.NO_PROXY);
+    assert.equal(prepared.env.HTTPS_PROXY,undefined);
+    return prepared;
+  };
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),45000);
   try { const result=await agents.run(chat.id,role,project,controller.signal);assert.equal(result.status,'complete',JSON.stringify({note:result.note,tail:result.terminal?.slice(-2200),requests,toolReturned,sshCalled}));assert(result.text.includes('RELAY_PROTOCOL_COMPLETE'));assert(toolReturned);assert(sshCalled);assert(requests>=2);assert(!JSON.stringify(store.snapshot()).includes('fixture-only')); }
   finally {clearTimeout(timer);agents.close();try{fs.rmSync(directory,{recursive:true,force:true});}catch{}}

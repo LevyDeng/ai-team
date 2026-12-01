@@ -1,0 +1,734 @@
+// Remote / Mobile Web bridge for AI Team workbench.
+// Injected ONLY when served over HTTP(S) by PhoneBridge; never loaded in Electron.
+(() => {
+  if (window.desk) return;
+
+  const TOKEN_KEY = 'ai_team_device_token';
+  const LANDSCAPE_KEY = 'ai_team_mobile_landscape';
+  const apiBase = new URL('../api/', window.location.href).href;
+  const wsUrlBase = apiBase.replace(/^http/, 'ws') + 'ws';
+
+  const listeners = new Map();
+  let ws = null;
+  let clientId = '';
+  let reconnectTimer = null;
+  let reconnectDelay = 800;
+  let authenticated = false;
+  let authResolver = null;
+  let authPromise = new Promise(resolve => { authResolver = resolve; });
+
+  function getSavedToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+  }
+  function saveToken(token) {
+    try {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch {}
+  }
+
+  function authHeaders(extra = {}) {
+    const headers = { ...extra };
+    const token = getSavedToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (clientId) headers['X-Client-Id'] = clientId;
+    return headers;
+  }
+
+  function emitLocal(name, value) {
+    for (const cb of listeners.get(name) || []) {
+      try { cb(value); } catch (err) { console.error(err); }
+    }
+  }
+
+  function setNetBanner(text) {
+    let el = document.getElementById('mobile-net-banner');
+    if (!text) {
+      if (el) el.hidden = true;
+      return;
+    }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'mobile-net-banner';
+      el.setAttribute('role', 'status');
+      document.body?.appendChild(el);
+    }
+    el.textContent = text;
+    el.hidden = false;
+  }
+
+  async function apiJson(path, options = {}) {
+    const res = await fetch(apiBase + path, {
+      credentials: 'same-origin',
+      ...options,
+      headers: authHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      saveToken('');
+      authenticated = false;
+      if (!authResolver) authPromise = new Promise(resolve => { authResolver = resolve; });
+      showAuthScreen('设备授权已失效或被撤销，请重新扫码或输入配对码。');
+      throw new Error(data.error || '未授权，请重新配对。');
+    }
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+    }
+    return data;
+  }
+
+  function connectWs() {
+    if (!authenticated) return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    clearTimeout(reconnectTimer);
+    const token = getSavedToken();
+    const url = token ? `${wsUrlBase}?token=${encodeURIComponent(token)}` : wsUrlBase;
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+    ws.onopen = () => {
+      reconnectDelay = 800;
+      setNetBanner('');
+    };
+    ws.onmessage = event => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg.type === 'hello') {
+        clientId = msg.clientId || '';
+        setNetBanner('');
+        void rpcCall('snapshot', []).then(snap => emitLocal('state', snap)).catch(() => {});
+      } else if (msg.type === 'event' && typeof msg.channel === 'string') {
+        const name = msg.channel.startsWith('desk:') ? msg.channel.slice(5) : msg.channel;
+        emitLocal(name, msg.value);
+      }
+    };
+    ws.onclose = event => {
+      ws = null;
+      clientId = '';
+      if (event.code === 4001) {
+        saveToken('');
+        authenticated = false;
+        if (!authResolver) authPromise = new Promise(resolve => { authResolver = resolve; });
+        showAuthScreen('此设备已被电脑端注销，请重新扫码配对。');
+        return;
+      }
+      if (authenticated) {
+        setNetBanner('连接已断开，正在重连…');
+        scheduleReconnect();
+      }
+    };
+    ws.onerror = () => {
+      try { ws?.close(); } catch {}
+    };
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    if (!authenticated) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectDelay = Math.min(8000, Math.round(reconnectDelay * 1.6));
+      connectWs();
+    }, reconnectDelay);
+  }
+
+  function encodeRpcArgs(rawArgs) {
+    const args = Array.isArray(rawArgs) ? rawArgs.slice() : [];
+    while (args.length && args[args.length - 1] === undefined) args.pop();
+    const undefinedIndexes = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === undefined) {
+        undefinedIndexes.push(i);
+        args[i] = null;
+      }
+    }
+    return undefinedIndexes.length ? { args, undefinedIndexes } : { args };
+  }
+
+  async function rpcCall(method, rawArgs) {
+    await authPromise;
+    const data = await apiJson('rpc', {
+      method: 'POST',
+      body: JSON.stringify({ method, ...encodeRpcArgs(rawArgs) }),
+    });
+    return data.result;
+  }
+
+  function extractPairToken(raw) {
+    const text = String(raw || '').trim();
+    const hashMatch = /[#?&]pair=([a-f0-9]{16,128})/i.exec(text);
+    if (hashMatch) return hashMatch[1];
+    if (/^[a-f0-9]{16,128}$/i.test(text)) return text;
+    return text;
+  }
+
+  async function redeemPair(rawInput, deviceName) {
+    const pairToken = extractPairToken(rawInput);
+    if (!pairToken) throw new Error('请输入配对码或粘贴配对链接。');
+    const res = await fetch(apiBase + 'pair', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairToken, deviceName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || '配对失败，请重试。');
+    if (data.deviceToken) saveToken(data.deviceToken);
+    authenticated = true;
+    hideAuthScreen();
+    connectWs();
+    if (authResolver) {
+      const r = authResolver;
+      authResolver = null;
+      r();
+    }
+    return data;
+  }
+
+  function showAuthScreen(errorMsg = '') {
+    const render = () => {
+      let host = document.getElementById('mobile-auth-screen');
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'mobile-auth-screen';
+        document.body.appendChild(host);
+      }
+      host.hidden = false;
+      host.innerHTML = `
+        <div class="mobile-auth-card">
+          <h1>AI 小队 · 手机连接</h1>
+          <p>请在电脑端 AI 小队点击左下角「手机连接」，扫描二维码，或粘贴配对链接 / 配对码完成一次性授权。</p>
+          <div class="mobile-auth-error" id="mobile-auth-err" ${errorMsg ? '' : 'hidden'}></div>
+          <form id="mobile-pair-form">
+            <label>配对码或配对链接
+              <input id="mobile-pair-input" type="text" autocomplete="off" placeholder="粘贴完整链接或 32 位配对码…" required>
+            </label>
+            <label>设备名称（可选，便于电脑端管理）
+              <input id="mobile-device-name" type="text" maxlength="40" placeholder="例如：我的 iPhone / 安卓主力机">
+            </label>
+            <button type="submit" class="primary" id="mobile-pair-submit">确认配对并进入工作台</button>
+          </form>
+        </div>`;
+      const errBox = host.querySelector('#mobile-auth-err');
+      if (errorMsg) errBox.textContent = errorMsg;
+      const form = host.querySelector('#mobile-pair-form');
+      const btn = host.querySelector('#mobile-pair-submit');
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        errBox.hidden = true;
+        btn.disabled = true;
+        btn.textContent = '正在配对…';
+        try {
+          await redeemPair(host.querySelector('#mobile-pair-input').value, host.querySelector('#mobile-device-name').value);
+          if (!document.querySelector('#sidebar-list')?.children.length) {
+            window.location.reload();
+          }
+        } catch (err) {
+          errBox.textContent = err.message || '配对失败';
+          errBox.hidden = false;
+          btn.disabled = false;
+          btn.textContent = '确认配对并进入工作台';
+        }
+      });
+    };
+    if (document.body) render();
+    else window.addEventListener('DOMContentLoaded', render, { once: true });
+  }
+
+  function hideAuthScreen() {
+    const host = document.getElementById('mobile-auth-screen');
+    if (host) host.hidden = true;
+  }
+
+  async function bootstrapAuth() {
+    const hash = window.location.hash || '';
+    const pairMatch = /[#&]pair=([a-f0-9]{16,128})/i.exec(hash);
+    if (pairMatch) {
+      try {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      } catch {}
+      try {
+        await redeemPair(pairMatch[1], '');
+        return;
+      } catch (err) {
+        showAuthScreen(err.message || '配对码无效或已过期，请重新扫码。');
+        return;
+      }
+    }
+
+    try {
+      const res = await fetch(apiBase + 'session', { credentials: 'same-origin', headers: authHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (data.authenticated) {
+        authenticated = true;
+        connectWs();
+        if (authResolver) {
+          const r = authResolver;
+          authResolver = null;
+          r();
+        }
+        return;
+      }
+    } catch {}
+    showAuthScreen('');
+  }
+
+  function pickLocalUpload({ accept = '*/*', multiple = false } = {}) {
+    return new Promise(resolve => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = accept;
+      input.multiple = multiple;
+      input.style.display = 'none';
+      document.body.appendChild(input);
+      let settled = false;
+      const done = files => {
+        if (settled) return;
+        settled = true;
+        input.remove();
+        resolve(files);
+      };
+      input.addEventListener('change', () => done(Array.from(input.files || [])));
+      input.addEventListener('cancel', () => done([]));
+      window.addEventListener('focus', () => setTimeout(() => done([]), 600), { once: true });
+      input.click();
+    });
+  }
+
+  async function uploadFile(file, kind, chatId = '') {
+    await authPromise;
+    const res = await fetch(apiBase + 'upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders({
+        'Content-Type': 'application/octet-stream',
+        'X-Upload-Kind': kind,
+        'X-Chat-Id': chatId,
+        'X-File-Name': encodeURIComponent(file.name || 'upload.bin'),
+      }),
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || '文件上传失败。');
+    return data;
+  }
+
+  function browseRemoteFolder(initialPath = '') {
+    return new Promise(resolve => {
+      let dlg = document.getElementById('mobile-dir-dialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'mobile-dir-dialog';
+        document.body.appendChild(dlg);
+      }
+      let currentPath = initialPath || '';
+      let parentPath = '';
+      let finished = false;
+      const finish = value => {
+        if (finished) return;
+        finished = true;
+        if (dlg.open) dlg.close();
+        resolve(value);
+      };
+
+      dlg.innerHTML = `
+        <header class="dialog-header">
+          <h2>选择电脑上的目录</h2>
+          <button type="button" id="mdir-close" class="icon-button" aria-label="关闭">×</button>
+        </header>
+        <div class="mobile-dir-path" id="mdir-path">正在加载…</div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <button type="button" id="mdir-up" class="quiet">↑ 上级目录</button>
+          <button type="button" id="mdir-drives" class="quiet">磁盘列表</button>
+        </div>
+        <div class="mobile-dir-list" id="mdir-list"></div>
+        <div class="dialog-actions">
+          <button type="button" id="mdir-cancel">取消</button>
+          <button type="button" id="mdir-select" class="primary">选择当前目录</button>
+        </div>`;
+
+      const pathEl = dlg.querySelector('#mdir-path');
+      const listEl = dlg.querySelector('#mdir-list');
+      const selectBtn = dlg.querySelector('#mdir-select');
+
+      async function load(target) {
+        pathEl.textContent = target || '电脑磁盘列表';
+        listEl.innerHTML = '<p class="hint" style="padding:12px;">正在读取目录…</p>';
+        try {
+          const data = await apiJson('browse-dirs?path=' + encodeURIComponent(target || ''));
+          currentPath = data.path || '';
+          parentPath = data.parent || '';
+          pathEl.textContent = currentPath || '请选择磁盘';
+          selectBtn.disabled = !currentPath;
+          if (!data.entries?.length) {
+            listEl.innerHTML = '<p class="hint" style="padding:12px;">此目录下没有子文件夹。</p>';
+            return;
+          }
+          listEl.innerHTML = '';
+          for (const entry of data.entries) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'mobile-dir-item';
+            btn.textContent = '📁 ' + entry.name;
+            btn.onclick = () => load(entry.path);
+            listEl.appendChild(btn);
+          }
+        } catch (err) {
+          listEl.innerHTML = `<p class="hint" style="padding:12px;">${err.message}</p>`;
+        }
+      }
+
+      dlg.querySelector('#mdir-close').onclick = () => finish([]);
+      dlg.querySelector('#mdir-cancel').onclick = () => finish([]);
+      dlg.querySelector('#mdir-up').onclick = () => load(parentPath);
+      dlg.querySelector('#mdir-drives').onclick = () => load('');
+      selectBtn.onclick = () => finish(currentPath ? [currentPath] : []);
+      dlg.addEventListener('cancel', () => finish([]), { once: true });
+      dlg.showModal();
+      void load(currentPath);
+    });
+  }
+
+  async function mobileCopyText(text) {
+    const str = String(text ?? '');
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(str); return; } catch {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.style.cssText = 'position:fixed;opacity:0;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try { document.execCommand('copy'); } finally { ta.remove(); }
+  }
+
+  const allMethods = [
+    'snapshot', 'role-save', 'role-enabled', 'role-clone', 'avatar-list', 'avatar-upload', 'role-delete', 'role-login',
+    'agent-info', 'agent-guide', 'agent-install', 'location-save', 'location-proxy-save', 'location-test',
+    'location-setup-ssh-key', 'location-mcp-start', 'location-mcp-stop', 'location-mcp-revoke-directories',
+    'location-mcp-revoke-commands', 'location-delete', 'project-save', 'project-move', 'project-delete',
+    'project-import-scan', 'project-import-run',
+    'chat-add', 'chat-save', 'chat-role-settings', 'chat-flow', 'chat-discussion', 'chat-order', 'chat-delete',
+    'draft', 'attachment-stage', 'attachment-remove', 'attachment-restore', 'read', 'send', 'pause', 'settings',
+    'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals',
+    'terminal-open', 'terminal-input', 'terminal-resize', 'terminal-close', 'models',
+    'cli-update-preference', 'cli-update-check', 'cli-update-install', 'account-usage', 'usage-guide', 'claude-cli',
+    'app-update-check', 'app-update-release-page', 'app-update-download', 'app-update-status',
+    'app-update-prepare', 'app-update-install', 'app-update-ready',
+    'project-select', 'project-order', 'project-search', 'chat-messages', 'chat-search', 'other-chats-search',
+    'message-details', 'chat-runs',
+    'queue-resume', 'queue-pause', 'queue-remove', 'queue-move', 'queue-now', 'queue-restore',
+    'schedule-message', 'schedule-workflow', 'schedule-edit', 'force-stop',
+    'agent-terminals', 'agent-terminal-open', 'agent-terminal-input', 'agent-terminal-resize',
+    'agent-terminal-close', 'agent-terminal-screen',
+    'skill-get', 'skill-save', 'skill-delete', 'skill-cancel', 'skill-models', 'skill-sources-save',
+    'skill-enabled', 'message-images', 'message-image-original',
+    'quota-action', 'quota-screen', 'quota-resize', 'quota-stop',
+    'gemini-web-open', 'gemini-web-link', 'gemini-web-open-turn', 'gemini-web-clipboard-reply', 'gemini-web-reply',
+    'chat-session-reset', 'chat-disband',
+    'workflow-create', 'workflow-resume', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
+    'workflow-generated-update', 'workflow-priority-save', 'workflow-template-save',
+    'workflow-group-save', 'workflow-group-start', 'workflow-group-stop', 'workflow-group-resume',
+    'workflow-group-finish', 'workflow-group-confirm-stop',
+    'chat-branch', 'chat-handoff', 'workbench-restart', 'workbench-quit', 'workbench-support',
+    'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
+  ];
+
+  const api = {};
+  for (const name of allMethods) {
+    api[name] = (...args) => rpcCall(name, args);
+  }
+
+  api.copy = text => mobileCopyText(text);
+  api['clipboard-text'] = async () => {
+    if (navigator.clipboard && window.isSecureContext) {
+      try { return await navigator.clipboard.readText(); } catch {}
+    }
+    return '';
+  };
+  api.pick = async (kind, initialPath) => {
+    if (kind === 'folder') return browseRemoteFolder(initialPath);
+    const files = await pickLocalUpload({ multiple: kind === 'files' });
+    if (!files.length) return [];
+    const paths = [];
+    for (const file of files) {
+      const uploaded = await uploadFile(file, 'temp');
+      if (uploaded.path) paths.push(uploaded.path);
+    }
+    return paths;
+  };
+  api.image = async chatId => {
+    const files = await pickLocalUpload({ accept: 'image/*', multiple: false });
+    if (!files.length) throw new Error('已取消选择图片。');
+    const uploaded = await uploadFile(files[0], 'attachment', chatId);
+    return uploaded.result;
+  };
+  api['avatar-upload'] = async () => {
+    const files = await pickLocalUpload({ accept: 'image/png,image/jpeg,image/webp', multiple: false });
+    if (!files.length) return null;
+    const uploaded = await uploadFile(files[0], 'avatar');
+    return uploaded.result;
+  };
+  api.open = async (filename, projectId, opts) => {
+    if (/^https?:\/\//i.test(String(filename || ''))) {
+      window.open(filename, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const result = await rpcCall('open', [filename, projectId, opts]);
+    if (result?.mobileOpenUrl) {
+      window.open(result.mobileOpenUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    return result;
+  };
+  api['workbench-quit'] = async () => {
+    if (!window.confirm('确认从手机端退出电脑上的 AI 小队工作台吗？退出后手机连接也会断开。')) return false;
+    return rpcCall('workbench-quit', []);
+  };
+  api['workbench-restart'] = async () => {
+    if (!window.confirm('确认从手机端重启电脑上的 AI 小队工作台吗？')) return false;
+    return rpcCall('workbench-restart', []);
+  };
+  api.on = (name, callback) => {
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(callback);
+    return () => listeners.get(name)?.delete(callback);
+  };
+  api.onFiles = () => {};
+  api.isMobileWeb = true;
+
+  window.desk = api;
+
+  let landscapeMode = 'off'; // 'off' | 'native' | 'simulated'
+  const landscapeButtons = new Set();
+
+  function syncLandscapeButtons() {
+    const active = landscapeMode !== 'off';
+    for (const btn of landscapeButtons) {
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('is-active', active);
+      btn.textContent = active ? '竖屏' : '横屏';
+      btn.title = active ? '恢复竖屏视图' : '切换为横屏视图';
+    }
+  }
+
+  async function enterLandscape() {
+    let locked = false;
+    try {
+      const root = document.documentElement;
+      if (!document.fullscreenElement && root.requestFullscreen) {
+        await root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+      }
+      if (screen.orientation?.lock) {
+        await screen.orientation.lock('landscape');
+        locked = true;
+      }
+    } catch {}
+
+    if (locked) {
+      landscapeMode = 'native';
+      document.body.classList.remove('mobile-force-landscape');
+    } else {
+      landscapeMode = 'simulated';
+      document.body.classList.add('mobile-force-landscape');
+    }
+    try { sessionStorage.setItem(LANDSCAPE_KEY, '1'); } catch {}
+    syncLandscapeButtons();
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  async function exitLandscape() {
+    landscapeMode = 'off';
+    document.body.classList.remove('mobile-force-landscape');
+    try { sessionStorage.removeItem(LANDSCAPE_KEY); } catch {}
+    try { screen.orientation?.unlock?.(); } catch {}
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+    syncLandscapeButtons();
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  function toggleLandscape() {
+    if (landscapeMode === 'off') void enterLandscape();
+    else void exitLandscape();
+  }
+
+  function createLandscapeButton() {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quiet mobile-only-btn mobile-landscape-btn';
+    btn.setAttribute('aria-label', '切换横竖屏');
+    btn.onclick = toggleLandscape;
+    landscapeButtons.add(btn);
+    syncLandscapeButtons();
+    return btn;
+  }
+
+  function installMobileUi() {
+    document.body.classList.add('mobile-web');
+
+    if ('serviceWorker' in navigator && /^https?:$/.test(window.location.protocol)) {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'mobile-backdrop';
+    backdrop.onclick = () => document.body.classList.remove('mobile-drawer-open');
+    document.body.appendChild(backdrop);
+
+    const toggleDrawer = force => {
+      if (typeof force === 'boolean') document.body.classList.toggle('mobile-drawer-open', force);
+      else document.body.classList.toggle('mobile-drawer-open');
+    };
+
+    const chatHeader = document.querySelector('#chat-view .chat-header');
+    if (chatHeader) {
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button';
+      menuBtn.className = 'icon-button mobile-only-btn';
+      menuBtn.setAttribute('aria-label', '打开菜单');
+      menuBtn.title = '菜单';
+      menuBtn.textContent = '☰';
+      menuBtn.style.fontSize = '20px';
+      menuBtn.onclick = () => toggleDrawer();
+      chatHeader.prepend(menuBtn);
+
+      chatHeader.appendChild(createLandscapeButton());
+
+      const toolsBtn = document.createElement('button');
+      toolsBtn.type = 'button';
+      toolsBtn.className = 'quiet mobile-only-btn';
+      toolsBtn.textContent = '工具';
+      toolsBtn.title = '打开终端 / 文件 / 任务输出';
+      toolsBtn.onclick = () => {
+        const panel = document.getElementById('tools-panel');
+        if (panel && !panel.hidden) {
+          document.getElementById('tools-close')?.click();
+        } else {
+          document.getElementById('tool-files')?.click();
+        }
+      };
+      chatHeader.appendChild(toolsBtn);
+
+      const toolsHeader = document.querySelector('#tools-panel > header');
+      if (toolsHeader) {
+        const bar = document.createElement('div');
+        bar.className = 'mobile-only-btn';
+        bar.style.cssText = 'gap:4px;margin-right:4px;';
+        for (const [id, label] of [
+          ['tool-files', '文件'],
+          ['tool-activity', '输出'],
+          ['tool-terminal', '终端'],
+          ['tool-workflow', '流程'],
+        ]) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'quiet';
+          b.style.padding = '4px 7px';
+          b.textContent = label;
+          b.onclick = () => document.getElementById(id)?.click();
+          bar.appendChild(b);
+        }
+        const closeBtn = document.getElementById('tools-close');
+        toolsHeader.insertBefore(bar, closeBtn);
+      }
+    }
+
+    const editorView = document.getElementById('editor-view');
+    if (editorView) {
+      const ensureEditorMenu = () => {
+        const header = editorView.querySelector('.editor > header');
+        if (!header || header.querySelector('.mobile-editor-menu')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'icon-button mobile-only-btn mobile-editor-menu';
+        btn.setAttribute('aria-label', '打开菜单');
+        btn.textContent = '☰';
+        btn.style.fontSize = '20px';
+        btn.onclick = () => toggleDrawer();
+        header.prepend(btn);
+        header.appendChild(createLandscapeButton());
+      };
+      new MutationObserver(ensureEditorMenu).observe(editorView, { childList: true, subtree: true });
+      ensureEditorMenu();
+    }
+
+    const sidebarList = document.getElementById('sidebar-list');
+    if (sidebarList) {
+      sidebarList.addEventListener('click', event => {
+        if ((window.innerWidth <= 860 || landscapeMode !== 'off') && event.target.closest('.list-row')) {
+          toggleDrawer(false);
+        }
+      });
+    }
+
+    function buildTermKeyBar(sendSeq) {
+      const bar = document.createElement('div');
+      bar.className = 'mobile-term-keys';
+      const keys = [
+        ['Esc', '\x1b'],
+        ['Tab', '\t'],
+        ['Ctrl+C', '\x03'],
+        ['Ctrl+D', '\x04'],
+        ['↑', '\x1b[A'],
+        ['↓', '\x1b[B'],
+        ['←', '\x1b[D'],
+        ['→', '\x1b[C'],
+        ['Enter', '\r'],
+      ];
+      for (const [label, seq] of keys) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.onclick = () => sendSeq(seq);
+        bar.appendChild(btn);
+      }
+      return bar;
+    }
+
+    const termTools = document.getElementById('terminal-tools');
+    if (termTools) {
+      termTools.appendChild(buildTermKeyBar(seq => {
+        const id = document.getElementById('terminal-list')?.value;
+        if (id) void api['terminal-input'](id, seq);
+      }));
+    }
+
+    const actTools = document.getElementById('activity-tools');
+    if (actTools) {
+      const bar = buildTermKeyBar(seq => {
+        const host = document.getElementById('agent-terminal-host');
+        if (!host || host.hidden) return;
+        void api['agent-terminals']().then(list => {
+          const roleId = document.getElementById('activity-role')?.value;
+          const active = (list || []).find(t => t.roleId === roleId && t.state !== 'ended');
+          if (active) return api['agent-terminal-input'](active.id, seq);
+        });
+      });
+      actTools.appendChild(bar);
+    }
+
+    try {
+      if (sessionStorage.getItem(LANDSCAPE_KEY) === '1') {
+        landscapeMode = 'simulated';
+        document.body.classList.add('mobile-force-landscape');
+        syncLandscapeButtons();
+      }
+    } catch {}
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && authenticated) connectWs();
+    });
+    window.addEventListener('pageshow', () => { if (authenticated) connectWs(); });
+    window.addEventListener('online', () => { if (authenticated) connectWs(); });
+  }
+
+  window.addEventListener('DOMContentLoaded', installMobileUi, { once: true });
+  void bootstrapAuth();
+})();

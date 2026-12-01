@@ -23,13 +23,19 @@ function content(parts) {
     throw new Error(`Unsupported Gemini input: ${part.type}. Use text or images.`);
   });
 }
-function translate(request, cache) {
+function translate(request, cache, { imageToolResults = false } = {}) {
   if (request.previous_response_id) throw new Error('Gemini bridge needs full input history, not previous_response_id.');
   const messages = [];
+  const toolImages = [];
+  const flushToolImages = () => {
+    if (toolImages.length) messages.push({ role: 'user', content: toolImages.splice(0) });
+  };
   if (request.instructions) messages.push({ role: 'system', content: request.instructions });
   const input = typeof request.input === 'string' ? [{ role: 'user', content: request.input }] : (request.input || []);
   for (const item of input) {
     if (item.type === 'reasoning') continue;
+    const toolResult = ['function_call_output', 'custom_tool_call_output'].includes(item.type);
+    if (!toolResult) flushToolImages();
     if (['function_call', 'custom_tool_call'].includes(item.type)) {
       const definition = flattenTools(request.tools).find(tool => tool.originalName === item.name && (!item.namespace || tool.namespace === item.namespace));
       const tool = cache.get(item.call_id) || { id: item.call_id, type: 'function', function: { name: definition?.name || item.name,
@@ -37,13 +43,23 @@ function translate(request, cache) {
       const last = messages.at(-1);
       if (last?.role === 'assistant' && last.tool_calls) last.tool_calls.push(tool);
       else messages.push({ role: 'assistant', content: null, tool_calls: [tool] });
-    } else if (['function_call_output', 'custom_tool_call_output'].includes(item.type)) {
-      const output = typeof item.output === 'string' ? item.output : JSON.stringify(item.output);
+    } else if (toolResult) {
+      let result = item.output;
+      if (imageToolResults && Array.isArray(result)) {
+        const images = result.filter(part => part?.type === 'input_image');
+        if (images.length) {
+          result = result.filter(part => part?.type !== 'input_image');
+          toolImages.push({ type: 'text', text: `Images from tool call ${item.call_id}.` }, ...content(images));
+          if (!result.length) result = 'Image output is attached after the tool results.';
+        }
+      }
+      const output = typeof result === 'string' ? result : JSON.stringify(result);
       messages.push({ role: 'tool', tool_call_id: item.call_id, content: output || '' });
     } else if (item.role) {
       messages.push({ role: item.role === 'developer' ? 'system' : item.role, content: content(item.content) });
     } else throw new Error(`Unsupported Gemini history item: ${item.type}`);
   }
+  flushToolImages();
   const tools = flattenTools(request.tools).map(tool => {
     if (tool.type === 'function') return { type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters || { type: 'object', properties: {} } } };
     if (tool.type === 'custom') return { type: 'function', function: { name: tool.name,
@@ -59,20 +75,67 @@ function translate(request, cache) {
 }
 async function* sse(body) {
   const decoder = new TextDecoder(); let buffer = '';
+  const dataFrom = block => block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+  const parse = data => {
+    try { return JSON.parse(data); }
+    catch { throw new Error('Upstream sent malformed stream data.'); }
+  };
   for await (const chunk of body) {
-    buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+    buffer += decoder.decode(chunk, { stream: true });
     let boundary;
-    while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-      const block = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-      const data = block.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-      if (data && data !== '[DONE]') yield JSON.parse(data);
+    while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+      if (boundary.index > MAX_BODY) throw new Error('Upstream stream record too large.');
+      const data = dataFrom(buffer.slice(0, boundary.index));
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      if (data === '[DONE]') return;
+      if (data) yield parse(data);
     }
     if (buffer.length > MAX_BODY) throw new Error('Upstream stream record too large.');
   }
-  if (buffer.trim() && buffer.startsWith('data:')) { const data = buffer.slice(5).trim(); if (data !== '[DONE]') yield JSON.parse(data); }
+  const data = dataFrom(buffer + decoder.decode()).trim();
+  if (data && data !== '[DONE]') yield parse(data);
+}
+function providerError(label, status) {
+  const advice = {
+    400: 'Invalid request. Check the model and request settings.',
+    401: 'Authentication failed. Check the API key.',
+    403: 'Access forbidden. Check the API key and model access.',
+    404: 'Invalid model or endpoint. Check the model and base URL.',
+    429: 'Quota exceeded or rate limited. Check provider quota and billing.',
+  };
+  const http = Number.isInteger(status) && status >= 400 && status <= 599 ? status : null;
+  const error = new Error(http ? `${label} returned HTTP ${http}. ${advice[http] || 'Check provider status and try again.'}` : `${label} reported an error in the response stream.`);
+  error.upstreamStatus = http;
+  return error;
 }
 function safeError(error, secret) {
   return String(error?.message || 'Request failed.').split(secret || '\0').join('[redacted]').slice(0, 1000);
+}
+function appendToolDelta(part, { calls, ids, indexes }, nextOutputIndex) {
+  const id = part.id || '';
+  const hasIndex = Number.isInteger(part.index) && part.index >= 0;
+  const indexed = hasIndex ? indexes.get(part.index) : undefined;
+  // Some providers omit indexes or repeat one index for multiple distinct call IDs.
+  if (!id && (indexed === null || (!hasIndex && calls.length > 1))) {
+    throw new Error('Upstream returned ambiguous tool call fragments.');
+  }
+  let entry = id ? ids.get(id) : indexed;
+  if (!entry && indexed && !indexed.call.id) entry = indexed;
+  if (!entry && !hasIndex && calls.length === 1 && (!id || !calls[0].call.id)) entry = calls[0];
+  if (!entry) {
+    entry = { index: nextOutputIndex(), call: { id, type: 'function', function: { name: '', arguments: '' } } };
+    calls.push(entry);
+  }
+  if (id) {
+    entry.call.id = id;
+    ids.set(id, entry);
+  }
+  if (hasIndex) indexes.set(part.index, indexed === undefined || indexed === entry ? entry : null);
+  const name = part.function?.name;
+  if (name && entry.call.function.name && name !== entry.call.function.name) throw new Error('Upstream returned ambiguous tool call fragments.');
+  if (name) entry.call.function.name = name;
+  for (const [key, value] of Object.entries(part)) if (!['id', 'index', 'type', 'function'].includes(key)) entry.call[key] = value;
+  entry.call.function.arguments += part.function?.arguments || '';
 }
 async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch, onRequest }) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -87,19 +150,20 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
     const controller = new AbortController(); controllers.add(controller);
     const deadline = setTimeout(() => controller.abort(), 10 * 60 * 1000);
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+    let failStream;
     try {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) throw new Error('Request exceeds 32 MiB.'); chunks.push(chunk); }
       const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (onRequest) onRequest(request);
       const chat = settings.mode === 'chat';
-      const body = chat ? translate(request, cache) : request;
+      const body = chat ? translate(request, cache, { imageToolResults: settings.id === 'gemini' }) : request;
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
       const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       if (!upstream.ok) {
         // Provider error payloads can echo prompts or credentials; expose only status.
-        await upstream.body?.cancel();
-        throw new Error(`${settings.label} returned HTTP ${upstream.status}. Check API key, model access, endpoint, balance, and provider status.`);
+        await upstream.body?.cancel().catch(() => {});
+        throw providerError(settings.label, upstream.status);
       }
       if (!chat) {
         res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
@@ -108,12 +172,15 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       }
       const id = 'resp_' + crypto.randomUUID().replaceAll('-', '');
       let sequence = 0, text = '', messageIndex = -1, outputIndex = 0, finish = '', usage = {};
-      const tools = new Map(), output = [];
+      const tools = { calls: [], ids: new Map(), indexes: new Map() }, output = [];
+      const nextOutputIndex = () => outputIndex++;
       const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), model: request.model, status: 'in_progress', output: [] };
       if (request.stream) res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
       const emit = (type, data) => { if (request.stream) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`); };
+      failStream = message => emit('response.failed', { response: { ...response, status: 'failed', error: { code: 'api_bridge_error', message } } });
       emit('response.created', { response }); emit('response.in_progress', { response });
       for await (const chunk of sse(upstream.body)) {
+        if (chunk.error) throw providerError(settings.label, chunk.error.code);
         if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0]; if (!choice) continue;
         if (choice.finish_reason) finish = choice.finish_reason;
@@ -121,7 +188,7 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
         if (delta.refusal) throw new Error('Gemini refused this request.');
         if (delta.content) {
           if (messageIndex < 0) {
-            messageIndex = outputIndex++;
+            messageIndex = nextOutputIndex();
             output[messageIndex] = { id: 'msg_' + crypto.randomUUID(), type: 'message', role: 'assistant', status: 'in_progress', content: [] };
             emit('response.output_item.added', { output_index: messageIndex, item: output[messageIndex] });
             emit('response.content_part.added', { item_id: output[messageIndex].id, output_index: messageIndex, content_index: 0, part: { type: 'output_text', text: '', annotations: [] } });
@@ -129,17 +196,7 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
           text += delta.content;
           emit('response.output_text.delta', { item_id: output[messageIndex].id, output_index: messageIndex, content_index: 0, delta: delta.content });
         }
-        for (const part of delta.tool_calls || []) {
-          let entry = tools.get(part.index);
-          if (!entry) {
-            entry = { index: outputIndex++, call: { id: part.id, type: 'function', function: { name: part.function?.name || '', arguments: '' } }, started: false };
-            tools.set(part.index, entry);
-          }
-          if (part.id) entry.call.id = part.id;
-          if (part.function?.name) entry.call.function.name = part.function.name;
-          for (const [key, value] of Object.entries(part)) if (!['id', 'index', 'type', 'function'].includes(key)) entry.call[key] = value;
-          entry.call.function.arguments += part.function?.arguments || '';
-        }
+        for (const part of delta.tool_calls || []) appendToolDelta(part, tools, nextOutputIndex);
       }
       if (!finish) throw new Error('Gemini stream ended before a finish reason. Retry this turn.');
       if (!['stop', 'tool_calls', 'function_call', 'length'].includes(finish)) throw new Error('Gemini stopped without a usable completion. Check the provider response or try a different prompt.');
@@ -149,11 +206,11 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
         emit('response.content_part.done', { item_id: message.id, output_index: messageIndex, content_index: 0, part: message.content[0] });
         emit('response.output_item.done', { output_index: messageIndex, item: message });
       }
-      for (const entry of tools.values()) {
+      const definitions = flattenTools(request.tools);
+      const toolItems = tools.calls.map(entry => {
         const call = entry.call;
         if (!call.id || !call.function.name) throw new Error('Gemini returned an incomplete tool call.');
-        cache.set(call.id, call);
-        const definition = flattenTools(request.tools).find(tool => tool.name === call.function.name);
+        const definition = definitions.find(tool => tool.name === call.function.name);
         if (!definition) throw new Error('Gemini selected an unknown tool.');
         const custom = definition.type === 'custom';
         const item = { id: 'fc_' + crypto.randomUUID(), type: custom ? 'custom_tool_call' : 'function_call', call_id: call.id, name: definition.originalName, status: 'completed', ...(definition.namespace ? { namespace: definition.namespace } : {}) };
@@ -161,7 +218,15 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
           const args = argumentsObject(call.function.arguments);
           if (typeof args.input !== 'string') throw new Error('Custom tool call is missing its input string.');
           item.input = args.input;
-        } else { JSON.parse(call.function.arguments || '{}'); item.arguments = call.function.arguments || '{}'; }
+        } else {
+          item.arguments = call.function.arguments || '{}';
+          try { JSON.parse(item.arguments); }
+          catch { throw new Error('Upstream returned invalid tool arguments.'); }
+        }
+        return { entry, custom, item };
+      });
+      for (const { entry, custom, item } of toolItems) {
+        cache.set(entry.call.id, entry.call);
         output[entry.index] = item;
         emit('response.output_item.added', { output_index: entry.index, item: { ...item, status: 'in_progress', ...(custom ? { input: '' } : { arguments: '' }) } });
         emit(custom ? 'response.custom_tool_call_input.delta' : 'response.function_call_arguments.delta', { item_id: item.id, output_index: entry.index, delta: custom ? item.input : item.arguments });
@@ -178,8 +243,9 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       res.end();
     } catch (error) {
       const message = safeError(error, apiKey);
-      if (res.headersSent) res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', code: 'api_bridge_error', message })}\n\n`);
-      else { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, type: 'api_bridge_error' } })); }
+      if (res.headersSent && failStream) { failStream(message); res.end(); }
+      else if (res.headersSent) res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', code: 'api_bridge_error', message })}\n\n`);
+      else { res.writeHead(error?.upstreamStatus || 502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, type: 'api_bridge_error' } })); }
     } finally { clearTimeout(deadline); controllers.delete(controller); }
   });
   server.requestTimeout = 600000;

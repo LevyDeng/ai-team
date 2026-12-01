@@ -118,6 +118,34 @@ async function run({ window, store, app, fixture, js, errors, services }) {
   await loaded;
   await until(js, `$('project-select')?.value === ${JSON.stringify(project.id)} && $('project-order').value === 'name' && $('messages').children.length === 40`);
   assert.deepEqual(await js(projectOptions), byName.toReversed());
+
+  const guest = fixture.roles[1];
+  assert(!chat.roleIds.includes(guest.id));
+  chat.nativeSessions = {
+    [roleId]: { id: 'member-session', status: 'ready' },
+    [guest.id]: { id: 'guest-session', status: 'uncertain' },
+  };
+  const failure = (sessionId) => store.message(chat.id, {
+    kind: 'assistant', roleId: guest.id, roleName: guest.name, status: 'failed',
+    note: 'The stream ended.', agentSessionId: sessionId,
+  });
+  const earlier = failure('earlier-session');
+  const current = failure('guest-session');
+  await js(`(async()=>{state=await api.snapshot();await loadMessagePage();})()`);
+  const button = id => `$('msg-'+${JSON.stringify(id)}).querySelector('.reset-failed-session')`;
+  assert.equal(await js(button(earlier.id) + '.hidden'), true);
+  assert.equal(await js(button(current.id) + '.hidden'), false);
+  await assert.rejects(js(`api['chat-session-reset'](${JSON.stringify(chat.id)},${JSON.stringify(guest.id)},'earlier-session')`), /原生会话已变更/u);
+  assert.equal(chat.nativeSessions[guest.id].id, 'guest-session');
+  await js(`window.confirm=()=>false;${button(current.id)}.click()`);
+  assert.equal(chat.nativeSessions[guest.id].id, 'guest-session');
+  const messageIds = chat.messages.map(message => message.id);
+  await js(`window.confirm=()=>true;${button(current.id)}.click()`);
+  await until(js, button(current.id) + '.hidden');
+  assert.equal(chat.nativeSessions[guest.id], undefined);
+  assert.equal(chat.nativeSessions[roleId].id, 'member-session');
+  assert.deepEqual(chat.messages.map(message => message.id), messageIds);
+
   assert.deepEqual(errors, []);
   console.log('Workspace migration UI smoke passed.');
   app.exit(0);

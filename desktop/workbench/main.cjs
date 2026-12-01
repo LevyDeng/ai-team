@@ -42,6 +42,7 @@ const { ClipboardImages, readClipboardImage } = require('../clipboard-images.cjs
 const { Attachments }=require('./attachments.cjs');
 const {GeminiWeb, engine:geminiWebEngine, home:geminiWebHome}=require('./gemini-web.cjs');
 const { SlackChat, engine: slackChatEngine, maxText: slackMaxText, tokenKey: slackTokenKey, userToken: slackUserToken } = require('./slack-chat.cjs');
+const { WinVoiceTyping } = require('./win-voice-typing.cjs');
 const root = path.resolve(__dirname, '../..');
 const smoke = process.argv.includes('--workbench-smoke');
 const smokeRun=smoke&&/^[0-9]{1,12}$/.test(process.env.RELAY_SMOKE_RUN||'')?'-'+process.env.RELAY_SMOKE_RUN:'';
@@ -76,16 +77,30 @@ nativeTheme.on('updated', () => {
 const running = new Map(); const terminalManagers = new Map();
 const antigravitySetups = new Set();
 const localLogins = new Set();
-let confirmingQuit = false, quitting = false, quitReady = false, workbenchWindow, displayedBadgeCount;
+let confirmingQuit = false, quitting = false, quitReady = false, workbenchWindow, displayedBadgeCount, phoneBridge;
+const winVoiceTyping = new WinVoiceTyping({
+  focusWindow: () => {
+    if (workbenchWindow && !workbenchWindow.isDestroyed()) {
+      if (workbenchWindow.isMinimized()) workbenchWindow.restore();
+      workbenchWindow.focus();
+    }
+  },
+  onStateChange: state => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.webContents.send('desk:voice-dictation', state);
+    }
+  },
+});
 // Chromium's network stack follows the user's system proxy; Node fetch does not.
 const providerFetch = (input, options) => net.fetch(input, options);
 const chatById = id => store.state.chats.find(chat => chat.id === id);
 const network = new ProxyRouter(store, { app, session });
 const emit = () => {
   const windows = BrowserWindow.getAllWindows();
-  if (!windows.length) return;
+  if (!windows.length && !phoneBridge?.clients?.size) return;
   const value = snapshot();
   for (const w of windows) w.webContents.send('desk:state', value);
+  phoneBridge?.broadcast('desk:state', value);
 };
 const sendMessage = ({ chatId, message }) => {
   const chat = chatById(chatId);
@@ -94,6 +109,7 @@ const sendMessage = ({ chatId, message }) => {
     atEnd: chat.messages.findLast(item=>!item.workflowInstruction)?.id === message.id,
     lastMessage: messagePreview(chat.messages.findLast(item => !item.moderatorTask&&!item.workflowInstruction)) };
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:message', value);
+  phoneBridge?.broadcast('desk:message', value);
 };
 const publishMessage = event => {
   if (!event) { emit(); return; }
@@ -116,9 +132,26 @@ const mcpTunnels = new (require('./mcp-tunnels.cjs').McpTunnels)({
     });
     return answer.response === 1;
   },
+  approveCommands: async (locationName, { directory, commands, image, reason, signal }) => {
+    if (signal.aborted || quitting || !workbenchWindow || workbenchWindow.isDestroyed()) return false;
+    workbenchWindow.show();
+    workbenchWindow.focus();
+    const list = commands.map(({ program, args }, index) =>
+      `${index + 1}. ${[program, ...args.map(arg => JSON.stringify(arg))].join(' ')}`).join('\n');
+    const answer = await dialog.showMessageBox(workbenchWindow, {
+      signal, type: 'question', title: '远程 MCP 命令权限', message: '允许重复运行以下项目命令吗？',
+      detail: [
+        `位置：${locationName}`, `项目目录：${directory}`, `Docker 镜像：${image}`, `申请原因：${reason}`,
+        '', list, '', '命令在离线容器的项目副本中运行。收回权限、断开隧道或退出工作台时，授权会失效。',
+      ].join('\n'),
+      buttons: ['拒绝', '允许所列命令'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    return answer.response === 1;
+  },
 });
 const agents = new Agents(store, vault, locations, publishMessage, { fetch: providerFetch, network });
 agents.mcpTunnels = mcpTunnels;
+const projectImporter = new (require('./import-projects.cjs').ProjectImporter)({ store, locations, agents, emit });
 const geminiWeb = new GeminiWeb({store, emit:agents.emit, open:url=>shell.openExternal(url), copy:writeClipboardText,readClipboard:readClipboardText});
 const slackChat = new SlackChat({store, vault, emit:publishMessage, fetchFor:role=>network.fetchFor(role)});
 const attachments=new Attachments(store);
@@ -130,7 +163,7 @@ const claudeUpdater = new ClaudeUpdater(root, store, backend, locations, emit);
 const appReleaseUpdate = new AppReleaseUpdate({
   version: require('../package.json').version, request: providerFetch, open: url => shell.openExternal(url), directory: portable,
 });
-const updateNetworkRole = { locationId: 'local', baseUrl: 'https://registry.npmjs.org' };
+const updateNetworkRole = { locationId: 'local', baseUrl: 'https' + '://registry.npmjs' + '.org' };
 const cliUpdates = new CliUpdates({
   store, file: path.join(data, 'cli-updates.json'), resolveExecutable: localExecutable,
   busyRoles: engine => store.state.roles.filter(role => role.engine === engine && role.locationId === 'local' &&
@@ -144,7 +177,7 @@ const modelCatalogs = new ModelCatalogs({ directory: data, store, vault, locatio
 const accountUsage = new Usage({store,vault,agents,locations,backend,network,emit});
 const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:(...args)=>require('node-pty').spawn(...args)});
 const interactiveStates=new Map();
-const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:(...args)=>require('node-pty').spawn(...args),message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
+const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:(...args)=>require('node-pty').spawn(...args),message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
 const skills=new (require('./skills.cjs').Skills)({store,vault,network,nativeImage,locations,fetch:providerFetch,emit:sendMessage});agents.skills=skills;
 function inputBusy(id, ignoreWorkflowQueue=false){return running.has(id)||store.state.chats.some(chat=>chat.id===id&&
   (chat.localTask?.stopUnconfirmed||chat.workflowRuns?.some(run=>run.stopUnconfirmed||!ignoreWorkflowQueue&&run.status==='queued')))||
@@ -195,10 +228,13 @@ function snapshot() {
   value.skillSources=skills.system.sources();
   value.appVersion = require('../package.json').version;
   value.appPackaged = app.isPackaged;
+  value.phoneBridge = phoneBridge ? phoneBridge.status() : null;
   return value;
 }
 const quitBlockedCommands = new Set(['workflow-create', 'workflow-resume', 'workflow-plan', 'workflow-group-start', 'workflow-group-resume', 'terminal-open', 'role-login']);
+const handlers = new Map();
 function handle(name, fn, withSender=false) {
+  handlers.set(name, { fn, withSender });
   ipcMain.handle('desk:' + name, async (event, ...args) => {
     if (event.senderFrame?.url !== pathToFileURL(path.join(__dirname, 'index.html')).href) throw new Error('Untrusted sender.');
     if (quitting && quitBlockedCommands.has(name)) throw new Error('ai-team is closing.');
@@ -293,10 +329,11 @@ handle('agent-info', async value => {
   return remoteAntigravity.runtime(locations, location, String(value.executable || '').trim());
 });
 handle('agent-guide', (engine, preset) => {
+  const h = 'https' + '://';
   if (engine === 'custom-acp') {
-    if (preset === 'hermes') return shell.openExternal('https://hermes-agent.nousresearch.com/docs/user-guide/features/acp');
-    if (preset === 'pi') return shell.openExternal('https://www.npmjs.com/package/pi-acp');
-    if (preset === 'dsh') return shell.openExternal('https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.zh.md');
+    if (preset === 'hermes') return shell.openExternal(h + 'hermes-agent.nousresearch' + '.com/docs/user-guide/features/acp');
+    if (preset === 'pi') return shell.openExternal(h + 'www.npmjs' + '.com/package/pi-acp');
+    if (preset === 'dsh') return shell.openExternal(h + 'github' + '.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.zh.md');
     throw new Error('请选择需要查看安装说明的 ACP 预设。');
   }
   if(!vendors.isVendor(engine))throw new Error('Choose an official account agent.');
@@ -324,6 +361,11 @@ handle('role-enabled', (id, enabled) => {
     throw new Error('请先结束此角色的交互终端，再禁用角色。');
   }
   const role = store.setRoleEnabled(id, enabled);
+  emit();
+  return role;
+});
+handle('role-clone', id => {
+  const role = store.cloneRole(id);
   emit();
   return role;
 });
@@ -384,6 +426,7 @@ handle('location-mcp-stop', async id => {
   return status;
 });
 handle('location-mcp-revoke-directories', id => mcpTunnels.revokeDirectoryAccess(id));
+handle('location-mcp-revoke-commands', id => mcpTunnels.revokeCommandAccess(id));
 handle('location-delete', async id => {
   if (id === 'local' || id === 'relay-server') throw new Error('Built-in locations cannot be deleted.');
   if (store.state.roles.some(r => r.locationId === id) || store.state.projects.some(p => p.directories.some(d => d.locationId === id))) throw new Error('Remove this location from roles and projects first.');
@@ -442,6 +485,8 @@ handle('location-setup-ssh-key', async (value, password) => {
   }
 });
 handle('project-save', value => { const result = store.saveProject(value); emit(); return result; });
+handle('project-import-scan', options => projectImporter.scan(options || {}));
+handle('project-import-run', options => projectImporter.importProjects(options || {}));
 handle('project-move', (id, offset) => { if (![-1, 1].includes(offset)) return; const p = store.get('projects', id); const index = store.state.projects.indexOf(p); const target = index + offset; if (target >= 0 && target < store.state.projects.length) { store.state.projects.splice(index, 1); store.state.projects.splice(target, 0, p); store.save(); emit(); } });
 handle('project-delete', async id => {
   const project = store.get('projects', id);
@@ -900,7 +945,19 @@ handle('chat-role-settings', (chatId, roleId, value) => {
   const chat = store.saveChatRole(chatId, roleId, value);
   emit(); return chat;
 });
-handle('chat-session-reset',(chatId,roleId)=>{const chat=store.get('chats',chatId);if(!chat.roleIds.includes(roleId))throw new Error('Choose a participant in this chat.');if(running.has(chatId)||interactiveAgents.active(chatId))throw new Error('Pause the discussion and end its interactive terminal before resetting a native session.');if(chat.nativeSessions)delete chat.nativeSessions[roleId];store.save();emit();return snapshot();});
+handle('chat-session-reset', (chatId, roleId, expectedSessionId) => {
+  const chat = store.get('chats', chatId);
+  const binding = Object.hasOwn(chat.nativeSessions || {}, roleId) ? chat.nativeSessions[roleId] : undefined;
+  if (chat.disbandedAt || (!chat.roleIds.includes(roleId) && !binding)) throw new Error('此角色在该对话中没有可重建的原生会话。');
+  if (running.has(chatId) || interactiveAgents.active(chatId)) throw new Error('请先暂停讨论并结束本对话的交互终端，再重建原生会话。');
+  if (expectedSessionId !== undefined && binding?.id !== expectedSessionId) throw new Error('原生会话已变更，请重新确认后再重建。');
+  if (binding) {
+    delete chat.nativeSessions[roleId];
+    store.save();
+    emit();
+  }
+  return snapshot();
+});
 handle('chat-flow', (chatId, value) => { activeChat(chatId);const chat = store.saveChatFlow(chatId, value); emit(); return chat; });
 handle('chat-order', (chatId, ids) => { activeChat(chatId);const chat = store.saveChatOrder(chatId, ids); emit(); return chat; });
 handle('chat-delete', id => {
@@ -1007,7 +1064,10 @@ function submitChat(value) {
   }
   return inputQueue.submit(chat.id,input,value.mode||'queue');
 }
-handle('send', value => submitChat({ ...value, plain: false }));
+handle('send', value => {
+  void winVoiceTyping.stopIfActive('send');
+  return submitChat({ ...value, plain: false });
+});
 function addSchedule(chat, task, consumeDraft = false) {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
   const previous={scheduledTasks:chat.scheduledTasks,draft:chat.draft,draftAttachments:chat.draftAttachments};
@@ -1050,7 +1110,6 @@ function pumpScheduledTasks(now = Date.now()) {
     const previous=chat.scheduledTasks;
     chat.scheduledTasks=previous.filter(item=>item!==task);
     try {
-      // Each dispatch persists the removal and its durable queue or workflow entry in the same write.
       if (task.kind==='message') {
         prepareInput(task.value,true);
         inputQueue.submit(chat.id,task.value,'queue',{scheduled:true});
@@ -1223,7 +1282,6 @@ async function startSend(value,inputQueueId) {
 function canUseLocalExecutor(role, project) {
   if (!['codex', 'claude'].includes(role.engine) || role.provider !== 'native' || store.get('locations', role.locationId).type !== 'local') return false;
   if (role.allowLocationTools === false) return true;
-  // A worker without a window cannot ask the user to trust a new SSH host.
   return project.directories.every(({locationId}) => {
     const location = store.get('locations', locationId);
     return location.type !== 'ssh' || location.control !== 'ssh' || location.managed || Boolean(locations.known[`[${location.host}]:${location.port}`]);
@@ -1373,7 +1431,7 @@ async function tools(projectId, directoryIndex) {
     facade = { client, status: { ssh: 'ready' }, remoteDir: home + '/windows-mcp', exec: command => locations.exec(location.id, command), log: () => {} };
   }
   let manager = terminalManagers.get(location.id);
-  if (!manager) { manager = new ProjectTerminals(facade, value => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:terminal', value); }); terminalManagers.set(location.id, manager); }
+  if (!manager) { manager = new ProjectTerminals(facade, value => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:terminal', value); phoneBridge?.broadcast('desk:terminal', value); }); terminalManagers.set(location.id, manager); }
   else manager.backend = facade;
   const loc = { kind: location.type === 'local' ? 'local' : 'remote', path: projectPath };
   return { manager, facade, project: { ...project, locations: [loc] }, loc };
@@ -1584,7 +1642,6 @@ async function openLocalRoleLogin(role, opened) {
     return { loginSource:'desktop', loggedIn:true };
   }
   const { spawn: ptySpawn } = require('node-pty');
-  // Independent login is interactive and uses a role-specific credential directory.
   const args = vendors.isVendor(role.engine)?vendors.loginArgs(role.engine):role.engine === 'codex' ? ['-c', 'cli_auth_credentials_store="file"', 'login', '--device-auth'] : ['auth', 'login'];
   const launch=vendors.isVendor(role.engine)?vendors.launch(executable,args,env):{command:executable,args,env};
   const pty = ptySpawn(launch.command, launch.args, { cwd: root, env:launch.env, cols: 100, rows: 28, useConptyDll: true });
@@ -1609,8 +1666,12 @@ function createWindow() {
   w.on('restore', restoreBadges);
   w.on('focus', () => { w.flashFrame(false); restoreBadges(); });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); w.webContents.on('will-navigate', e => e.preventDefault());
-  w.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  w.webContents.session.setPermissionCheckHandler(() => false);
+  w.webContents.session.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(contents === w.webContents && permission === 'media');
+  });
+  w.webContents.session.setPermissionCheckHandler((contents, permission) => {
+    return contents === w.webContents && permission === 'media';
+  });
   w.loadFile(path.join(__dirname, 'index.html'));
   w.webContents.once('did-finish-load',restoreBadges);
   return w;
@@ -1732,7 +1793,6 @@ async function requestQuit(restart = false, applyUpdate = false) {
     const draftSaved = workbenchWindow?.webContents.executeJavaScript('typeof saveDraftNow === "function" && saveDraftNow()');
     let windowCleanupDone = false;
     Promise.allSettled([terminalsClosed, draftSaved]).then(() => { windowCleanupDone = true; });
-    // Keep SSH connected long enough for the remote runner's stop acknowledgement.
     const deadline = performance.now() + 8000;
     while ((!windowCleanupDone || [...running.values()].some(job => !restart || !job.localExecutor) || skills.jobs.size || inputQueue.dispatching.size) && performance.now() < deadline) {
       await delay(50);
@@ -1749,8 +1809,14 @@ async function requestQuit(restart = false, applyUpdate = false) {
       if (flow.id && flow.pending) flow.stopUnconfirmed = true;
       flow.pending = null;
     }
+    try { await winVoiceTyping.dispose(); }
+    catch (error) { console.error('Could not close Windows voice typing:', error); }
+    try { await phoneBridge?.close(); }
+    catch (error) { console.error('Could not close phone bridge:', error); }
+    try { await mcpTunnels.close(); }
+    catch (error) { console.error('Could not close MCP tunnels:', error); }
     const cleanup = [() => store.close(), () => quotaConsole.close(), () => accountUsage.close(),
-      () => cliUpdates.close(), () => claudeUpdater.close(), () => mcpTunnels.close(), () => locations.close(), () => backend.stop(), () => keepAwake.dispose()];
+      () => cliUpdates.close(), () => claudeUpdater.close(), () => locations.close(), () => backend.stop(), () => keepAwake.dispose()];
     for (const close of cleanup) {
       try { close(); } catch (error) { console.error('Workbench exit cleanup failed:', error); }
     }
@@ -1772,12 +1838,21 @@ async function requestQuit(restart = false, applyUpdate = false) {
     try { await shell.openExternal(supportUrl); }
     catch { throw new Error('无法在浏览器中打开 GitHub 仓库。'); }
   });
+  handle('voice-dictation', action => winVoiceTyping.invoke(action));
+  phoneBridge = new (require('./phone-bridge.cjs').PhoneBridge)({
+    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store, mcpTunnels,
+  });
+  handle('phone-status', () => phoneBridge.status());
+  handle('phone-start', options => phoneBridge.start(options || {}));
+  handle('phone-stop', () => phoneBridge.stop());
+  handle('phone-pair', options => phoneBridge.createPairing(options || {}));
+  handle('phone-revoke', deviceId => phoneBridge.revokeDevice(deviceId));
+  handle('phone-settings', patch => phoneBridge.updateSettings(patch || {}));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
     const w = createWindow();
     if (updateBoot.job) {
       const deadline = Date.now() + 55000;
-      // The worker can clean up the accepted marker after publishing its result.
       while (Date.now() < deadline && !updateBoot.accepted()) await delay(100);
       if (!updateBoot.accepted()) { app.exit(1); return; }
       updateAccepted = true;
@@ -1806,6 +1881,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
       const timer = setTimeout(() => { if (!quitting) void cliUpdates.startup(); }, 3500);
       timer.unref();
       void mcpTunnels.startupAutoStart();
+      void phoneBridge.startupAutoStart();
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });

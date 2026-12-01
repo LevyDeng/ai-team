@@ -34,6 +34,15 @@ function normalizeMcpTunnel(value, os, previous) {
   };
 }
 function text(value, limit = 200) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
+function cloneRoleName(roles, name, limit) {
+  for (let index = 1; ; index++) {
+    const suffix = index === 1 ? '（副本）' : '（副本 ' + index + '）';
+    let prefix = name.slice(0, limit - suffix.length);
+    if (/[\uD800-\uDBFF]$/.test(prefix)) prefix = prefix.slice(0, -1);
+    const candidate = prefix + suffix;
+    if (!roles.some(role => role.name === candidate)) return candidate;
+  }
+}
 function searchChatMessages(chats, query, offset, includeChat = false) {
   const needle = String(query).trim().slice(0, 300).toLowerCase();
   const start = Number.isInteger(offset) ? Math.max(0, offset) : 0;
@@ -87,7 +96,7 @@ class Store {
       this.state.workflowPriorities ??= workflowPriorities.migrate(this.state.roles, id);
       if (!themes.isValid(this.state.settings.theme)) this.state.settings.theme = 'system';
       for (const chat of this.state.chats) {
-        if(chat.nativeSessions)for(const record of Object.values(chat.nativeSessions))if(record.status==='submitting')record.status='uncertain';
+        require('./native-sessions.cjs').markInterrupted(chat);
         conversations.initialize(chat, this.state.roles);
         require('./input-queue.cjs').initialize(chat);
         for (const message of chat.messages) if (message.status === 'running' && (!chat.localTask || message.localTaskId !== chat.localTask.id)) { message.status = 'interrupted'; message.note = 'App closed before completion. The partial response is preserved.'; }
@@ -279,6 +288,19 @@ class Store {
     if (index < 0) this.state.roles.push(next); else this.state.roles[index] = next;
     this.save(); return next;
   }
+  cloneRole(roleId) {
+    const source = this.state.roles.find(role => role.id === roleId);
+    if (!source) throw new Error('该角色已被删除，请刷新后再试。');
+    const next = {
+      ...structuredClone(source),
+      id: id(),
+      name: cloneRoleName(this.state.roles, source.name, 60),
+    };
+    this.state.roles.push(next);
+    try { this.save(); }
+    catch (error) { this.state.roles.pop(); throw error; }
+    return next;
+  }
   setRoleEnabled(roleId, enabled) {
     if (typeof enabled !== 'boolean') throw new Error('请选择启用或禁用角色。');
     const previous = this.get('roles', roleId);
@@ -423,4 +445,4 @@ class Store {
 function messagePreview(message) {
   return message && { id: message.id, kind: message.kind, text: message.text?.slice(0, 240).replace(/[#*`\n]/g, '').slice(0, 55), status: message.status, skillName: message.skillName };
 }
-module.exports = { Store, atomic, id, messagePreview };
+module.exports = { Store, atomic, cloneRoleName, id, messagePreview };

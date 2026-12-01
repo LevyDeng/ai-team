@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { localRoot } = require('../project-paths.cjs');
+const { localRoot, isAbsoluteLocal } = require('../project-paths.cjs');
 const { links, normalize } = require('../path-links.js');
 
 const drivePath = /^[a-z]:[\\/]/i;
@@ -85,14 +85,16 @@ async function findProjectPaths(value, directories, { getHints, search = true,
   const results = new Map();
   const add = candidate => { if (candidate) results.set(folded(candidate.path), candidate); };
   const result = (incomplete = false) => ({ candidates: [...results.values()], incomplete });
-  if (drivePath.test(filename)) {
+  if (isAbsoluteLocal(filename)) {
     add(await existing(filename));
     return result();
   }
-  if (elsewhere.test(filename)) return result();
+  if (drivePath.test(filename) || elsewhere.test(filename)) return result();
 
-  const relative = path.win32.normalize(filename).replace(/\\+$/, '');
-  if (!relative || relative === '..' || relative.startsWith('..\\')) return result();
+  const relative = process.platform === 'win32'
+    ? path.win32.normalize(filename).replace(/\\+$/, '')
+    : path.posix.normalize(filename.replaceAll('\\', '/')).replace(/\/+$/, '');
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || relative.startsWith('../') || relative.startsWith('..\\')) return result();
   const roots = [...new Set((await Promise.all(directories.map(directory => localRoot(directory).catch(() => '')))).filter(Boolean))];
   const suffix = folded(relative);
   const direct = value => Promise.all(roots.map(root => {
@@ -111,9 +113,9 @@ async function findProjectPaths(value, directories, { getHints, search = true,
       let candidate;
       try { candidate = reference(hint); } catch { continue; }
       if (!folded(candidate).endsWith('/' + suffix)) continue;
-      if (drivePath.test(candidate)) {
+      if (isAbsoluteLocal(candidate)) {
         for (const root of roots) if (contained(root, candidate)) contextual.push(existing(candidate, root));
-      } else if (!elsewhere.test(candidate)) contextual.push(...await direct(candidate));
+      } else if (!drivePath.test(candidate) && !elsewhere.test(candidate)) contextual.push(...await direct(candidate));
     }
     const found = (await Promise.all(contextual)).filter(Boolean);
     if (found.length) {

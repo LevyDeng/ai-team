@@ -27,7 +27,7 @@ async function validateLocations(entries) {
     if (entry.kind === 'local') folder = await localRoot(value);
     else if (entry.kind === 'remote' && /^(?:~\/|\/)/.test(value) && value.length <= 1000) folder = value;
     else throw new Error('Remote directories must start with / or ~/.');
-    const key = entry.kind === 'local' ? folder.toLowerCase() : path.posix.normalize(folder);
+    const key = entry.kind === 'local' ? (process.platform === 'win32' ? folder.toLowerCase() : folder) : path.posix.normalize(folder);
     if (seen.has(`${entry.kind}:${key}`)) throw new Error('Project directories must be unique.');
     seen.add(`${entry.kind}:${key}`);
     locations.push({ kind: entry.kind, path: folder });
@@ -143,8 +143,14 @@ class ProjectTerminals {
     try {
       if (entry.kind === 'local') {
         const { spawn } = require('node-pty');
-        const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-        const pty = spawn(exe, ['-NoLogo'], { cwd, cols: 80, rows: 24, name: 'xterm-256color', env: process.env, useConptyDll: true });
+        let pty;
+        if (process.platform === 'win32') {
+          const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+          pty = spawn(exe, ['-NoLogo'], { cwd, cols: 80, rows: 24, name: 'xterm-256color', env: process.env, useConptyDll: true });
+        } else {
+          const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
+          pty = spawn(shell, ['-l'], { cwd, cols: 80, rows: 24, name: 'xterm-256color', env: process.env });
+        }
         item.transport = { write: (data) => pty.write(data), resize: (cols, rows) => pty.resize(cols, rows), close: () => pty.kill() };
         pty.onData(write);
         pty.onExit(() => ended());

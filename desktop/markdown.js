@@ -66,11 +66,12 @@
       if(window.relayPaths)return window.relayPaths.local(value,true);
       const text = value.trim();
       if (!text || /[\r\n\0]/.test(text) || /^(?:[a-z][\w+.-]*:|[\\/]{2}|#|~\/)/i.test(text) && !/^[a-z]:[\\/]/i.test(text)) return null;
-      if (/^[a-z]:[\\/]/i.test(text) || /^(?:\.?\.?[\\/])?[^<>|?*]+[\\/][^<>|?*]+$/.test(text) || /^[\w.-]+\.[a-z\d]{1,12}(?::\d+(?::\d+)?)?$/i.test(text)) return text;
+      if (/^[a-z]:[\\/]/i.test(text) || /^(?:\.\.?[\\/])?[^<>|?*]+[\\/][^<>|?*]+$/.test(text) || /^[\w.-]+\.[a-z\d]{1,12}(?::\d+(?::\d+)?)?$/i.test(text)) return text;
       return null;
     };
     const makeLocal = (element, value) => {
       element.classList.add('project-path-link');
+      element.dataset.refPath = value;
       element.title = `打开本地路径：${value}`;
       element.onclick = (event) => {
         event.preventDefault(); event.stopPropagation();
