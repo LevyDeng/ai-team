@@ -15,7 +15,10 @@ function reference(value) {
   return filename;
 }
 
-const folded = value => value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+const pathKey = value => {
+  const normalized = value.replaceAll('\\', '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+};
 const contained = (root, filename) => {
   const relative = path.relative(root, filename);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
@@ -65,11 +68,11 @@ async function scan(roots, suffix, results, { maxEntries, maxMatches, timeoutMs 
         if (entry.isSymbolicLink() || ignored.has(entry.name.toLowerCase())) continue;
         const filename = path.join(directory, entry.name);
         if (entry.isDirectory()) queue.push({ root, directory: filename });
-        if (entry.name.toLowerCase() !== basename) continue;
-        const relative = folded(path.relative(root, filename));
+        if (pathKey(entry.name) !== basename) continue;
+        const relative = pathKey(path.relative(root, filename));
         if (relative !== suffix && !relative.endsWith('/' + suffix)) continue;
         const match = await existing(filename, root);
-        if (match) results.set(folded(match.path), match);
+        if (match) results.set(pathKey(match.path), match);
         if (results.size >= maxMatches) return true;
       }
     } catch (error) {
@@ -83,7 +86,7 @@ async function findProjectPaths(value, directories, { getHints, search = true,
   maxEntries = 18000, maxMatches = 32, timeoutMs = 1200 } = {}) {
   const filename = reference(value);
   const results = new Map();
-  const add = candidate => { if (candidate) results.set(folded(candidate.path), candidate); };
+  const add = candidate => { if (candidate) results.set(pathKey(candidate.path), candidate); };
   const result = (incomplete = false) => ({ candidates: [...results.values()], incomplete });
   if (isAbsoluteLocal(filename)) {
     add(await existing(filename));
@@ -96,7 +99,7 @@ async function findProjectPaths(value, directories, { getHints, search = true,
     : path.posix.normalize(filename.replaceAll('\\', '/')).replace(/\/+$/, '');
   if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || relative.startsWith('../') || relative.startsWith('..\\')) return result();
   const roots = [...new Set((await Promise.all(directories.map(directory => localRoot(directory).catch(() => '')))).filter(Boolean))];
-  const suffix = folded(relative);
+  const suffix = pathKey(relative);
   const direct = value => Promise.all(roots.map(root => {
     const target = path.resolve(root, value);
     return contained(root, target) ? existing(target, root) : undefined;
@@ -112,7 +115,7 @@ async function findProjectPaths(value, directories, { getHints, search = true,
     for (const hint of getHints()) {
       let candidate;
       try { candidate = reference(hint); } catch { continue; }
-      if (!folded(candidate).endsWith('/' + suffix)) continue;
+      if (!pathKey(candidate).endsWith('/' + suffix)) continue;
       if (isAbsoluteLocal(candidate)) {
         for (const root of roots) if (contained(root, candidate)) contextual.push(existing(candidate, root));
       } else if (!drivePath.test(candidate) && !elsewhere.test(candidate)) contextual.push(...await direct(candidate));

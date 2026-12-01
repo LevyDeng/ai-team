@@ -310,6 +310,7 @@ class PhoneBridge {
       addresses,
       allowSensitiveRemote: this.config.allowSensitiveRemote,
       remoteEnabled: this.config.remoteEnabled,
+      remoteTunnelSupported: Boolean(this.mcpTunnels),
       publicBaseUrl,
       remoteLocationId: this.config.remoteLocationId,
       publicUrl: publicBaseUrl ? `${publicBaseUrl}/app/workbench/` : '',
@@ -442,10 +443,11 @@ class PhoneBridge {
   }
 
   async createPairing(options = {}) {
+    const mode = options.mode === 'public' ? 'public' : 'lan';
+    if (mode === 'public' && !this.mcpTunnels) throw new Error('公网配对需要本机 Windows-MCP 反向隧道。请使用局域网配对。');
     if (!this.server || !this.listeningPort) {
       await this.start({ displayAddress: options.address });
     }
-    const mode = options.mode === 'public' ? 'public' : 'lan';
     const addresses = this._getLanAddresses(mode !== 'public');
     const address = this._resolveDisplayAddress(options.address, addresses);
     if (options.address) {

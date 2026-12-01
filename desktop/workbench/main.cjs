@@ -38,11 +38,13 @@ const invitations = require('./agent-invitations.cjs');
 const { Backend } = require('../backend.cjs');
 const { KeepAwake } = require('../keep-awake.cjs');
 const { ProjectTerminals, projectFiles } = require('../project-tools.cjs');
+const { spawn: ptySpawn } = require('../pty.cjs');
 const { ClipboardImages, readClipboardImage } = require('../clipboard-images.cjs');
 const { Attachments }=require('./attachments.cjs');
 const {GeminiWeb, engine:geminiWebEngine, home:geminiWebHome}=require('./gemini-web.cjs');
 const { SlackChat, engine: slackChatEngine, maxText: slackMaxText, tokenKey: slackTokenKey, userToken: slackUserToken } = require('./slack-chat.cjs');
 const { WinVoiceTyping } = require('./win-voice-typing.cjs');
+const { MacDictation } = require('./mac-dictation.cjs');
 const root = path.resolve(__dirname, '../..');
 const smoke = process.argv.includes('--workbench-smoke');
 const smokeRun=smoke&&/^[0-9]{1,12}$/.test(process.env.RELAY_SMOKE_RUN||'')?'-'+process.env.RELAY_SMOKE_RUN:'';
@@ -91,6 +93,10 @@ const winVoiceTyping = new WinVoiceTyping({
     }
   },
 });
+const macDictation = process.platform === 'darwin' ? new MacDictation({
+  sendAction: action => Menu.sendActionToFirstResponder(action),
+  isFocused: () => Boolean(workbenchWindow?.isFocused()),
+}) : null;
 // Chromium's network stack follows the user's system proxy; Node fetch does not.
 const providerFetch = (input, options) => net.fetch(input, options);
 const chatById = id => store.state.chats.find(chat => chat.id === id);
@@ -150,7 +156,7 @@ const mcpTunnels = new (require('./mcp-tunnels.cjs').McpTunnels)({
   },
 });
 const agents = new Agents(store, vault, locations, publishMessage, { fetch: providerFetch, network });
-agents.mcpTunnels = mcpTunnels;
+if (process.platform === 'win32') agents.mcpTunnels = mcpTunnels;
 const projectImporter = new (require('./import-projects.cjs').ProjectImporter)({ store, locations, agents, emit });
 const geminiWeb = new GeminiWeb({store, emit:agents.emit, open:url=>shell.openExternal(url), copy:writeClipboardText,readClipboard:readClipboardText});
 const slackChat = new SlackChat({store, vault, emit:publishMessage, fetchFor:role=>network.fetchFor(role)});
@@ -175,9 +181,9 @@ const cliUpdates = new CliUpdates({
 });
 const modelCatalogs = new ModelCatalogs({ directory: data, store, vault, locations, backend, agents, fetch: providerFetch, network });
 const accountUsage = new Usage({store,vault,agents,locations,backend,network,emit});
-const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:(...args)=>require('node-pty').spawn(...args)});
+const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:ptySpawn});
 const interactiveStates=new Map();
-const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:(...args)=>require('node-pty').spawn(...args),message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
+const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:ptySpawn,message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
 const skills=new (require('./skills.cjs').Skills)({store,vault,network,nativeImage,locations,fetch:providerFetch,emit:sendMessage});agents.skills=skills;
 function inputBusy(id, ignoreWorkflowQueue=false){return running.has(id)||store.state.chats.some(chat=>chat.id===id&&
   (chat.localTask?.stopUnconfirmed||chat.workflowRuns?.some(run=>run.stopUnconfirmed||!ignoreWorkflowQueue&&run.status==='queued')))||
@@ -411,6 +417,7 @@ handle('location-save', async value => {
 });
 handle('location-proxy-save', (id, proxy) => { const location = store.saveLocationProxy(id, proxy); emit(); return location; });
 handle('location-mcp-start', async value => {
+  if (process.platform !== 'win32') throw new Error('本机 Windows-MCP 隧道需要 Windows。可使用 SSH 或配置外部 Windows-MCP 端点。');
   const location = typeof value === 'string' ? store.get('locations', value) : store.saveLocation(value);
   if (typeof value === 'object' && value) {
     if (value.passphrase) vault.set('ssh:' + location.id, value.passphrase);
@@ -433,7 +440,7 @@ handle('location-delete', async id => {
   await mcpTunnels.stop(id).catch(() => {});
   locations.disconnect(id); store.state.locations = store.state.locations.filter(l => l.id !== id); vault.remove('ssh:' + id); vault.remove('mcp:' + id); store.save(); emit();
 });
-handle('location-test', async id => { await locations.connect(id); const location = store.get('locations', id); if (location.type === 'ssh') return await locations.exec(id, location.os === 'linux' ? 'uname -s; command -v python3; command -v claude || true; command -v codex || true; command -v opencode || true' : 'ver'); return 'Local connection ready.'; });
+handle('location-test', async id => { await locations.connect(id); const location = store.get('locations', id); if (location.type === 'ssh') return await locations.exec(id, location.os === 'linux' ? 'uname -s; command -v python3; command -v claude || true; command -v codex || true; command -v opencode || true' : 'ver'); return '本机连接正常。'; });
 const pendingSshSetups = new Set();
 handle('location-setup-ssh-key', async (value, password) => {
   let draft;
@@ -1065,6 +1072,7 @@ function submitChat(value) {
   return inputQueue.submit(chat.id,input,value.mode||'queue');
 }
 handle('send', value => {
+  macDictation?.stop();
   void winVoiceTyping.stopIfActive('send');
   return submitChat({ ...value, plain: false });
 });
@@ -1641,10 +1649,11 @@ async function openLocalRoleLogin(role, opened) {
     await requireCodexLogin(executable, env, { authArgs:[], desktop:true });
     return { loginSource:'desktop', loggedIn:true };
   }
-  const { spawn: ptySpawn } = require('node-pty');
   const args = vendors.isVendor(role.engine)?vendors.loginArgs(role.engine):role.engine === 'codex' ? ['-c', 'cli_auth_credentials_store="file"', 'login', '--device-auth'] : ['auth', 'login'];
   const launch=vendors.isVendor(role.engine)?vendors.launch(executable,args,env):{command:executable,args,env};
-  const pty = ptySpawn(launch.command, launch.args, { cwd: root, env:launch.env, cols: 100, rows: 28, useConptyDll: true });
+  const pty = ptySpawn(launch.command, launch.args, {
+    cwd: root, env: launch.env, cols: 100, rows: 28, ...(process.platform === 'win32' && { useConptyDll: true }),
+  });
   const window = new BrowserWindow({ width: 900, height: 600, title: role.name + ' · 登录', webPreferences: { preload: path.join(__dirname, 'login-preload.cjs'), contextIsolation: true, sandbox: true } });
   opened(window);
   window.loadFile(path.join(__dirname, 'login.html')); let output = '';
@@ -1708,7 +1717,7 @@ function restartResources() {
   for (const manager of terminalManagers.values()) {
     for (const terminal of manager.list()) {
       if (terminal.state !== 'ended') terminals.push(label('项目终端', projectName(terminal.projectId),
-        (terminal.kind === 'local' ? 'Windows ' : 'Linux ') + terminal.number));
+        (terminal.kind === 'local' ? '本机 ' : 'Linux ') + terminal.number));
     }
   }
   return { tasks, terminals };
@@ -1809,6 +1818,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
       if (flow.id && flow.pending) flow.stopUnconfirmed = true;
       flow.pending = null;
     }
+    macDictation?.stop();
     try { await winVoiceTyping.dispose(); }
     catch (error) { console.error('Could not close Windows voice typing:', error); }
     try { await phoneBridge?.close(); }
@@ -1838,9 +1848,13 @@ async function requestQuit(restart = false, applyUpdate = false) {
     try { await shell.openExternal(supportUrl); }
     catch { throw new Error('无法在浏览器中打开 GitHub 仓库。'); }
   });
-  handle('voice-dictation', action => winVoiceTyping.invoke(action));
+  handle('voice-dictation', (sender, action) => {
+    if (quitting || sender !== workbenchWindow?.webContents) return { ok: false };
+    return macDictation ? macDictation.invoke(action) : winVoiceTyping.invoke(action);
+  }, true);
   phoneBridge = new (require('./phone-bridge.cjs').PhoneBridge)({
-    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store, mcpTunnels,
+    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store,
+    mcpTunnels: process.platform === 'win32' ? mcpTunnels : undefined,
   });
   handle('phone-status', () => phoneBridge.status());
   handle('phone-start', options => phoneBridge.start(options || {}));
@@ -1858,7 +1872,23 @@ async function requestQuit(restart = false, applyUpdate = false) {
       updateAccepted = true;
       w.show();
     }
-    keepAwake.start(); Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: '文件', submenu: [{ id:'restart-workbench', label:'重启工作台', click:() => requestQuit(true).catch(error => console.error(error)) }, { role: 'quit', label: '退出' }] }, { label: '编辑', submenu: [{ label: '撤销', role: 'undo' }, { label: '重做', role: 'redo' }, { type: 'separator' }, { label: '剪切', role: 'cut' }, { label: '复制', role: 'copy' }, { label: '粘贴', role: 'paste' }, { label: '全选', role: 'selectAll' }] }, { label: '视图', submenu: [{ label: '重新加载', role: 'reload' }, { label: '开发者工具', role: 'toggleDevTools' }, { label: '重置缩放', role: 'resetZoom' }, { label: '放大', role: 'zoomIn' }, { label: '缩小', role: 'zoomOut' }] }]));
+    keepAwake.start();
+    const appCommands = [
+      { id: 'restart-workbench', label: '重启工作台', click: () => requestQuit(true).catch(error => console.error(error)) },
+      { role: 'quit', label: '退出' },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: macDictation ? app.name : '文件', submenu: appCommands },
+      { role: 'editMenu', label: '编辑', submenu: [
+        { label: '撤销', role: 'undo' }, { label: '重做', role: 'redo' }, { type: 'separator' },
+        { label: '剪切', role: 'cut' }, { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' }, { label: '全选', role: 'selectAll' },
+      ] },
+      { label: '视图', submenu: [
+        { label: '重新加载', role: 'reload' }, { label: '开发者工具', role: 'toggleDevTools' },
+        { label: '重置缩放', role: 'resetZoom' }, { label: '放大', role: 'zoomIn' }, { label: '缩小', role: 'zoomOut' },
+      ] },
+    ]));
     for(const chat of store.state.chats) {
       if(chat.workflow)engineForWorkflow(chat.workflow).recover(chat);
       for(const flow of chat.workflowRuns||[]) {
@@ -1880,7 +1910,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
     if (!smoke) {
       const timer = setTimeout(() => { if (!quitting) void cliUpdates.startup(); }, 3500);
       timer.unref();
-      void mcpTunnels.startupAutoStart();
+      if (process.platform === 'win32') void mcpTunnels.startupAutoStart();
       void phoneBridge.startupAutoStart();
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);

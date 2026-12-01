@@ -27,7 +27,7 @@ class QuotaConsole{
   send(item,type,value){if(this.sessions.get(item.id)===item&&!item.owner.isDestroyed())item.owner.send('desk:quota',{id:item.id,type,value});}
   start(item){
     if(item.lastStart&&Date.now()-item.lastStart<3000)return;item.lastStart=Date.now();const previous=item.pty;item.pty=null;try{previous?.kill();}catch{}clearTimeout(item.menuTimer);item.stage='waiting';item.onboardingReady=false;this.send(item,'reset');
-    const launch=vendors.launch(item.executable,quotaArgs(),item.env),current=this.spawn(launch.command,launch.args,{cwd:item.cwd,env:launch.env,cols:item.cols,rows:item.rows,useConptyDll:true});item.pty=current;
+    const launch=vendors.launch(item.executable,quotaArgs(),item.env),current=this.spawn(launch.command,launch.args,{cwd:item.cwd,env:launch.env,cols:item.cols,rows:item.rows,...(process.platform==='win32'&&{useConptyDll:true})});item.pty=current;
     current.onData(value=>{if(item.pty===current)this.send(item,'data',value);});
     current.onExit(()=>{if(item.pty===current){item.pty=null;clearTimeout(item.menuTimer);this.send(item,'ended');}});
   }

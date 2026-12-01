@@ -1,6 +1,7 @@
 // Speech-to-text voice input for AI Team workbench (input only; no TTS / voice output).
 // - On Windows desktop (Electron): drives native Windows voice typing (Win + H) and auto-closes
 //   the floating panel when clicking stop, sending a message, or exiting AI Team.
+// - On macOS desktop: starts system Dictation in the focused composer.
 // - On mobile web / other platforms: uses the browser Web Speech API with optional auto-send.
 (() => {
   const AUTO_SEND_KEY = 'ai_team_voice_auto_send';
@@ -9,6 +10,7 @@
   const hasDesktopBridge = Boolean(api && !api.isMobileWeb && typeof api['voice-dictation'] === 'function');
 
   let useWindowsDictation = false;
+  let useMacDictation = false;
   let busy = false;
   let pollTimer = null;
 
@@ -63,7 +65,11 @@
     if (!voiceBtn) return;
     voiceBtn.classList.toggle('is-recording', listening);
     voiceBtn.setAttribute('aria-pressed', listening ? 'true' : 'false');
-    if (useWindowsDictation) {
+    if (useMacDictation) {
+      voiceBtn.removeAttribute('aria-pressed');
+      voiceBtn.title = '启动 macOS 系统听写';
+      voiceBtn.setAttribute('aria-label', voiceBtn.title);
+    } else if (useWindowsDictation) {
       voiceBtn.title = listening
         ? '点击关闭 Windows 语音输入'
         : '启动 Windows 语音输入（Win + H，文字留在输入框）';
@@ -176,7 +182,26 @@
     } catch {}
   }
 
-  // ---- Web Speech API path (mobile web & non-Windows) ----
+  async function startMacDictation() {
+    if (busy) return;
+    if (!focusComposerInput()) {
+      showNotice('当前对话无法输入。');
+      return;
+    }
+    busy = true;
+    const manual = '请在「系统设置 → 键盘 → 听写」中开启听写，也可按键盘麦克风键或已设置的听写快捷键。';
+    try {
+      const result = await api['voice-dictation']('start');
+      if (!result?.ok) throw new Error('Dictation action was not sent.');
+      setStatus('可按 Esc 结束听写。若未启动，' + manual, 8500);
+    } catch {
+      showNotice('无法启动 macOS 听写。' + manual);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ---- Web Speech API path ----
   function mergeText(prefix, spoken) {
     const a = String(prefix || '');
     const b = String(spoken || '').trim();
@@ -266,12 +291,12 @@
       if (code === 'aborted' || (code === 'no-speech' && manualStop)) return;
       const messages = {
         'not-allowed': '麦克风权限被拒绝，请在系统或浏览器设置中允许麦克风访问。',
-        'service-not-allowed': '当前浏览器未启用语音识别服务，可使用系统键盘语音或 Win + H 听写。',
+        'service-not-allowed': '当前浏览器未启用语音识别服务，可使用系统键盘听写。',
         'audio-capture': '未检测到可用的麦克风设备。',
         'no-speech': '未检测到语音输入，请重试。',
         'network': api?.isMobileWeb
           ? '语音识别网络异常，请检查网络连接后重试。'
-          : '桌面端内置语音服务不可用，请使用 Windows 听写（Win + H）或通过手机端访问。',
+          : '内置语音识别服务暂不可用，请使用系统键盘听写或通过手机端访问。',
       };
       showNotice(messages[code] || `语音识别失败（${code || '未知错误'}）。`);
     };
@@ -308,18 +333,16 @@
   }
 
   function toggleListening() {
+    if (useMacDictation) {
+      void startMacDictation();
+      return;
+    }
     if (useWindowsDictation) {
       void toggleWindowsDictation();
       return;
     }
     if (listening) stopWebListening();
     else startWebListening();
-  }
-
-  function applyDesktopMode(enabled) {
-    useWindowsDictation = Boolean(enabled);
-    if (autoSendLabel) autoSendLabel.hidden = useWindowsDictation;
-    updateButtonUi();
   }
 
   function installVoiceControls() {
@@ -334,7 +357,7 @@
     voiceBtn.setAttribute('aria-pressed', 'false');
     voiceBtn.title = '语音输入（识别后默认留在输入框）';
     voiceBtn.innerHTML = '<img src="icons/microphone.svg" alt="">';
-    // Keep caret focus in #input when clicking the mic button so Win+H attaches directly.
+    // Keep the composer focused when clicking the microphone.
     voiceBtn.addEventListener('pointerdown', e => e.preventDefault());
     voiceBtn.onclick = toggleListening;
 
@@ -369,6 +392,8 @@
     sendBtn?.addEventListener('click', () => void stopWindowsDictationSilently());
 
     if (hasDesktopBridge) {
+      voiceBtn.disabled = true;
+      autoSendLabel.hidden = true;
       api.on?.('voice-dictation', state => {
         if (!useWindowsDictation) return;
         listening = Boolean(state?.open);
@@ -378,16 +403,19 @@
       });
       void api['voice-dictation']('info')
         .then(info => {
-          if (info?.supported) {
-            applyDesktopMode(true);
-            if (info.open) {
-              listening = true;
-              updateButtonUi();
-              startPolling();
-            }
+          useMacDictation = Boolean(info?.supported && info.mode === 'mac');
+          useWindowsDictation = Boolean(info?.supported && !useMacDictation);
+          if (useWindowsDictation && info.open) {
+            listening = true;
+            startPolling();
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          voiceBtn.disabled = false;
+          autoSendLabel.hidden = useWindowsDictation || useMacDictation;
+          updateButtonUi();
+        });
     }
   }
 

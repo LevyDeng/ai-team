@@ -142,7 +142,7 @@ class ProjectTerminals {
     publish();
     try {
       if (entry.kind === 'local') {
-        const { spawn } = require('node-pty');
+        const { spawn } = require('./pty.cjs');
         let pty;
         if (process.platform === 'win32') {
           const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

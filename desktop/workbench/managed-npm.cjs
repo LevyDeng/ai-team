@@ -3,28 +3,35 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 
-function npmNode(minimum) {
-  const nodes = execFileSync('where.exe', ['node.exe'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/);
-  const node = nodes.find(file => fs.existsSync(path.join(path.dirname(file), 'node_modules/npm/bin/npm-cli.js')));
-  if (!node) throw new Error('Install Node.js with npm first.');
+function npmLaunch(minimum) {
+  let node = 'node';
+  let command = 'npm';
+  let prefix = [];
+  if (process.platform === 'win32') {
+    const nodes = execFileSync('where.exe', ['node.exe'], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/);
+    const npmPath = file => path.join(path.dirname(file), 'node_modules/npm/bin/npm-cli.js');
+    node = nodes.find(file => fs.existsSync(npmPath(file)));
+    if (!node) throw new Error('Install Node.js with npm first.');
+    command = node;
+    prefix = [npmPath(node)];
+  }
   if (minimum) {
     const [major, minor] = execFileSync(node, ['--version'], { encoding: 'utf8', windowsHide: true }).trim().slice(1).split('.').map(Number);
     if (major < minimum[0] || (major === minimum[0] && minor < minimum[1])) {
       throw new Error('Node.js ' + minimum.join('.') + ' or newer is required.');
     }
   }
-  return node;
+  return { command, prefix };
 }
 
 function npmInstall({ directory, cache, pkg, env, minimum }) {
-  const node = npmNode(minimum);
+  const { command, prefix } = npmLaunch(minimum);
   const installEnv = { ...env };
   delete installEnv.ELECTRON_RUN_AS_NODE;
   return new Promise((resolve, reject) => {
-    const npm = path.join(path.dirname(node), 'node_modules/npm/bin/npm-cli.js');
-    const args = [npm, 'install', '--prefix', directory, '--cache', cache, '--registry', 'https://registry.npmjs.org',
+    const args = [...prefix, 'install', '--prefix', directory, '--cache', cache, '--registry', 'https://registry.npmjs.org',
       '--no-audit', '--no-fund', '--save-exact', pkg];
-    const child = spawn(node, args, { windowsHide: true, env: installEnv, stdio: 'ignore' });
+    const child = spawn(command, args, { windowsHide: true, env: installEnv, stdio: 'ignore' });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;

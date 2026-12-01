@@ -6,32 +6,30 @@ const root = path.resolve(__dirname, '..');
 
 function resolveElectronBinary() {
   const pkgPath = path.join(__dirname, 'node_modules', 'electron');
+  const executable = process.platform === 'win32' ? 'electron.exe'
+    : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron';
+  const fallback = path.join(pkgPath, 'dist', executable);
+  // Electron's resolver can download files. Let npm install first on a fresh checkout.
+  if (!fs.existsSync(fallback) && !process.env.ELECTRON_OVERRIDE_DIST_PATH) return fallback;
   try {
     const resolved = require(pkgPath);
-    if (typeof resolved === 'string' && fs.existsSync(resolved)) return resolved;
+    if (typeof resolved === 'string' && fs.existsSync(resolved) &&
+        (process.env.ELECTRON_OVERRIDE_DIST_PATH || resolved === fallback)) return resolved;
   } catch {}
-  if (process.platform === 'win32') {
-    return path.join(pkgPath, 'dist', 'electron.exe');
-  }
-  if (process.platform === 'darwin') {
-    return path.join(pkgPath, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron');
-  }
-  return path.join(pkgPath, 'dist', 'electron');
+  return fallback;
 }
 
 function runNpmCi(cache) {
   const args = ['ci', '--cache', cache, '--no-audit', '--no-fund', '--omit=optional'];
+  const options = { cwd: __dirname, stdio: 'inherit', windowsHide: true };
+  if (process.platform !== 'win32') return spawnSync('npm', args, options);
+
   const nodeDir = path.dirname(process.execPath);
-  const candidates = [
-    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-    path.join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-  ];
-  const npmCli = candidates.find(file => fs.existsSync(file));
-  if (npmCli) {
-    return spawnSync(process.execPath, [npmCli, ...args], { cwd: __dirname, stdio: 'inherit', windowsHide: true });
-  }
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  return spawnSync(npmCmd, args, { cwd: __dirname, stdio: 'inherit', windowsHide: true });
+  const directories = [nodeDir, ...(process.env.PATH || '').split(path.delimiter).filter(Boolean)];
+  const npmCli = directories.map(dir => path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'))
+    .find(file => fs.existsSync(file));
+  if (!npmCli) return { error: new Error('Install Node.js with npm and try again.') };
+  return spawnSync(process.execPath, [npmCli, ...args], options);
 }
 
 let binary = resolveElectronBinary();
@@ -48,8 +46,19 @@ if (!fs.existsSync(binary) || ['node-pty', 'yaml', '@langchain/langgraph'].some(
   }
 }
 if (process.argv.includes('--prepare-only')) {
-  const check = spawnSync(binary, ['-e', "require('node-pty'); require('ssh2'); require('yaml');"], {
+  const script = `
+    require('node-pty');
+    require('node:sqlite');
+    require('ssh2');
+    require('yaml');
+    if (process.platform === 'darwin') {
+      const pty = require('./pty.cjs').spawn('/bin/sh', ['-c', 'exit 0'], {});
+      pty.onExit(({ exitCode, signal }) => { process.exitCode = signal ? 1 : exitCode; });
+    }
+  `;
+  const check = spawnSync(binary, ['-e', script], {
     cwd: __dirname, stdio: 'inherit', windowsHide: true,
+    timeout: 15000,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   });
   if (check.error || check.status !== 0) {
@@ -62,4 +71,8 @@ if (process.argv.includes('--prepare-only')) {
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const child = spawn(binary, [__dirname, ...process.argv.slice(2)], { cwd: root, detached: true, windowsHide: false, stdio: 'ignore', env });
-child.unref();
+child.once('spawn', () => child.unref());
+child.once('error', error => {
+  console.error(`Could not launch Electron: ${error.message}`);
+  process.exitCode = 1;
+});

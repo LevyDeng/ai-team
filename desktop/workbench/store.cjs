@@ -81,7 +81,10 @@ class Store {
       if (!this.state && fs.existsSync(legacy)) this.state = JSON.parse(fs.readFileSync(legacy, 'utf8'));
       if (!this.state) {
         let old; try { old = JSON.parse(fs.readFileSync(path.join(root, '.runtime/desktop/state.json'), 'utf8')); } catch {}
-        let connection; try { connection = require('../config.cjs').connectionSettings(root); } catch {}
+        let connection;
+        if (process.platform === 'win32') {
+          try { connection = require('../config.cjs').connectionSettings(root); } catch {}
+        }
         const remote = connection ? { id: 'relay-server', name: 'Relay VPS', type: 'ssh', os: 'linux', control: 'ssh', managed: true,
           host: connection.target.split('@')[1], username: connection.target.split('@')[0], port: connection.sshPort, keyPath: connection.keyPath } : null;
         const roles = [
@@ -91,8 +94,10 @@ class Store {
         ];
         const projects = (old?.projects || []).map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, roleIds: roles.map(r => r.id), directories: (p.locations || [{ kind: 'local', path: p.localPath }, { kind: 'remote', path: p.path }]).filter(d => d.path && (d.kind === 'local' || remote)).map(d => ({ locationId: d.kind === 'local' ? 'local' : remote.id, path: d.path })), legacy: true }));
         if (!projects.length) projects.push({ id: id(), name: '我的项目', createdAt: Date.now(), roleIds: roles.map(r => r.id), directories: [{ locationId: 'local', path: root }] });
-        this.state = { version: 1, projects, roles, locations: [{ id: 'local', name: '本机', type: 'local', os: 'windows', control: 'ssh' }, ...(remote ? [remote] : [])], chats: [], settings: { keepAwake: true, maxJobs: 3 } };
+        this.state = { version: 1, projects, roles, locations: [{ id: 'local', name: '本机', type: 'local', control: 'ssh' }, ...(remote ? [remote] : [])], chats: [], settings: { keepAwake: true, maxJobs: 3 } };
       }
+      const local = this.state.locations.find(location => location.id === 'local');
+      if (local) local.os = process.platform === 'win32' ? 'windows' : process.platform;
       this.state.workflowPriorities ??= workflowPriorities.migrate(this.state.roles, id);
       if (!themes.isValid(this.state.settings.theme)) this.state.settings.theme = 'system';
       for (const chat of this.state.chats) {
@@ -357,7 +362,7 @@ class Store {
     if (!Array.isArray(value.directories) || !value.directories.length || value.directories.length > 12) throw new Error('Configure between 1 and 12 directories.');
     const directories = value.directories.map(d => {
       const location = this.get('locations', d.locationId); const folder = text(d.path, 2000);
-      if (!folder || /[\0\r\n]/.test(folder) || (location.type === 'local' && !path.isAbsolute(folder)) || (location.os === 'linux' && !/^(?:\/|~\/)/.test(folder))) throw new Error('Enter an absolute project directory for each location.');
+      if (!folder || /[\0\r\n]/.test(folder) || (location.type === 'local' && !path.isAbsolute(folder)) || (location.type === 'ssh' && location.os === 'linux' && !/^(?:\/|~\/)/.test(folder))) throw new Error('Enter an absolute project directory for each location.');
       return { locationId: location.id, path: folder };
     });
     const next = { ...previous, name, directories,

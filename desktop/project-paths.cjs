@@ -23,6 +23,7 @@ async function resolveProjectPath(root, value) {
   if (typeof value !== 'string' || !value || value.length > 4096 || /[\0\r\n]/.test(value) || /^[\\/]{2}/.test(value)) throw new Error('Invalid local project path.');
   const filename = require('./path-links.js').normalize(value);
   const absolute = isAbsoluteLocal(filename);
+  if (!absolute && /^[a-z]:[\\/]/i.test(filename)) throw new Error('This path belongs to a different operating system.');
   if (!absolute && /^(?:[\\/]|~[\\/])/.test(filename)) {
     throw new Error(process.platform === 'win32' ? 'This path requires a local drive letter.' : 'Use an absolute local path.');
   }

@@ -103,6 +103,7 @@
         </div>
       </section>
 
+      ${status.remoteTunnelSupported ? `
       <section class="phone-section">
         <h3>公网远程访问（通过 MCP 域名）</h3>
         <div class="phone-status-row">
@@ -137,7 +138,7 @@
         <p class="hint" style="margin-top:6px;">
           出门用 4G/5G 也能直接访问，且 HTTPS 下可直接安装为全屏 PWA。VPS 侧需部署最新 <code>server/mcp-oauth-gateway/gateway.cjs</code>。
         </p>
-      </section>
+      </section>` : ''}
 
       ${pair ? `
       <section class="phone-section">

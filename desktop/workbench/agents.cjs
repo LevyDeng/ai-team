@@ -48,8 +48,10 @@ function findExecutable(role) {
     const runtime = require('./runtime.cjs');
     const managed = runtime.managed() || runtime.apiDeskManaged();
     if (managed) return managed;
-    const app = path.join(process.env.LOCALAPPDATA || '', 'Programs/OpenAI/Codex/bin/codex.exe');
-    if (fs.existsSync(app)) return app;
+    if (process.platform === 'win32') {
+      const app = path.join(process.env.LOCALAPPDATA || '', 'Programs/OpenAI/Codex/bin/codex.exe');
+      if (fs.existsSync(app)) return app;
+    }
   }
   const names = process.platform === 'win32' ? [role.engine + '.exe', role.engine + '.cmd'] : [role.engine];
   for (const directory of (process.env.PATH || '').split(path.delimiter)) for (const name of names) {

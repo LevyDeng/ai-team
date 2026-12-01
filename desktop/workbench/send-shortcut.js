@@ -3,13 +3,14 @@
 // - 'ctrl-enter': Ctrl + Enter (or Cmd + Enter) to send, Enter for newline
 (() => {
   const STORAGE_KEY = 'ai_team_send_shortcut';
+  const modifier = /^mac/i.test(navigator.userAgentData?.platform || navigator.platform) ? 'Cmd' : 'Ctrl';
   const MODES = {
     enter: {
       label: 'Enter 发送，Shift + Enter 换行',
-      switchHint: '点击切换为：Enter 换行，Ctrl + Enter 发送',
+      switchHint: `点击切换为：Enter 换行，${modifier} + Enter 发送`,
     },
     'ctrl-enter': {
-      label: 'Ctrl + Enter 发送，Enter 换行',
+      label: `${modifier} + Enter 发送，Enter 换行`,
       switchHint: '点击切换为：Enter 发送，Shift + Enter 换行',
     },
   };

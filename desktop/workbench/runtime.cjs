@@ -12,7 +12,11 @@ function managedExecutable(root, manifest, installRoot = root) {
   try {
     const { executable } = JSON.parse(fs.readFileSync(path.join(root, manifest), 'utf8'));
     const file = path.resolve(root, executable);
-    if (file.startsWith(installRoot + path.sep) && fs.statSync(file).isFile()) return file;
+    if (file.startsWith(installRoot + path.sep) && fs.statSync(file).isFile()) {
+      if (process.platform !== 'win32' && /\.exe$/i.test(file)) return '';
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    }
   } catch {}
   return '';
 }
@@ -34,7 +38,19 @@ async function install({ request, env: installEnv = process.env, expected } = {}
   try {
     const latest = await npmLatest(packageName, request);
     if (expected && latest !== expected) throw new Error('The published version changed. Check for updates again.');
-    function search(folder,depth) { if (!depth)return '';for(const e of fs.readdirSync(folder,{withFileTypes:true})){const file=path.join(folder,e.name);if(e.isFile()&&e.name==='codex.exe')return file;if(e.isDirectory()){const found=search(file,depth-1);if(found)return found;}}return ''; }
+    const binaryName = process.platform === 'win32' ? 'codex.exe' : 'codex';
+    function search(folder, depth) {
+      if (!depth) return '';
+      for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+        const file = path.join(folder, entry.name);
+        if (entry.isFile() && entry.name === binaryName) return file;
+        if (entry.isDirectory()) {
+          const found = search(file, depth - 1);
+          if (found) return found;
+        }
+      }
+      return '';
+    }
     const executable = await replacePackage({
       target: path.join(directory,'runtime'), cache: path.join(directory,'cache'),
       name: packageName, version: latest, env: installEnv,

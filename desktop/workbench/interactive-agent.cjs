@@ -115,7 +115,7 @@ class InteractiveAgents {
         if (process.platform === 'win32' && role.engine === 'codex' && role.permission === 'workspace-write') args.unshift('-c','features.prefer_mxc=true','-c','windows.sandbox="unelevated"');
         if (/\.cmd$/i.test(prepared.executable)) throw new Error('Choose a native agent executable instead of a command shim.');
         entry.reader=new NativeHistory({root:role.engine==='claude'?prepared.env.CLAUDE_CONFIG_DIR:prepared.env.CODEX_HOME,engine:role.engine,session:nativeSession.id,originator:prepared.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,start:nativeSession.resumed?nativeSession.record.createdAt:Date.now(),fromEnd:nativeSession.resumed,exactSession:nativeSession.resumed,event:(row,record)=>this.sync(entry,row,record)});if(nativeSession.resumed)entry.reader.poll();
-        const pty = this.spawn(prepared.executable,args,{cwd:directory.path,env:prepared.env,name:'xterm-256color',cols:100,rows:30,useConptyDll:true});
+        const pty = this.spawn(prepared.executable,args,{cwd:directory.path,env:prepared.env,name:'xterm-256color',cols:100,rows:30,...(process.platform==='win32'&&{useConptyDll:true})});
         entry.transport = {write:data=>pty.write(data),resize:(cols,rows)=>pty.resize(cols,rows),close:()=>pty.kill(),
           force:()=>new Promise(resolve=>{
             if(process.platform==='win32'){

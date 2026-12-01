@@ -202,6 +202,7 @@ class Backend extends EventEmitter {
     return this.snapshot();
   }
   async startMcp() {
+    if (process.platform !== 'win32') throw new Error('本机 Windows-MCP 需要 Windows。在 macOS 上可添加普通 SSH 位置连接服务器。');
     const generation = this.generation;
     const cfg = configFromEnv(this.root);
     const port = this.localPort || cfg.localPort;
