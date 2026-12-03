@@ -149,6 +149,8 @@ Google [官方账号说明](https://antigravity.google/docs/ide/extensions#authe
 
 相同账号权益不保证所有客户端都提供相同模型。Google 的 [ACP 接入说明](https://antigravity.google/docs/ide/extensions/acp)对部分第三方模型列出了指定客户端范围。AI 小队使用自己的客户端身份，只显示官方返回的选项，不冒充其他 IDE；模型最终是否可调用仍由服务端判断。
 
+Google 更新后的 [Antigravity 服务条款](https://antigravity.google/terms)明确允许通过官方支持的接口运行未经修改的 Antigravity 运行环境，包括经由 ACP 封装为第三方界面、被其他编排工具作为工具或子代理调用、无头模式运行官方 CLI，以及通过 MCP 服务器、Skills、Rules、Hooks、插件等官方机制扩展。AI 小队即通过官方未修改的 `agy` 运行时与 ACP／MCP 协议接入，不提取 OAuth 凭据，也不做原始模型代理。条款仍禁止在官方运行时外直接使用 OAuth 等凭据、修改或绕过运行时充当原始模型代理，以及跨多用户共享、拼车或转售个人权益；违规可能导致 Antigravity 访问权限被暂停（提供申诉恢复通道），但明确不影响更广泛的 Google 主账号。
+
 模型和推理强度通过 ACP 会话设置更新，保存后下次发言使用，不通过提示词假装切换模型。不支持的模型／强度会报错，不会静默回退到另一模型。只读设置使用 Agent 的 Plan 模式；默认标准模式保留其原有规则，额外权限请求不会自动批准。完全权限才会启用官方跳过审批参数。项目 HTTP MCP 使用官方要求的独立会话进程模式。
 
 本机已通过真实握手、模型列表、模型／强度／Plan 设置以及一次无工具短回复测试。登录由官方 CLI 自行从系统安全凭据管理读取，没有复制或解密桌面 Token。首次没有可用登录时，使用与桌面 App 相同的 Google 账号完成官方授权即可；后续角色可复用同一份 CLI 登录。
