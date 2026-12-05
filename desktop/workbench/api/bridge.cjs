@@ -2,6 +2,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { atomic } = require('./profiles.cjs');
+const { chatEffort } = require('./provider-effort.cjs');
 const MAX_BODY = 32 * 1024 * 1024;
 function argumentsObject(text) {
   try { return JSON.parse(text || '{}'); } catch { return { input: text }; }
@@ -157,7 +158,10 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (onRequest) onRequest(request);
       const chat = settings.mode === 'chat';
-      const body = chat ? translate(request, cache, { imageToolResults: settings.id === 'gemini' }) : request;
+      const body = chat ? {
+        ...translate(request, cache, { imageToolResults: settings.id === 'gemini' }),
+        ...chatEffort(settings.id, request.model || '', settings.effort),
+      } : request;
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
       const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       if (!upstream.ok) {

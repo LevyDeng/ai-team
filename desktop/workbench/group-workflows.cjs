@@ -1,6 +1,7 @@
 const {historyFor} = require('./conversations.cjs');
 const {messageText} = require('./attachment-text.js');
 const {publishedStatuses, allNodes} = require('./structured-workflow.cjs');
+const {resultText:goalResultText} = require('./goal-workflow.cjs');
 
 const activeStatuses = new Set(['queued', 'running']);
 const resumableStatuses = new Set(['paused', 'needs_check', 'unavailable']);
@@ -26,8 +27,9 @@ function context(chat, flow, attemptId) {
       ...source.messages.map(message => ({...message,kind:'assistant',
         roleName:label+' / '+(message.kind === 'user' ? '用户' : message.roleName || '助手')}))];
   }) || [];
+  const receipts=flow.type==='goal'?new Set(flow.attempts.filter(attempt=>attempt.status==='complete').map(attempt=>attempt.receiptId)):null;
   const steps = chat.messages.filter(message => message.workflowRunId === flow.id &&
-    (!message.workflowInstruction || message.workflowAttemptId === attemptId));
+    (message.workflowAttemptId === attemptId || (receipts?receipts.has(message.id):!message.workflowInstruction)));
   return [...flow.baseSnapshot.messages, ...external, ...steps];
 }
 
@@ -39,11 +41,11 @@ function publish(store, chat, flow) {
     'Rework is still required at the shared limit.':'已达到返工上限，仍有问题待修复。'};
   const last = flow.attempts.findLast(attempt => attempt.outcome || attempt.status==='complete');
   const title = last?.path?.at(-1).title || flow.nodes?.[last?.nodeIndex]?.title || last?.roleName;
-  const text = ['工作流「'+flow.title+'」'+status+'。', reasons[flow.reason]||flow.reason,
+  const text = flow.type==='goal'?goalResultText(flow):['工作流「'+flow.title+'」'+status+'。', reasons[flow.reason]||flow.reason,
     title&&'最终步骤：'+title+'。'+(last.outcome&&last.outcome!==flow.reason?' '+last.outcome:'')].filter(Boolean).join('\n');
   const updatedAt=chat.updatedAt;
   try {
-    store.message(chat.id, {kind:'assistant',roleName:'工作流结果',status:'complete',text,at:flow.publishedAt,
+    store.message(chat.id, {kind:'assistant',roleName:flow.type==='goal'?'目标模式结果':'工作流结果',status:'complete',text,at:flow.publishedAt,
       workflowRunId:flow.id,workflowResult:true,workflowTitle:flow.title});
   } catch (error) {
     delete flow.publishedAt;

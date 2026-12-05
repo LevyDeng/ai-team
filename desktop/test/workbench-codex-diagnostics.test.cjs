@@ -47,13 +47,34 @@ test('Shutdown diagnostics separate cleanup intervention from an actual abnormal
   writer.begin({sessionId:'session-fixture',resumed:true,appPromptBytes:2,compression:'cli_default'});writer.finish({status:'complete'});const next={status:'complete'};writer.finish(next);assert.equal(next.diagnostics.shutdown,undefined);
 });
 
-test('The real adapter exposes explicit capacity separately and writes only diagnostic metadata',async t=>{
+test('The real adapter persists goal task output separately from chat and writes metadata-only diagnostics',async t=>{
   const {Store}=require('../workbench/store.cjs'),{Agents}=require('../workbench/agents.cjs'),{EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
   const directory=fixture(t),store=new Store(directory,directory),project=store.state.projects[0];
   const location={id:'capacity-ssh',name:'Fixture SSH',type:'ssh',os:'linux',control:'ssh',host:'example.invalid',username:'fixture',port:22};store.state.locations.push(location);project.directories=[{locationId:location.id,path:'/tmp/fixture'}];
   const role=store.saveRole({...store.state.roles[0],engine:'codex',provider:'native',model:'gpt-6.1-sol',locationId:location.id,allowLocationTools:false}),chat=store.createChat({projectId:project.id,roleIds:[role.id]});store.message(chat.id,{kind:'user',text:'PRIVATE_TASK_MARKER',status:'accepted'});
   const client={exec(_command,callback){const stream=new EventEmitter();stream.stderr=new PassThrough();stream.close=()=>{};stream.write=()=>queueMicrotask(()=>{for(const value of [{type:'thread.started',thread_id:'capacity-thread'},{type:'turn.started'},{type:'turn.failed',error:{message:'Selected model is at capacity. Please try a different model.',codex_error_info:'server_overloaded',http_status_code:503,request_id:'req_capacity_fixture'}}])stream.emit('data',Buffer.from(JSON.stringify(value)+'\n'));stream.emit('exit',1);stream.emit('close');});callback(null,stream);}};
-  const agents=new Agents(store,{get:()=>''},{runner:async()=>({client,file:'/tmp/fixture.py'})},()=>{});t.after(()=>agents.close());const message=await agents.run(chat.id,role,project,new AbortController().signal);
+  const updates=[];
+  const agents=new Agents(store,{get:()=>''},{runner:async()=>({client,file:'/tmp/fixture.py'})},event=>updates.push({id:event.message.id,status:event.message.status}));t.after(()=>agents.close());const message=await agents.run(chat.id,role,project,new AbortController().signal);
   assert.equal(message.errorCode,'CODEX_CAPACITY');assert.equal(message.diagnostics.failure.category,'capacity');assert.equal(message.diagnostics.failure.httpStatus,503);assert.deepEqual(message.diagnostics.failure.requestIds,['req_capacity_fixture']);assert.equal(message.diagnostics.attempts,1);assert.equal(message.diagnostics.lastAttempt.cliVersion,'remote_unobserved');
   const log=fs.readFileSync(path.join(directory,'diagnostics/codex-events.jsonl'),'utf8');assert(!log.includes('PRIVATE_TASK_MARKER'));assert(log.includes('gpt-6.1-sol'));assert(log.includes('turn_failure'));
+  const count=chat.messages.length;
+  const decision=await agents.run(chat.id,role,project,new AbortController().signal,false,{
+    moderatorTask:{kind:'workflow-goal-decision',diagnosticKind:'goal-decision',goalRunId:'goal-fixture',goalPhase:'evaluate',
+      prompt:'PRIVATE_GOAL_PROMPT'},
+  });
+  assert.equal(chat.messages.length,count+1);
+  assert.equal(decision.roleId,role.id);
+  assert.equal(decision.taskOutputOnly,true);
+  assert.equal(decision.workflowRunId,'goal-fixture');
+  const decisionUpdates=updates.filter(event=>event.id===decision.id);
+  assert.equal(decisionUpdates[0].status,'running');
+  assert.equal(decisionUpdates.at(-1).status,'failed');
+  assert(!store.messagePage(chat.id).messages.some(entry=>entry.id===decision.id));
+  const persisted=store.persisted().chats.find(entry=>entry.id===chat.id).messages.at(-1);
+  assert.match(require('../workbench/workspace-db.cjs').readMessageDetail(persisted,'terminal'),/Selected model is at capacity/);
+  const lines=fs.readFileSync(path.join(directory,'diagnostics/codex-events.jsonl'),'utf8');
+  const records=lines.trim().split('\n').map(JSON.parse).filter(row=>row.goalRunId==='goal-fixture');
+  assert.deepEqual(records.filter(row=>row.event==='goal_progress').map(row=>row.phase),['preparing','starting','waiting']);
+  assert(records.every(row=>row.callKind==='goal-decision'));
+  assert(!lines.includes('PRIVATE_GOAL_PROMPT'));
 });

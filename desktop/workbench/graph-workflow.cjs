@@ -50,6 +50,7 @@ function configure(value, roles, {optionalGoal = false} = {}) {
   const template = validate(value);
   for (const node of structured.allNodes(template)) {
     if (node.kind === 'loop' || node.kind === 'context') continue;
+    if (node.roleMode === 'auto') continue;
     const candidates = nodeRoles.roleIds(node);
     if (!node.roleId || !roles.some(role=>role.enabled!==false && candidates.includes(role.id) && (!node.localOnly || role.locationId === 'local'))) {
       throw new Error('请为「'+node.title+'」选择可用的'+(node.localOnly?'本机':'项目')+'角色。');
@@ -139,9 +140,10 @@ function promptFor(chat, node) {
     ...exitInstructions(node)].filter(Boolean).join('\n\n');
 }
 
-async function run(chat,{turn,save,signal}) {
+async function run(chat, options) {
   const flow=chat.workflow;
-  if (flow.structured) return structured.run(chat, {turn,save,signal});
+  if (flow.structured) return structured.run(chat, options);
+  const {turn,save,signal}=options;
   flow.status='running'; flow.reason=''; save();
   const builder=new StateGraph(Annotation.Root({next:Annotation()}));
   const destination = () => flow.status==='running' ? flow.nodes[flow.nodeIndex].id : END;
@@ -158,6 +160,6 @@ async function run(chat,{turn,save,signal}) {
   await builder.compile().invoke({next:destination()}, {recursionLimit:2+flow.nodes.reduce((sum,n)=>sum+n.limit*nodeRoles.roleIds(n).length,0)});
 }
 
-const roleIds = graph => [...new Set(structured.allNodes(graph).flatMap(nodeRoles.roleIds))];
+const roleIds = graph => [...new Set([graph.moderatorRoleId,...structured.allNodes(graph).flatMap(nodeRoles.roleIds)].filter(Boolean))];
 
 module.exports = {validate,configure,run,recover,roleIds,continueReportedNode};

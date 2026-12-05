@@ -112,7 +112,7 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
   } };
 }
 
-async function probe(locations, location, role, proxy, executable = '') {
+async function probe(locations, location, role, proxy, executable = '', inspect = (_client, session) => session) {
   const signal = AbortSignal.timeout(180000);
   const found = executable || (await runtime(locations, location, role.executable)).executable;
   if (!found) throw new Error('未检测到 VPS 上的 agy。请在角色设置中点击「配置并登录 VPS」。');
@@ -123,7 +123,8 @@ async function probe(locations, location, role, proxy, executable = '') {
       stderr: chunk => { diagnostic = (diagnostic + chunk).slice(-4000); } });
   try {
     await transport.client.initialize();
-    return await transport.client.session(remote.cwd, {});
+    const session = await transport.client.session(remote.cwd, {});
+    return await inspect(transport.client, session);
   } catch (error) {
     if (keyringError(diagnostic + error.message)) error.message = 'VPS 的系统密钥环无法打开。请检查该 SSH 用户的 D-Bus 和密钥环服务后重试。';
     throw error;

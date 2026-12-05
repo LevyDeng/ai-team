@@ -5,6 +5,7 @@
   const status = document.getElementById('message-image-status');
   const size = document.getElementById('message-image-size');
   const originalButton = document.getElementById('message-image-open');
+  const copyButton = document.getElementById('message-image-copy');
   const quoteButton = document.getElementById('message-image-quote');
   const imageData = /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/;
   let previewRequest = 0;
@@ -22,10 +23,12 @@
     previewRequest++;
     image.removeAttribute('src');
     originalButton.onclick = null;
+    copyButton.onclick = null;
+    image.oncontextmenu = null;
     if (quoteButton) quoteButton.onclick = null;
   });
 
-  async function showPreview(file, { load, open }) {
+  async function showPreview(file, { load, open, copyImage, errorText }) {
     const reference = file.reference || file.path;
     if (!imageData.test(file.thumbnail || '')) return open(reference);
     const request = ++previewRequest;
@@ -36,6 +39,22 @@
     image.src = file.thumbnail;
     status.textContent = '正在加载原图…';
     originalButton.disabled = true;
+    copyButton.hidden = !copyImage;
+    copyButton.disabled = false;
+    const copyFromPreview = async contextMenu => {
+      copyButton.disabled = true;
+      try {
+        if (await copyImage(file, contextMenu, true) && current()) status.textContent = '图片已复制';
+      } catch (cause) {
+        if (current()) status.textContent = errorText(cause);
+      }
+      finally { if (current()) copyButton.disabled = false; }
+    };
+    copyButton.onclick = copyImage ? () => copyFromPreview(false) : null;
+    image.oncontextmenu = copyImage ? event => {
+      event.preventDefault();
+      if (!copyButton.disabled) void copyFromPreview(true);
+    } : null;
     if (quoteButton) {
       quoteButton.disabled = false;
       quoteButton.onclick = async () => {
@@ -96,7 +115,7 @@
   }
 
   const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);entry.target._load?.();}},{root:document.getElementById('messages'),rootMargin:'400px'}):null;
-  function render(host,message,{chatId,load,preview,open,copy,layout,error}){
+  function render(host,message,{chatId,load,preview,open,copy,copyImage,layout,error}){
     if(message.status==='running'){
       if(host._imageKey){observer?.unobserve(host);host._imageKey=host._requestedKey=undefined;host.replaceChildren();}
       host.hidden=true;
@@ -119,10 +138,15 @@
           if(hasPreview){const img=document.createElement('img');img.src=file.thumbnail;img.alt=file.name;img.width=file.width;img.height=file.height;img.onload=()=>layout?.(follow);view.append(img);}
           else view.textContent='预览不可用，原始路径已保留';
           view.onclick=()=>Promise.resolve(hasPreview ? preview(file) : open(file.reference||file.path)).catch(error);
+          if (copyImage && hasPreview) view.oncontextmenu = event => {
+            event.preventDefault();
+            copyImage(file, true).catch(error);
+          };
           const caption=document.createElement('figcaption');const name=document.createElement('span');name.textContent=file.name+(file.width?' · '+file.width+'×'+file.height:'');name.title=file.path;caption.append(name);
           const actions=[
             ['引用',()=>root.deskChatRef?.quoteFile({path:file.path,reference:file.reference||file.sourcePath||file.path,name:file.name,chatId,messageId:message.id})],
             ['打开原图',()=>open(file.reference||file.path)],
+            ...(copyImage && hasPreview ? [['复制图片',()=>copyImage(file)]] : []),
             ['复制路径',()=>copy(file.path)],
           ];
           for(const [label,action]of actions){const button=document.createElement('button');button.type='button';button.className='quiet';button.textContent=label;button.onclick=()=>Promise.resolve(action()).catch(error);caption.append(button);}

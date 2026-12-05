@@ -55,6 +55,19 @@ test('Managed and ordinary SSH execution forward Claude permissions and isolate 
     assert.equal(plan.permission,'read-only');
     assert.equal(plan.nativeSession,undefined);
     assert.deepEqual(store.snapshot().chats,before);
+    const decision = await agents.run(chat.id,host,project,new AbortController().signal,false,
+      {moderatorTask:{kind:'workflow-goal-decision',diagnosticKind:'goal-decision',goalPhase:'evaluate',goalRunId:'fixture-goal',
+        prompt:'Evaluate the supplied fixture receipt'}});
+    const decisionRequest=requests.at(-1);
+    assert.equal(decision.status,'complete');
+    assert.equal(decision.permission,'read-only');
+    assert.equal(decision.nativeSession,undefined);
+    assert.equal(decision.taskOutputOnly,true);
+    assert.equal(decisionRequest.command[decisionRequest.command.indexOf('--tools')+1],'');
+    assert.equal(decisionRequest.command[decisionRequest.command.indexOf('--max-turns')+1],'1');
+    assert.deepEqual(decisionRequest.mcpTargets,[]);
+    const after=store.snapshot().chats;
+    assert.deepEqual(after.map(chat=>({...chat,messages:chat.messages.filter(entry=>entry.id!==decision.id)})),before);
   }
 });
 test('Permission-denied replies retain their useful content and explain that another process cannot approve an ended request',()=>{

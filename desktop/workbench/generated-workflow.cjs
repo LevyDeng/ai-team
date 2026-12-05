@@ -225,4 +225,4 @@ async function run(chat, {signal, save, turn, roles, priorityRoles = roles, prio
   save();
 }
 
-module.exports = { configure, planTask, recover, run };
+module.exports = { configure, planTask, choose, recover, run };

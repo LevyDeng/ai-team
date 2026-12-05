@@ -959,6 +959,10 @@ body.mobile-force-landscape #input {
   width: min(640px, calc(100vw - 32px));
   max-height: 90dvh;
 }
+#phone-guide-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 90dvh;
+}
 .phone-section {
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -969,6 +973,82 @@ body.mobile-force-landscape #input {
 .phone-section h3 {
   font-size: 15px;
   margin: 0 0 8px;
+}
+.phone-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.phone-section-head h3 {
+  margin: 0;
+}
+.phone-guide-trigger {
+  font-size: 12.5px;
+  padding: 4px 10px;
+  color: var(--accent-ink);
+  background: var(--selected);
+  border: 1px solid var(--accent-border);
+}
+.phone-guide-trigger:hover {
+  background: var(--green-soft);
+}
+.phone-guide-list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink);
+}
+.phone-guide-list li + li {
+  margin-top: 4px;
+}
+.phone-guide-alt {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+.phone-guide-code {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.phone-guide-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  font-size: 12px;
+  color: var(--muted);
+}
+.phone-guide-copy {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--accent-ink);
+}
+.phone-guide-code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font: 12.5px/1.6 Consolas, monospace;
+  white-space: pre;
+}
+.phone-guide-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.phone-guide-details > summary {
+  font-size: 13px;
+  color: var(--accent-ink);
 }
 .phone-status-row {
   display: flex;

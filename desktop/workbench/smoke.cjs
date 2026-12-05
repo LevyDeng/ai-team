@@ -21,6 +21,44 @@ async function run(window,store,app,directory,services) {
   assert.equal(await js('document.querySelector("#messages").scrollHeight-document.querySelector("#messages").scrollTop-document.querySelector("#messages").clientHeight<50'),true);
   const status=await js('(async()=> (await window.desk.snapshot()).connectionStatus)()');
   assert(!Object.entries(status).some(([id,state])=>id!=='local'&&state==='ready'));
+  if (process.argv.includes('--tools-resize-only')) {
+    const panelWidth = () => js("Math.round($('tools-panel').getBoundingClientRect().width)");
+    await js("openTools('files')");
+    const initialWidth = await panelWidth();
+    const { x, y } = await js("(() => { const rect = $('tools-resize').getBoundingClientRect(); return { x:Math.round(rect.left + 4), y:Math.round(rect.top + 100) }; })()");
+    window.webContents.sendInputEvent({type:'mouseMove', x, y});
+    window.webContents.sendInputEvent({type:'mouseDown', x, y, button:'left', clickCount:1});
+    window.webContents.sendInputEvent({type:'mouseMove', x:x - 140, y, button:'left'});
+    window.webContents.sendInputEvent({type:'mouseUp', x:x - 140, y, button:'left', clickCount:1});
+    await wait(150);
+    const saved = await panelWidth();
+    assert.equal(saved, initialWidth + 140);
+    assert.equal(await js("localStorage.getItem('ai-team.tools-panel-width')"), String(saved));
+    await js("$('tools-wide').click()");
+    assert.equal(await js("$('tools-resize').getClientRects().length"), 0);
+    await js("$('tools-wide').click(); $('tools-close').click(); openTools('files')");
+    assert.equal(await panelWidth(), saved);
+    window.setContentSize(1000, 700);
+    await wait(150);
+    assert(await js("$('main').getBoundingClientRect().width >= 320"));
+    assert(await panelWidth() < saved);
+    window.setContentSize(1488, 1056);
+    await wait(150);
+    assert.equal(await panelWidth(), saved);
+    const loaded = new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+    window.webContents.reload();
+    await loaded;
+    for (let attempt = 0; attempt < 50 && !await js("Boolean(document.querySelector('[data-chat]'))"); attempt++) await wait(30);
+    await js("openTools('files')");
+    assert.equal(await panelWidth(), saved);
+    await js("$('tools-resize').focus()");
+    window.webContents.sendInputEvent({type:'keyDown', keyCode:'Right'});
+    await wait(100);
+    assert.equal(await panelWidth(), saved - 24);
+    assert.equal(await js("$('tools-resize').getAttribute('aria-valuenow')"), String(saved - 24));
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--scheduled-tasks-only')) {
     await require('./scheduled-tasks-smoke.cjs').run({window,store,app,directory,services,fixture,js,errors});
     return;
@@ -77,6 +115,51 @@ async function run(window,store,app,directory,services) {
     return;
   }
   if(process.argv.includes('--workspace-only')){await require('./workspace-smoke.cjs').run({window,store,app,fixture,js,errors,services});return;}
+  if (process.argv.includes('--model-effort-refresh-only')) {
+    const role = store.saveRole({ ...fixture.roles[0], id: undefined, name: 'Effort fixture', provider: 'deepseek',
+      model: 'deepseek-flash', effort: 'medium' });
+    const chat = store.createChat({ projectId: fixture.chat.projectId, roleIds: [role.id], name: 'Model refresh fixture' });
+    store.saveChatRole(chat.id, role.id, { model: '', effort: '' });
+    let levels = ['high'];
+    let refreshes = 0;
+    services.modelCatalogs.request = async (_role, { force } = {}) => {
+      if (force) refreshes++;
+      return { updatedAt: Date.now(), models: [
+        { id: 'deepseek-flash', efforts: levels, defaultEffort: 'high', effortAliases: { medium: 'high' } },
+        { id: 'deepseek-v4-pro', efforts: ['max'], defaultEffort: 'max' },
+      ] };
+    };
+    const selected = id => `[...$('${id}').options].map(option=>option.value)`;
+    await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(state.roles.find(r=>r.id===${JSON.stringify(role.id)}));await roleModelPicker.update();})()`);
+    assert.deepEqual(await js(selected('r-effort')), ['', 'high']);
+    assert.equal(await js(`$('r-effort').value`), 'high');
+    assert.equal(store.get('roles', role.id).effort, 'medium');
+    levels = ['none', 'high', 'max'];
+    await js(`$('role-model-picker').querySelector('.model-picker-refresh').click()`);
+    for (let i = 0; i < 30 && !(await js(selected('r-effort'))).includes('none'); i++) await wait(30);
+    assert.deepEqual(await js(selected('r-effort')), ['', 'none', 'high', 'max']);
+    assert.match(await js(`$('r-effort').options[1].textContent`), /关闭推理/);
+    await js(`$('r-effort').value='none';$('role-form').requestSubmit()`);
+    for (let i = 0; i < 30 && store.get('roles', role.id).effort !== 'none'; i++) await wait(30);
+    assert.equal(store.get('roles', role.id).effort, 'none');
+
+    await js(`(async()=>{state=await api.snapshot();chatId=${JSON.stringify(chat.id)};showPage('projects');
+      activateChat();openChatRole(${JSON.stringify(role.id)});await chatModelPicker.update();})()`);
+    assert.deepEqual(await js(selected('chat-effort')), ['', 'model-default', 'none', 'high', 'max']);
+    levels = ['none', 'high'];
+    await js(`$('chat-model-picker').querySelector('.model-picker-refresh').click()`);
+    for (let i = 0; i < 30 && (await js(selected('chat-effort'))).includes('max'); i++) await wait(30);
+    assert.deepEqual(await js(selected('chat-effort')), ['', 'model-default', 'none', 'high']);
+    assert.deepEqual(await js(selected('quick-effort')), ['', 'model-default', 'none', 'high']);
+    await js(`const model = $('chat-model-picker').querySelector('input');
+      model.value='deepseek-v4-pro';model.dispatchEvent(new Event('change'));`);
+    assert.deepEqual(await js(selected('chat-effort')), ['', 'model-default', 'max']);
+    assert.equal(refreshes, 2);
+    assert.deepEqual(errors, []);
+    console.log('Reasoning effort refresh smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--cursor-model-only')) {
     const role = store.saveRole({ ...fixture.roles[0], id:undefined, engine:'cursor', provider:'native', name:'Cursor fixture',
       model:'grok-4.7[context=256k,reasoning_effort=low,fast=true]' });
@@ -218,7 +301,7 @@ async function run(window,store,app,directory,services) {
     app.exit(0);return;
   }
   if(process.argv.includes('--group-workflow-only')){
-    await require('./group-workflow-smoke.cjs').run({store,services,fixture,js});
+    await require('./group-workflow-smoke.cjs').run({store,services,fixture,js,window});
     assert.deepEqual(errors,[]);
     console.log('Group workflow smoke passed.');
     app.exit(0);return;

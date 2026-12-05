@@ -432,7 +432,7 @@
     'workflow-create', 'workflow-resume', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
     'workflow-generated-update', 'workflow-priority-save', 'workflow-template-save',
     'workflow-group-save', 'workflow-group-start', 'workflow-group-stop', 'workflow-group-resume',
-    'workflow-group-finish', 'workflow-group-confirm-stop',
+    'workflow-group-finish', 'workflow-group-confirm-stop', 'workflow-group-goal-start', 'workflow-group-goal-edit', 'workflow-group-goal-accept',
     'chat-branch', 'chat-handoff', 'workbench-restart', 'workbench-quit', 'workbench-support',
     'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
   ];
@@ -605,7 +605,7 @@
       toolsBtn.type = 'button';
       toolsBtn.className = 'quiet mobile-only-btn';
       toolsBtn.textContent = '工具';
-      toolsBtn.title = '打开终端 / 文件 / 任务输出';
+      toolsBtn.title = '打开项目工具';
       toolsBtn.onclick = () => {
         const panel = document.getElementById('tools-panel');
         if (panel && !panel.hidden) {
@@ -620,19 +620,24 @@
       if (toolsHeader) {
         const bar = document.createElement('div');
         bar.className = 'mobile-only-btn';
-        bar.style.cssText = 'gap:4px;margin-right:4px;';
+        bar.style.cssText = 'gap:4px;margin-right:4px;flex-wrap:wrap;';
         for (const [id, label] of [
           ['tool-files', '文件'],
           ['tool-activity', '输出'],
           ['tool-terminal', '终端'],
           ['tool-workflow', '流程'],
+          ['tool-goal', '目标模式'],
         ]) {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'quiet';
           b.style.padding = '4px 7px';
           b.textContent = label;
-          b.onclick = () => document.getElementById(id)?.click();
+          if (id === 'tool-goal') {b.id = 'mobile-tool-goal';b.hidden = document.getElementById(id)?.hidden ?? true;}
+          b.onclick = () => {
+            const tool = document.getElementById(id);
+            if (tool && !tool.hidden) tool.click();
+          };
           bar.appendChild(b);
         }
         const closeBtn = document.getElementById('tools-close');

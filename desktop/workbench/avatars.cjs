@@ -31,7 +31,7 @@ class Avatars {
   async import(filename) {
     const info = await fs.promises.stat(filename);
     if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('Choose an image smaller than 16 MiB.');
-    if (!/\.(png|jpe?g|webp)$/i.test(filename)) throw new Error('Choose a PNG, JPEG or WebP image.');
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(filename)) throw new Error('Choose a PNG, JPEG, WebP or GIF image.');
     const image = this.nativeImage.createFromBuffer(await fs.promises.readFile(filename));
     if (image.isEmpty()) throw new Error('The selected image could not be decoded. Try PNG or JPEG.');
     const { width, height } = image.getSize();

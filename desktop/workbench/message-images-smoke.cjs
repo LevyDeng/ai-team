@@ -1,4 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const { Menu } = require('electron');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function run({window,store,app,directory,services,fixture,js,errors}){
   const until=async check=>{for(let n=0;n<100;n++){if(await check())return;await wait(80);}throw new Error('Message image GUI fixture timed out.');};
@@ -7,14 +8,35 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
   const output=path.join(folder,'panel #1.png'),copy=path.join(folder,'copy.png');fs.writeFileSync(output,Buffer.from(png,'base64'));fs.copyFileSync(output,copy);
   const message=store.message(fixture.chat.id,{kind:'assistant',roleId:fixture.roles[0].id,roleName:fixture.roles[0].name,locationId:'local',text:'Generated comparison. See the reference README for details.',status:'complete',activities:[{id:'copy',status:'complete',title:'Copy-Item source.png -Destination "'+output+'"'},{id:'files',status:'complete',title:'Files: '+copy}]});
   const opened=[],copied=[];const originalOpen=services.shell.openPath,originalCopy=services.clipboard.writeText;services.shell.openPath=async filename=>{opened.push(filename);return '';};services.clipboard.writeText=text=>copied.push(text);
+  const copiedImages = [];
+  const originalWriteImage = services.clipboard.writeImage;
+  const originalBuildMenu = Menu.buildFromTemplate;
+  services.clipboard.writeImage = image => copiedImages.push(image);
   try{
     await js(`(async()=>{state=await api.snapshot();projectId=${JSON.stringify(fixture.project.id)};chatId=${JSON.stringify(fixture.chat.id)};activateChat();})()`);
     const selector='#msg-'+message.id+' .message-images';
     await until(async()=>await js(`Boolean(document.querySelector(${JSON.stringify(selector+' img')})?.naturalWidth)`));
     assert.equal(await js(`document.querySelectorAll(${JSON.stringify(selector+' img')}).length`),1);
+    await js(`[...document.querySelectorAll(${JSON.stringify(selector+' figcaption button')})].find(button=>button.textContent==='\u590d\u5236\u56fe\u7247').click()`);
+    await until(() => copiedImages.length === 1);
+    assert.deepEqual(copiedImages[0].getSize(), {width:1200,height:450});
     assert(!(JSON.stringify(store.get('chats',fixture.chat.id).messages.find(m=>m.id===message.id))).includes('base64'));
     await js(`document.querySelector(${JSON.stringify(selector+' .message-image-view')}).click()`);
     await until(()=>js("$('message-image-dialog').open && $('message-image-full').naturalWidth === 1200"));
+    await js("$('message-image-copy').click()");
+    await until(() => copiedImages.length === 2);
+    assert.deepEqual(copiedImages[1].toPNG(), copiedImages[0].toPNG());
+    let menu;
+    Menu.buildFromTemplate = items => ({popup: options => { menu = {items, options}; }});
+    await js("$('message-image-full').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
+    await until(() => menu);
+    assert.equal(menu.items.length, 1);
+    assert.equal(copiedImages.length, 2);
+    menu.items[0].click();
+    menu.options.callback();
+    await until(() => copiedImages.length === 3);
+    assert.deepEqual(copiedImages[2].toPNG(), copiedImages[0].toPNG());
+    Menu.buildFromTemplate = originalBuildMenu;
     assert.equal(opened.length,0);
     await js("$('message-image-size').click()");
     assert.equal(await js("$('message-image-size').getAttribute('aria-pressed')"),'true');
@@ -34,11 +56,14 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
     await until(()=>js("$('message-image-dialog').open && $('message-image-status').textContent.includes('\u7f29\u7565\u56fe')"));
     assert.equal(await js("$('message-image-full').src"),thumbnail);
     assert.equal(await js("$('message-image-open').disabled"),true);
+    await js("$('message-image-copy').click()");
+    await until(() => js("$('message-image-status').textContent.includes('\u65e0\u6cd5\u590d\u5236')"));
+    assert.equal(copiedImages.length, 3);
     assert.equal(await js("$('dialog').open"),false);
     await js("$('message-image-close').click()");
     assert.equal(errors.length,0,errors.join('\n'));
     fs.writeFileSync(path.join(directory,'message-images-checks.json'),JSON.stringify({passed:true,at:Date.now(),checks:['historical copy-output recovery','native decoded thumbnail through IPC','duplicate image merged','no image bytes in saved history','in-app original-size preview','thumbnail fallback after the file is removed','open original','copy path','reopen history without regeneration','Markdown image path with spaces and hash','remote image is not fetched'],consoleErrors:errors},null,2));
-  }finally{services.shell.openPath=originalOpen;services.clipboard.writeText=originalCopy;}
+  }finally{services.shell.openPath=originalOpen;services.clipboard.writeText=originalCopy;services.clipboard.writeImage=originalWriteImage;Menu.buildFromTemplate=originalBuildMenu;}
   app.exit(0);
 }
 module.exports={run};

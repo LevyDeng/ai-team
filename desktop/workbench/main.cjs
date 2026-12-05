@@ -100,6 +100,9 @@ const macDictation = process.platform === 'darwin' ? new MacDictation({
 // Chromium's network stack follows the user's system proxy; Node fetch does not.
 const providerFetch = (input, options) => net.fetch(input, options);
 const chatById = id => store.state.chats.find(chat => chat.id === id);
+function chatRunView({id, roleId, roleName, at, status, errorCode, workflowAttemptId, workflowRunId, goalTask, taskOutputOnly}) {
+  return {id, roleId, roleName, at, status, errorCode, workflowAttemptId, workflowRunId, goalTask, taskOutputOnly, kind:'assistant'};
+}
 const network = new ProxyRouter(store, { app, session });
 const emit = () => {
   const windows = BrowserWindow.getAllWindows();
@@ -111,8 +114,9 @@ const emit = () => {
 const sendMessage = ({ chatId, message }) => {
   const chat = chatById(chatId);
   if (!chat || message.workflowInstruction) return;
-  const value = { chatId, message: messageView(message), updatedAt: chat.updatedAt,
-    atEnd: chat.messages.findLast(item=>!item.workflowInstruction)?.id === message.id,
+  const value = message.taskOutputOnly ? {chatId, message:chatRunView(message)} : {
+    chatId, message: messageView(message), updatedAt: chat.updatedAt,
+    atEnd: chat.messages.findLast(item=>!item.workflowInstruction&&!item.taskOutputOnly)?.id === message.id,
     lastMessage: messagePreview(chat.messages.findLast(item => !item.moderatorTask&&!item.workflowInstruction)) };
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:message', value);
   phoneBridge?.broadcast('desk:message', value);
@@ -237,7 +241,7 @@ function snapshot() {
   value.phoneBridge = phoneBridge ? phoneBridge.status() : null;
   return value;
 }
-const quitBlockedCommands = new Set(['workflow-create', 'workflow-resume', 'workflow-plan', 'workflow-group-start', 'workflow-group-resume', 'terminal-open', 'role-login']);
+const quitBlockedCommands = new Set(['workflow-create', 'workflow-resume', 'workflow-plan', 'workflow-group-start', 'workflow-group-goal-start', 'workflow-group-goal-edit', 'workflow-group-resume', 'terminal-open', 'role-login']);
 const handlers = new Map();
 function handle(name, fn, withSender=false) {
   handlers.set(name, { fn, withSender });
@@ -285,7 +289,7 @@ handle('message-details', (id, messageId, field) => {
   throw new Error('无法读取此消息详情。');
 });
 handle('chat-runs', id => store.get('chats', id).messages.filter(message => message.kind === 'assistant')
-  .map(({id, roleId, roleName, at, status, errorCode, workflowAttemptId}) => ({id, roleId, roleName, at, status, errorCode, workflowAttemptId, kind:'assistant'})));
+  .map(chatRunView));
 handle('skill-get',id=>skills.read(id));
 handle('skill-sources-save',async value=>{await skills.system.saveSources(value);emit();return skills.system.sources();});
 handle('skill-enabled',(id,enabled)=>{skills.setEnabled(id,enabled);emit();return true;});
@@ -340,6 +344,7 @@ handle('agent-guide', (engine, preset) => {
     if (preset === 'hermes') return shell.openExternal(h + 'hermes-agent.nousresearch' + '.com/docs/user-guide/features/acp');
     if (preset === 'pi') return shell.openExternal(h + 'www.npmjs' + '.com/package/pi-acp');
     if (preset === 'dsh') return shell.openExternal(h + 'github' + '.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.zh.md');
+    if (preset === 'mcode') return shell.openExternal(h + 'github' + '.com/MiniMax-AI/minimax-code#quick-start');
     throw new Error('请选择需要查看安装说明的 ACP 预设。');
   }
   if(!vendors.isVendor(engine))throw new Error('Choose an official account agent.');
@@ -526,11 +531,17 @@ handle('project-delete', async id => {
 handle('chat-add', value => { const chat = store.createChat(value); emit(); return chat; });
 const workflowEngine=require('./workflow.cjs');
 const generatedWorkflows=require('./generated-workflow.cjs');
+const goalWorkflows=require('./goal-workflow.cjs');
 const workflowRatings=require('./workflow-ratings.js');
 const graphWorkflows=require('./graph-workflow.cjs');
+const structuredWorkflowPlan=require('./structured-workflow-plan.cjs');
 const structuredWorkflows=require('./structured-workflow.cjs');
 const groupWorkflows=require('./group-workflows.cjs');
-const engineForWorkflow = flow => flow.type === 'graph' ? graphWorkflows : flow.type === 'generated' ? generatedWorkflows : workflowEngine;
+function engineForWorkflow(flow) {
+  if (flow.type==='goal') return goalWorkflows;
+  if (flow.type==='graph') return graphWorkflows;
+  return flow.type==='generated' ? generatedWorkflows : workflowEngine;
+}
 handle('workflow-template-save', value=>{
   const template=graphWorkflows.validate(value);
   const previous=store.state.workflowTemplates || [];
@@ -553,6 +564,7 @@ function workflowProjectRoles(project, roles = project.roleIds.map(id => store.s
 
 function workflowRoleIds(flow) {
   if (flow.type==='graph') return graphWorkflows.roleIds(flow);
+  if (flow.type==='goal') return [...new Set([flow.moderatorRoleId,...(flow.current?.items||[]).map(item=>item.roleId)])];
   const ids = flow.type === 'generated' ? flow.nodes.flatMap(node => node.roleIds || []) : [...flow.teams.implement, ...flow.teams.review];
   if (flow.moderatorRoleId) ids.push(flow.moderatorRoleId);
   return [...new Set(ids)];
@@ -566,24 +578,61 @@ function workflowModerationRole(project, id) {
   return role;
 }
 const planJobKey = projectId => `workflow-plan:${projectId}`;
-handle('workflow-plan',async ({projectId, goal, plannerId, requestId}) => {
+function goalRoles(chat,project,includeGuests=false) {
+  const guests=includeGuests&&project.allowGuestMentions!==false?projectGuestIds(chat,project):[];
+  const roles=new Map(store.state.roles.map(role=>[role.id,role]));
+  return workflowProjectRoles(project,[...chat.roleIds,...guests].map(id=>roles.get(id)));
+}
+function goalLeader(chat,project,id) {
+  const leader=goalRoles(chat,project).find(role=>role.id===id);
+  if (!leader) throw new Error('请选择当前群聊里已启用、可自动运行且有工作目录的角色担任负责人。');
+  ensureCliReady(leader);
+  return leader;
+}
+function goalParent(chat,parentRunId) {
+  if (parentRunId===undefined) return;
+  const parent=chat.workflowRuns?.find(run=>run.id===parentRunId&&run.type==='goal'&&run.publishedAt);
+  if (!parent) throw new Error('只能基于当前群聊里已提交的目标继续。');
+  return parent;
+}
+handle('workflow-plan',async ({projectId, goal, plannerId, requestId, mode, chatId, parentRunId}) => {
   const project = store.get('projects',projectId);
-  const planner = workflowModerationRole(project, plannerId), key = planJobKey(project.id);
+  if (mode!==undefined && !['goal-brief','structured'].includes(mode)) throw new Error('预览类型无效，请重新打开工作流。');
+  const goalBrief=mode==='goal-brief', structured=mode==='structured';
+  const target=mode?groupWorkflowChat(chatId):undefined;
+  if (target && target.projectId!==projectId) throw new Error('预览必须使用当前群聊所属项目。');
+  const parent=goalBrief&&goalParent(target,parentRunId);
+  const planner = goalBrief?effectiveRole(target,goalLeader(target,project,plannerId)):workflowModerationRole(project,plannerId), key = planJobKey(project.id);
   ensureCliReady(planner);
   const roles = workflowProjectRoles(project, store.state.roles.filter(role => role.id === plannerId || project.roleIds.includes(role.id)));
   if (!roles.some(role => role.id === plannerId)) throw new Error('此角色无法在当前项目的运行位置生成工作流。');
   if (typeof requestId !== 'string' || requestId.length > 80 || running.has(key) || running.size+interactiveAgents.list().filter(entry=>entry.state!=='ended').length>=store.state.settings.maxJobs) {
-    throw new Error('Wait for an available workspace task slot to generate a workflow.');
+    throw new Error(goalBrief?'工作区任务已满，请等空出运行位置再生成验收条件。':'Wait for an available workspace task slot to generate a workflow.');
   }
-  const task = generatedWorkflows.planTask(goal, workflowRatings.catalog(store.state.workflowPriorities));
-  const controller = new AbortController(), deadline = AbortSignal.timeout(workflowEngine.routingTimeoutMs);
+  const catalog=workflowRatings.catalog(store.state.workflowPriorities);
+  const task = goalBrief?goalWorkflows.planTask(goal,parent&&{goal:parent.goal,criteria:parent.criteria,reason:parent.reason},
+    groupWorkflows.freeze(target,Date.now())):structured?structuredWorkflowPlan.planTask(goal,{catalog,plannerId,
+      roles:workflowProjectRoles(project,store.state.roles).map(role=>({id:role.id,name:role.name,local:role.locationId==='local'})),
+      chats:store.state.chats.map(chat=>({id:chat.id,name:chat.name,current:chat.id===chatId,
+        project:store.state.projects.find(item=>item.id===chat.projectId)?.name})),
+    }):generatedWorkflows.planTask(goal,catalog);
+  const controller = new AbortController();
+  const deadline = goalBrief?undefined:AbortSignal.timeout(workflowEngine.routingTimeoutMs);
   running.set(key, {phase:'workflow-plan', requestId, controller, roleIds:[plannerId], roleId:plannerId});
   emit();
   try {
-    const result = await agents.run(null, planner, project, AbortSignal.any([controller.signal, deadline]), false, {moderatorTask:task});
+    const signal = deadline?AbortSignal.any([controller.signal,deadline]):controller.signal;
+    const generate = () => agents.run(goalBrief?target.id:null, planner, project, signal, false, {moderatorTask:task});
+    let result = await generate();
+    if (goalBrief && planner.engine==='codex' && !signal.aborted && goalWorkflows.workspaceRouteUnavailable(result)) result = await generate();
     if (controller.signal.aborted) return null;
-    if (deadline.aborted) throw new Error('Workflow generation timed out. Try again with a shorter goal.');
-    if (result.status !== 'complete' || result.warningCode === 'CLAUDE_PERMISSION_DENIED') throw new Error('Workflow generation failed. Check the planner connection, login, and quota.');
+    if (deadline?.aborted) {
+      throw new Error('Workflow generation timed out. Try again with a shorter goal.');
+    }
+    if (result.status !== 'complete' || result.warningCode === 'CLAUDE_PERMISSION_DENIED') {
+      if (goalBrief) throw goalWorkflows.leaderError(result,'生成验收条件失败');
+      throw new Error('Workflow generation failed. Check the planner connection, login, and quota.');
+    }
     return task.decode(result.text);
   } finally {
     running.delete(key); emit(); setImmediate(pumpWorkflows);
@@ -606,9 +655,9 @@ function pumpWorkflows(){
   const embedded=Boolean(flow.id);
   const executionChat=embedded?{...chat,workflow:flow,
     get messages(){return chat.messages.filter(message=>message.workflowRunId===flow.id);}}:chat;
-  const generated = Array.isArray(flow.nodes);
+  const generated = Array.isArray(flow.nodes), goal = flow.type==='goal';
   const job={workflow:true,workflowRunId:embedded?flow.id:undefined,controller,forceStopId:randomUUID(),
-    roleIds:embedded?workflowRoleIds(flow):chat.roleIds,round:generated?(flow.nodeIndex ?? 0)+1:flow.round,rounds:generated?flow.nodes.length:flow.limit};
+    roleIds:embedded?workflowRoleIds(flow):chat.roleIds,round:generated?(flow.nodeIndex ?? 0)+1:flow.round,rounds:goal?flow.maxRounds:generated?flow.nodes.length:flow.limit};
   running.set(chat.id,job);
   setImmediate(pumpWorkflows);
   const save=()=>{if(!embedded||!groupWorkflows.publish(store,chat,flow))store.save();emit();};
@@ -616,21 +665,34 @@ function pumpWorkflows(){
   engineForWorkflow(flow).run(executionChat,{
     signal:controller.signal,save,
     roleEnabled: id => store.state.roles.some(role => role.id === id && role.enabled !== false),
-    roles:() => workflowProjectRoles(currentProject()),
-    priorityRoles:() => workflowProjectRoles(currentProject(), store.state.roles),
+    roles:() => {
+      const project=currentProject();
+      if (goal) return goalRoles(chat,project,true);
+      if (flow.structured && flow.moderatorRoleId) return workflowProjectRoles(project,
+        store.state.roles.filter(role=>project.roleIds.includes(role.id)||role.id===flow.moderatorRoleId));
+      return workflowProjectRoles(project);
+    },
+    priorityRoles:goal?undefined:() => workflowProjectRoles(currentProject(), store.state.roles),
     priorities:() => store.state.workflowPriorities,
+    leader:goal?async (task,signal)=>{
+      const project=currentProject(), role=effectiveRole(chat,goalLeader(chat,project,flow.moderatorRoleId));
+      Object.assign(job,{phase:task.kind,roleId:role.id,roleIds:workflowRoleIds(flow),round:flow.round,taskId:undefined});
+      emit();
+      return agents.run(chat.id,role,project,signal,false,{moderatorTask:task});
+    }:undefined,
     describe(id) {
       const role = store.state.roles.find(item => item.id === id);
       return role && {name:role.name, engine:role.engine, location:locationName(role.locationId), persona:role.persona?.slice(0, 600)};
     },
-    route: flow.moderatorRoleId ? async (task, signal) => {
+    route: flow.moderatorRoleId && !goal ? async (task, signal) => {
       if (store.state.roles.find(role => role.id === flow.moderatorRoleId)?.enabled === false) return;
       const project = currentProject();
-      if (generated && !project.roleIds.includes(flow.moderatorRoleId)) return;
+      if (flow.type==='generated' && !project.roleIds.includes(flow.moderatorRoleId)) return;
       const role = effectiveRole(chat, workflowModerationRole(project, flow.moderatorRoleId));
-      job.phase = 'workflow-route'; job.roleId = role.id; job.round = generated?flow.nodeIndex+1:flow.round; job.taskId = undefined;
+      job.phase = 'workflow-route'; job.roleId = role.id; job.round = flow.structured?flow.attempts.length+1:generated?flow.nodeIndex+1:flow.round; job.taskId = undefined;
       emit();
-      const message = await agents.run(chat.id, role, project, signal, false, {moderatorTask:task});
+      const context=embedded&&flow.structured?{workflowContextRunId:flow.id,workflowTitle:flow.title}:{};
+      const message = await agents.run(chat.id, role, project, signal, false, {...context,moderatorTask:task});
       if (message.status !== 'complete' || signal.aborted) return;
       if (message.warningCode === 'CLAUDE_PERMISSION_DENIED') {
         message.status = 'failed';
@@ -648,19 +710,23 @@ function pumpWorkflows(){
     } : undefined,
     async turn(attempt,prompt,signal,structuredNode) {
       job.phase='participant';job.roleId=attempt.roleId;job.round=generated?(attempt.nodeIndex ?? flow.attempts.length-1)+1:attempt.round;job.taskId=attempt.id;
+      if (goal) job.roleIds=workflowRoleIds(flow);
       const role=store.state.roles.find(r=>r.id===attempt.roleId);
       attempt.roleName=role?.name||attempt.roleId;
       if (cliUpdates.isInstalling(role)) return { status:'failed', workflowSubmitted:false, errorCode:'ROLE_UNAVAILABLE',
         note:'此角色使用的 CLI 正在更新，请稍后重试。' };
       if (role?.enabled === false) return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',note:'角色「'+role.name+'」已禁用。'};
       if(!workflowEngine.canModerate(role))return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',
-        note:flow.type==='graph'?'此角色当前无法自动执行任务。':'Role unavailable for unattended execution.'};
+        note:flow.type==='graph'||goal?'此角色当前无法自动执行任务。':'Role unavailable for unattended execution.'};
       const project=currentProject();
       if (flow.type==='graph' && (structuredNode || flow.nodes[flow.nodeIndex]).localOnly && role.locationId!=='local') {
         return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',note:'本机验证节点需要本机角色。'};
       }
-      if (generated && !workflowProjectRoles(project, flow.selection?.via === 'priority' ? [role] : undefined).some(candidate=>candidate.id===role.id)) {
+      if (generated && !workflowProjectRoles(project, flow.type==='graph'||flow.selection?.via==='priority' ? [role] : undefined).some(candidate=>candidate.id===role.id)) {
         return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',note:'Role unavailable for unattended execution.'};
+      }
+      if (goal && (role.id===flow.moderatorRoleId || !goalRoles(chat,project,true).some(candidate=>candidate.id===role.id))) {
+        return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',note:'执行角色已不符合派单条件。请检查群聊成员、项目点名设置和角色的工作目录。'};
       }
       if (!project.directories.some(directory => directory.locationId === role.locationId)) {
         return {status:'failed',workflowSubmitted:false,errorCode:'ROLE_UNAVAILABLE',note:formatMissingProjectDirectories(project, [role], locationName)};
@@ -678,9 +744,10 @@ function pumpWorkflows(){
         const context=embedded?{workflowContextRunId:flow.id,workflowTitle:flow.title,workflowPath:path,
           messages:groupWorkflows.context(chat,flow,attempt.id),ignoreModeratorMemory:true,discussion:undefined}:{};
         const teamAssignments = invitations.context(chat, project, store.state.roles, role.id);
-        const receipt=await agents.run(chat.id,effectiveRole(chat,role),project,signal,false,{...context,teamAssignments,relayReplies:true,workflowAttemptId:attempt.id,taskId:attempt.id});
+        const worker=effectiveRole(!goal||chat.roleIds.includes(role.id)?chat:null,role);
+        const receipt=await agents.run(chat.id,worker,project,signal,false,{...context,teamAssignments,relayReplies:true,workflowAttemptId:attempt.id,taskId:attempt.id});
         if (embedded&&receipt.stopConfirmed===false&&receipt.status!=='complete'&&
-            (signal.aborted||flow.type==='graph'||!workflowEngine.unavailable(receipt))) flow.stopUnconfirmed=true;
+            (signal.aborted||goal||!workflowEngine.unavailable(receipt))) flow.stopUnconfirmed=true;
         return receipt;
       } finally {
         signal.removeEventListener('abort', closeSkills);
@@ -688,6 +755,10 @@ function pumpWorkflows(){
     },
   }).catch(error=>{
     if (!structuredWorkflows.publishedStatuses.has(flow.status)) {
+      if (goal && flow.pending) {
+        flow.status='running';
+        goalWorkflows.recover(executionChat);
+      }
       flow.status='needs_check';flow.reason='工作流执行中断，请查看运行记录后重试。\n'+error.message;
     }
   }).finally(()=>{
@@ -696,7 +767,10 @@ function pumpWorkflows(){
       if (!embedded||!groupWorkflows.publish(store,chat,flow))store.save();
     } catch (error) {
       console.error('Could not save workflow completion:',error);
-      if (!flow.publishedAt) {flow.status='needs_check';flow.reason='未能保存运行结果，请检查工作区存储后重试。';}
+      if (!flow.publishedAt) {
+        flow.status='needs_check';
+        if (!goal||flow.phase!=='handoff') flow.reason='未能保存运行结果，请检查工作区存储后重试。';
+      }
     }
     if (quitting || !notifications.complete(chat.id,{workflow:true,run:embedded?flow:undefined})) { emit();updateBadges(); }
     if (embedded) inputQueue.kick(chat.id);
@@ -723,6 +797,7 @@ function ensureWorkflowSlot(chat) {
 }
 
 function configureGroupWorkflow(chat, value, goal, saving=false) {
+  if (value?.type==='goal') throw new Error('请从「目标模式」确认并启动本次运行。');
   const project=store.get('projects',chat.projectId);
   if (value.type==='generated') return generatedConfiguration({...value,goal:goal||'Use the conversation at workflow start.'},project);
   if (value.type==='teams') {
@@ -790,6 +865,55 @@ function startGroupWorkflow(id,definitionId,goal='',savedDefinition) {
   return flow.id;
 }
 handle('workflow-group-start',(id,definitionId,goal='')=>startGroupWorkflow(id,definitionId,goal));
+handle('workflow-group-goal-start',(id,value)=>{
+  const chat=groupWorkflowChat(id), input=goalWorkflows.normalizeInput(value);
+  const previous=chat.workflowRuns||[];
+  const existing=previous.find(run=>run.type==='goal'&&run.requestId===input.requestId);
+  if (existing) {
+    if (!goalWorkflows.sameStart(existing,input)) {
+      throw new Error('这次确认已用于另一个目标，请重新发起确认。');
+    }
+    return existing.id;
+  }
+  ensureWorkflowSlot(chat);
+  const project=store.get('projects',chat.projectId);
+  goalLeader(chat,project,input.leaderId);
+  const parent=goalParent(chat,input.parentRunId), flow=goalWorkflows.configure(input);
+  if (parent) flow.parentContext={goal:parent.goal,criteria:parent.criteria,reason:parent.reason};
+  flow.baseSnapshot=groupWorkflows.freeze(chat,flow.createdAt);
+  const {updatedAt}=chat, count=chat.messages.length;
+  chat.workflowRuns=[...previous,flow];
+  try {store.message(id,{kind:'user',text:flow.goal,status:'accepted',workflowRunId:flow.id,workflowTitle:flow.title});}
+  catch (error) {chat.workflowRuns=previous;chat.messages.length=count;chat.updatedAt=updatedAt;throw error;}
+  emit();setImmediate(pumpWorkflows);
+  return flow.id;
+});
+handle('workflow-group-goal-edit',(id,runId,value)=>{
+  const {chat,flow}=groupWorkflowRun(id,runId);
+  if (flow.type!=='goal'||flow.phase==='handoff'||flow.publishedAt) throw new Error('这轮已结束。可以编辑目标并开始新一轮。');
+  const input=goalWorkflows.normalizeInput(value,true);
+  goalLeader(chat,store.get('projects',chat.projectId),input.leaderId);
+  const previous={...flow};
+  goalWorkflows.saveEdit(flow,input,flow.status==='running');
+  try {store.save();}
+  catch (error) {
+    for (const key of Object.keys(flow)) if (!Object.hasOwn(previous,key)) delete flow[key];
+    Object.assign(flow,previous);
+    throw error;
+  }
+  emit();setImmediate(pumpWorkflows);
+  return {pending:Boolean(flow.pendingEdit)};
+});
+handle('workflow-group-goal-accept',(id,runId)=>{
+  const {flow}=groupWorkflowRun(id,runId);
+  if (flow.type!=='goal'||!flow.publishedAt) throw new Error('请等目标成果提交后再验收。');
+  if (!flow.acceptedAt) {
+    flow.acceptedAt=Date.now();
+    try {store.save();} catch (error) {delete flow.acceptedAt;throw error;}
+    emit();
+  }
+  return {runId,acceptedAt:flow.acceptedAt};
+});
 handle('schedule-workflow',(id,definitionId,goal,at)=>{
   const chat=groupWorkflowChat(id), definition=chat.workflowDefinitions?.find(item=>item.id===definitionId);
   if (!definition) throw new Error('请先保存工作流。');
@@ -801,17 +925,33 @@ handle('schedule-workflow',(id,definitionId,goal,at)=>{
 handle('workflow-group-stop',(id,runId)=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
   if (flow.status==='queued') {
-    flow.status='paused';store.save();inputQueue.kick(chat.id);emit();
+    flow.status='paused';
+    if (flow.type==='goal') flow.reason='排队中的目标已暂停，可继续排队。';
+    store.save();inputQueue.kick(chat.id);emit();
   } else if (flow.status==='running'&&running.get(id)?.workflowRunId===flow.id) {
     interruptChat(id);emit();
   }
 });
 
-handle('workflow-group-resume',(id,runId,guidance='')=>{
+handle('workflow-group-resume',(id,runId,guidance='',resolution)=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
+  if (flow.type==='goal' && flow.stopUnconfirmed) throw new Error('请先确认上一次任务的进程已停止。');
   ensureWorkflowSlot(chat);
   if (!groupWorkflows.resumableStatuses.has(flow.status)) throw new Error('这次运行当前无法继续。');
   if (typeof guidance!=='string'||guidance.length>16000) throw new Error('补充说明最多 16000 字。');
+  if (flow.type==='goal') {
+    const saved=structuredClone(flow), {updatedAt,unread}=chat, count=chat.messages.length;
+    goalWorkflows.resume(flow,guidance.trim(),resolution);
+    chat.unread=false;
+    try {
+      if (guidance.trim()) store.message(id,{kind:'user',text:guidance.trim(),status:'accepted',workflowRunId:flow.id,workflowTitle:flow.title});
+      else store.save();
+    } catch (error) {
+      chat.workflowRuns=chat.workflowRuns.map(run=>run===flow?saved:run);
+      chat.messages.length=count;Object.assign(chat,{updatedAt,unread});throw error;
+    }
+    emit();setImmediate(pumpWorkflows);return;
+  }
   if (!guidance.trim() && flow.type==='graph' && graphWorkflows.continueReportedNode({...chat,workflow:flow})) {
     chat.unread=false;
     if (!groupWorkflows.publish(store,chat,flow)) store.save();
@@ -832,18 +972,23 @@ handle('workflow-group-resume',(id,runId,guidance='')=>{
 handle('workflow-group-finish',(id,runId)=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
   if (!groupWorkflows.resumableStatuses.has(flow.status)||running.has(id)||flow.stopUnconfirmed) throw new Error('请等待当前步骤确认停止后再结束运行。');
-  const {status,reason}=flow;
-  flow.status='unresolved';
-  flow.reason=flow.reason?'手动结束运行。\n'+flow.reason:'手动结束运行。';
+  const {status,reason,phase,stopReason,criteria,staleAfterRound}=flow;
+  if (flow.type==='goal') goalWorkflows.handoff(flow,'user',reason);
+  else {
+    flow.status='unresolved';
+    flow.reason=flow.reason?'手动结束运行。\n'+flow.reason:'手动结束运行。';
+  }
   try { groupWorkflows.publish(store,chat,flow); }
-  catch (error) { Object.assign(flow,{status,reason});throw error; }
+  catch (error) { Object.assign(flow,{status,reason,phase,stopReason,criteria,staleAfterRound});throw error; }
   emit();inputQueue.kick(id);
 });
 
 handle('workflow-group-confirm-stop',(id,runId)=>{
   const {flow}=groupWorkflowRun(id,runId);
   if (running.has(id)||!flow.stopUnconfirmed) throw new Error('请核对这次运行的停止状态。');
-  delete flow.stopUnconfirmed;store.save();emit();inputQueue.kick(id);
+  delete flow.stopUnconfirmed;
+  try {store.save();} catch (error) {flow.stopUnconfirmed=true;throw error;}
+  emit();inputQueue.kick(id);
 });
 function generatedConfiguration(value, project, stepOffset = 0) {
   const roles = workflowProjectRoles(project, store.state.roles);
@@ -855,6 +1000,7 @@ function generatedConfiguration(value, project, stepOffset = 0) {
   return generatedWorkflows.configure(value,roles,stepOffset);
 }
 handle('workflow-create',value=>{
+  if (value?.type==='goal') throw new Error('请从「目标模式」确认并启动本次运行。');
   const project = store.get('projects',value.projectId);
   const generated = value.type === 'generated';
   const graphRoles = value.type === 'graph' ? workflowProjectRoles(project,store.state.roles) : null;
@@ -1060,7 +1206,9 @@ function queueInput(prepared, value) {
   return {chatId:chat.id,text,files,roleIds,rounds:requestedRounds,autoStop,summary:Boolean(value.summary),roleSettings,...slack,plain:value.plain===true};
 }
 function submitChat(value) {
-  const prepared=prepareInput(value), {chat,roleIds,text}=prepared;
+  const chat=activeChat(value.chatId);
+  if (groupWorkflows.activeRun(chat)?.type==='goal') value={...value,mode:'queue'};
+  const prepared=prepareInput(value), {roleIds,text}=prepared;
   const input=queueInput(prepared,value);
   if (value.mode === 'steer') {
     if(roleIds.length!==1||input.files.length||value.summary||prepared.invocation)throw new Error('插话只能向一位正在运行的 Codex 角色发送文字。输入内容已保留。');
@@ -1392,6 +1540,26 @@ handle('clipboard-text', readClipboardText);
 handle('image', async id => {store.get('chats',id);const image=await imageSource.read();if(attachments.files(id).length>=8)throw new Error('Attach at most 8 files per message.');const file=images.stage(image,attachments.protectedPaths());try{const files=attachments.add(id,[file.path],file);emit();return files;}catch(error){images.remove(file);throw error;}});
 handle('message-images',(chatId,messageId)=>messageImages.list(chatId,messageId));
 handle('message-image-original', (chatId, messageId, sourcePath) => messageImages.original(chatId, messageId, sourcePath));
+handle('message-image-copy', (sender, chatId, messageId, sourcePath, contextMenu) => {
+  const copy = async () => {
+    const { image, unavailable } = await messageImages.readOriginal(chatId, messageId, sourcePath);
+    if (unavailable === 'path') throw new Error('原图路径已不可用，无法复制图片。');
+    if (unavailable === 'size') throw new Error('原图超过应用的图片大小限制，无法复制。');
+    if (!image) throw new Error('无法读取或解码原图，请检查图片文件。');
+    clipboard.writeImage(image);
+    return true;
+  };
+  if (!contextMenu) return copy();
+  const window = BrowserWindow.fromWebContents(sender);
+  if (!window) return false;
+  return new Promise((resolve, reject) => {
+    let selected = false;
+    Menu.buildFromTemplate([{label:'复制图片', click:() => {
+      selected = true;
+      copy().then(resolve, reject);
+    }}]).popup({window, callback:() => { if (!selected) resolve(false); }});
+  });
+}, true);
 handle('open', async (filename, projectId, { chatId, messageId, inspect, reveal } = {}) => {
   if (/^https?:\/\//i.test(filename)) {
     const link = pathLinks.target(filename);
@@ -1811,6 +1979,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
   } finally {
     for (const chat of store.state.chats) for (const flow of [chat.workflow,...(chat.workflowRuns||[])]) {
       if (flow?.status !== 'running') continue;
+      if (flow.type==='goal') continue;
       flow.status = 'needs_check';
       flow.reason = '应用退出时未确认节点结果，请检查工作区后重试。';
       const pending = flow.attempts.find(attempt => attempt.id === flow.pending);
@@ -1892,7 +2061,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
     for(const chat of store.state.chats) {
       if(chat.workflow)engineForWorkflow(chat.workflow).recover(chat);
       for(const flow of chat.workflowRuns||[]) {
-        const pending = flow.pending && chat.messages.find(message=>message.kind==='assistant'&&message.workflowAttemptId===flow.pending);
+        const pending = flow.type!=='goal' && flow.pending && chat.messages.find(message=>message.kind==='assistant'&&message.workflowAttemptId===flow.pending);
         engineForWorkflow(flow).recover({...chat,workflow:flow});
         if (pending?.workflowSubmitted && pending.status==='interrupted') {
           flow.stopUnconfirmed=true;

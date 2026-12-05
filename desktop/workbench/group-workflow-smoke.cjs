@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
 const {historyFor} = require('./conversations.cjs');
 const {prepare} = require('./chat-context.cjs');
 const {buildPrompt} = require('./agents.cjs');
@@ -11,7 +12,7 @@ async function eventually(check) {
   assert.fail('Group workflow condition did not become true');
 }
 
-async function run({store,services,fixture,js}) {
+async function run({store,services,fixture,js,window}) {
   const [role,backup,another]=fixture.roles;
   const a=store.createChat({name:'Source fixture',projectId:fixture.project.id,roleIds:[role.id]});
   const b=store.createChat({name:'Receiver fixture',projectId:fixture.project.id,roleIds:[role.id]});
@@ -69,7 +70,23 @@ async function run({store,services,fixture,js}) {
   let releaseSource, sourceAttempts=0, firstReceiverAttempts=0, blockInitialReceiver=true;
   const sourceGate=new Promise(resolve=>{releaseSource=resolve;});
   const transfers=[];
+  let planned=0;
   services.agents.run=async (id,participant,project,signal,_summary,context)=>{
+    const task=context.moderatorTask;
+    if (task?.kind==='workflow-plan') {
+      assert.equal(id,null);
+      assert.match(task.prompt,/Second source fixture/);
+      assert.doesNotMatch(task.prompt,/Second source context/);
+      planned++;
+      const verify={...roleNode('n1','Check evidence',[{label:'Done',to:'iteration_end'}]),
+        roleMode:'auto',domain:'AI canvas fixture',duty:'Review',backupRoleIds:[backup.id,another.id]};
+      return {status:'complete',text:JSON.stringify({token:task.token,title:'AI canvas workflow',entry:'n1',nodes:[
+        {id:'n1',kind:'context',title:'Source conversation',sourceChatId:c.id,exits:[{label:'Read source',to:'n2'}]},
+        {id:'n2',kind:'loop',title:'Outer loop',rounds:1,mode:'fixed',exits:[{label:'Done',to:'complete'}],body:{entry:'n1',nodes:[
+          {id:'n1',kind:'loop',title:'Inner loop',rounds:2,mode:'fixed',exits:[{label:'Done',to:'iteration_end'}],body:{entry:'n1',nodes:[verify]}},
+        ]}},
+      ]})};
+    }
     const chat=store.get('chats',id);
     const transfer=prepare(participant,project,{...chat,...context},false,buildPrompt);
     const message=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,
@@ -95,6 +112,16 @@ async function run({store,services,fixture,js}) {
         assert.match(transfer.prompt,/still have work in progress/);
         Object.assign(message,{status:'complete',text:'Generated evidence\nWORKFLOW: DONE'});
       }
+    } else if (context.workflowTitle==='AI canvas workflow') {
+      assert.match(transfer.prompt,/Second source context/);
+      if (participant.id!==role.id) assert.match(transfer.prompt,/taking over the current workflow step/);
+      if (participant.id===another.id) {
+        assert.match(transfer.prompt,/Partial AI canvas evidence/);
+        Object.assign(message,{status:'complete',text:'AI canvas verified'});
+      } else if (participant.id===role.id) {
+        Object.assign(message,{status:'failed',errorCode:'REMOTE_CHANNEL_CLOSED',text:'Partial AI canvas evidence',
+          workflowSubmitted:true,stopConfirmed:false});
+      } else Object.assign(message,{status:'failed',errorCode:'CODEX_CAPACITY',stopConfirmed:true});
     } else if (context.workflowTitle==='Loop created on the canvas') {
       if (context.workflowPath.length===1) {
         Object.assign(message,{status:'complete',text:'Canvas evidence\nWORKFLOW: BLOCKED'});
@@ -215,6 +242,319 @@ async function run({store,services,fixture,js}) {
   assert.equal(canvasRun.status,'complete');
   assert.deepEqual(canvasRun.attempts.map(attempt=>attempt.roleId),
     [role.id,role.id,another.id,role.id,another.id,role.id,another.id]);
+  await eventually(()=>!services.running.has(b.id));
+
+  const priority=store.state.workflowPriorities.find(rule=>rule.domain==='AI canvas fixture'&&rule.duty==='Review');
+  store.updateWorkflowPriority(priority?.id,{domain:'AI canvas fixture',duty:'Review',candidates:[{roleId:role.id,tier:1,weight:1}]});
+  const definitionCount=b.workflowDefinitions.length, runCount=b.workflowRuns.length;
+  await js(`$('group-workflow-generate').click();$('wf-plan-goal').value='Read the second source and verify in a nested loop';
+    $('dialog-form').requestSubmit();`);
+  await eventually(()=>js(`!$('dialog').open&&$('group-workflow-title').value==='AI canvas workflow'`));
+  assert.equal(planned,1);
+  assert.equal(b.workflowDefinitions.length,definitionCount);
+  assert.equal(b.workflowRuns.length,runCount);
+  assert.equal(await js(`document.querySelector('#group-workflow-board [data-field="sourceChatId"]').value`),c.id);
+  await js(`document.querySelector('#group-workflow-board .graph-loop-open').click();
+    document.querySelector('#group-workflow-board .graph-loop-open').click();
+    document.querySelector('#group-workflow-board [data-field="instruction"]').value='Verify the source and report evidence';
+    document.querySelector('#group-workflow-board [data-field="instruction"]').dispatchEvent(new Event('input'));
+    $('group-workflow-save').click();`);
+  await eventually(()=>b.workflowDefinitions.length===definitionCount+1);
+  assert.equal(b.workflowRuns.length,runCount);
+  const fromAI=b.workflowDefinitions.at(-1);
+  const verifyStep=fromAI.nodes[1].body.nodes[0].body.nodes[0];
+  assert.equal(verifyStep.roleMode,'auto');
+  assert.equal(verifyStep.instruction,'Verify the source and report evidence');
+  assert.deepEqual(verifyStep.backupRoleIds,[backup.id,another.id]);
+  const aiRunId=await invoke('group-start',b.id,fromAI.id);
+  const aiRun=b.workflowRuns.find(run=>run.id===aiRunId);
+  await eventually(()=>aiRun.publishedAt);
+  assert.equal(aiRun.status,'complete');
+  assert.equal(aiRun.stopUnconfirmed,undefined);
+  assert.deepEqual(aiRun.attempts.map(attempt=>attempt.roleId),[role.id,backup.id,another.id,role.id,backup.id,another.id]);
+  await eventually(()=>!services.running.has(b.id));
+  await goalSmoke({store,services,fixture,js,window,invoke,open});
+}
+
+async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
+  const [leader,worker,guest]=fixture.roles;
+  const outsider=store.saveRole({...guest,id:undefined,name:'Role outside the project'});
+  const chat=store.createChat({projectId:fixture.project.id,roleIds:[leader.id,worker.id],name:'Goal fixture'});
+  const other=store.createChat({projectId:fixture.project.id,roleIds:[leader.id,worker.id],name:'Other goal fixture'});
+  store.saveChatRole(chat.id,leader.id,{model:'fixture-goal-leader',effort:'high'});
+  const priorUser='Use the staging environment.';
+  const priorReply='Five launches were agreed for staging.';
+  const launchUpdate='Record the benchmark on Linux.';
+  const laterMessage='Discuss the deployment after the benchmark.';
+  const otherChatText='The unrelated chat uses a different environment.';
+  store.message(chat.id,{kind:'user',status:'accepted',text:priorUser});
+  store.message(chat.id,{kind:'assistant',roleId:worker.id,roleName:worker.name,status:'complete',text:priorReply});
+  store.message(other.id,{kind:'user',status:'accepted',text:otherChatText});
+  const observable='Five cold launches report the measured median.';
+  const edited='Five cold launches have a median below two seconds.';
+  const revised='The staging median is below two seconds.';
+  const revisedGoal='Benchmark the fixture after setup';
+  const resultText='Cold launch benchmark. Five cold launches: median 2.4 seconds.';
+  const initialApproach='Measure the baseline.';
+  const leaderLog='Fixture leader output';
+  const blockedQuestion='Where is the fixture input stored?';
+  const blockedExplanation='The benchmark needs the input location to run.';
+  const partialGuidance='The input is in staging.';
+  const remainingQuestion='Which file in staging should the benchmark use?';
+  const remainingExplanation='Staging identifies the environment, but it has two input files with different formats.';
+  const finalGuidance='Use the fixture-root benchmark input file.';
+  const assignment={criterionId:'c1',domain:'Fixture domain',duty:'Fixture duty',instruction:'Measure the fixture',
+    expected:'Report the median',check:'Measure five cold launches',priorityRuleId:'fixture-goal-priority'};
+  store.state.workflowPriorities.push({id:'fixture-goal-priority',domain:assignment.domain,duty:assignment.duty,candidates:[
+    {roleId:leader.id,tier:1,weight:1},{roleId:outsider.id,tier:1,weight:1},
+    {roleId:guest.id,tier:2,weight:3},{roleId:worker.id,tier:3,weight:1},
+  ]});
+  let previewCalls=0, previewFailures=0, cancellations=0, workerCalls=0, shouldDelay=true, releaseWorker, previousReceipt;
+  const followUps=[], firstFollowUp='Use the goal output in our next message.', secondFollowUp='Follow the queued message in order.';
+  const workerGate=new Promise(resolve=>{releaseWorker=resolve;});
+  services.agents.run=async (id,participant,_project,signal,_summary,context)=>{
+    const task=context.moderatorTask;
+    const complete=payload=>({status:'complete',text:JSON.stringify({token:task.token,...payload})});
+    if (task?.kind==='workflow-plan') {
+      assert.equal(id,chat.id);assert.equal(participant.id,leader.id);previewCalls++;
+      assert.equal(participant.model,'fixture-goal-leader');
+      const state=JSON.parse(task.prompt.split('\n\n').at(-1));
+      const transcript=state.chatContext.messages.map(message=>message.text);
+      assert.deepEqual(transcript.slice(0,2),[priorUser,priorReply]);
+      assert(!transcript.includes(otherChatText));
+      assert.equal(transcript.includes(launchUpdate),Boolean(state.parent));
+      if (shouldDelay) {
+        await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+        cancellations++;
+      }
+      if (previewFailures>0) {
+        previewFailures--;
+        return {status:'failed',note:'Reconnecting... (workspace routing discovery failed)'};
+      }
+      return complete({criteria:[observable],approach:initialApproach});
+    }
+    if (task?.kind==='workflow-goal-decision') {
+      assert.equal(participant.id,leader.id);
+      const output=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,moderatorTask:task.kind,
+        goalTask:task.goalPhase,taskOutputOnly:true,workflowRunId:task.goalRunId,status:'complete',terminal:leaderLog,text:leaderLog});
+      services.agents.emit({chatId:id,message:output});
+      const state=JSON.parse(task.prompt.split('\n\n').at(-1));
+      const transcript=state.chatContext.messages.map(message=>message.text);
+      if (id===chat.id) {
+        assert.deepEqual(transcript.slice(0,3),[priorUser,priorReply,launchUpdate]);
+        assert.equal(transcript.includes(laterMessage),state.goal==='Check discovery');
+        assert(!transcript.includes(otherChatText));
+      } else assert.deepEqual(transcript,[otherChatText]);
+      if (!state.latest) {
+        if (id===chat.id && state.goal!=='Check discovery') {
+          assert.equal(state.initialApproach,initialApproach);
+          if (!state.initialQuestion) return complete({action:'ask',reason:'Which component should be profiled first?',
+            explanation:'The performance regressions need an initial benchmark.'});
+        }
+        if (id===other.id) {
+          if (!state.guidance) return complete({action:'ask',reason:blockedQuestion,explanation:blockedExplanation});
+          if (state.guidance===partialGuidance) {
+            assert.equal(state.previousBlocker.question,blockedQuestion);
+            return complete({action:'ask',reason:remainingQuestion,explanation:remainingExplanation});
+          }
+          assert.equal(state.guidance,finalGuidance);
+          assert.deepEqual(state.earlierGuidance,[partialGuidance]);
+          assert.equal(state.previousBlocker.question,remainingQuestion);
+        }
+        assert.equal(state.priorityRules.find(rule=>rule.id===assignment.priorityRuleId).eligibleCandidates,2);
+        return complete({action:'work',reason:'Benchmark the fixture',assignment:{...assignment,criterionId:state.criteria[0].id}});
+      }
+      return complete({...(id===chat.id?{action:'work',assignment:{...assignment,criterionId:state.criteria[0].id,instruction:'Trace discovery'}}:{action:'submit'}),
+        reason:'Investigate the remaining gap',evaluation:{
+        findings:[{id:state.criteria[0].id,state:id===chat.id?'open':'met',reason:'The benchmark missed the threshold.',evidence:[{
+          messageId:id===chat.id?state.latest.id:previousReceipt,excerpt:resultText,kind:'verification',check:'Cold launch benchmark',
+          conditions:'Five cold launches',observed:'median 2.4 seconds',
+        }]}],gain:'none',change:'Recorded the benchmark median',regression:[],
+      }});
+    }
+    if (!context.workflowContextRunId) {
+      assert.equal(id,chat.id);
+      const transcript=historyFor({...chat,...context},participant).map(message=>message.text);
+      assert(transcript.includes(revisedGoal)||transcript.includes('Benchmark the fixture'));
+      assert(transcript.includes(resultText));
+      assert(!transcript.includes(leaderLog));
+      assert(!transcript.some(text=>text.startsWith('Perform only')||text.includes('Perform only this assignment:')));
+      followUps.push(transcript.at(-1));
+      return store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,status:'complete',text:'Used the published goal result.'});
+    }
+    workerCalls++;
+    assert.equal(participant.id,guest.id);
+    const transcript=context.messages.map(message=>message.text);
+    if (id===chat.id) {
+      assert.deepEqual(transcript.slice(0,3),[priorUser,priorReply,launchUpdate]);
+      assert(!transcript.includes(otherChatText));
+    } else assert.equal(transcript[0],otherChatText);
+    const message=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,locationId:'local',
+      workflowRunId:context.workflowContextRunId,workflowTitle:context.workflowTitle,workflowPath:context.workflowPath,
+      workflowAttemptId:context.workflowAttemptId,workflowSubmitted:true,status:'running',text:''});
+    if (id===chat.id && !previousReceipt) {previousReceipt=message.id;await workerGate;}
+    Object.assign(message,{status:'complete',text:resultText,stopConfirmed:true});
+    store.save();services.agents.emit({chatId:id,message});
+    return message;
+  };
+  await open({id:chat.id,projectId:chat.projectId});
+  assert.equal(await js(`$('group-goal-new').hidden`),true);
+  await js(`$('tools-close').click();`);
+  assert.equal(await js(`$('tool-goal').hidden`),true);
+  assert.equal(await js(`$('tool-workflow').hidden`),false);
+  await js(`openGoalMode(chat());$('goal-input').value='Benchmark the fixture';$('goal-brief').open=true;$('goal-generate-criteria').click();`);
+  assert.deepEqual(await js(`Array.from($('goal-leader').options, option=>option.value)`),[leader.id,worker.id]);
+  await assert.rejects(invoke('group-goal-start',chat.id,{requestId:randomUUID(),goal:'Benchmark the fixture',leaderId:guest.id}),/当前群聊/);
+  await eventually(()=>previewCalls===1);
+  await js(`$('dialog-cancel').click()`);
+  await eventually(()=>cancellations===1&&services.running.size===0);
+  assert.equal(chat.workflowRuns,undefined);
+  assert.equal(workerCalls,0);
+  await js(`openGoalMode(chat());$('goal-input').value='Previous goal';$('goal-brief').open=true;$('goal-generate-criteria').click();`);
+  await eventually(()=>previewCalls===2);
+  await js(`$('goal-input').value='Benchmark the fixture';$('goal-input').dispatchEvent(new Event('input'));`);
+  await eventually(()=>cancellations===2&&services.running.size===0);
+  assert.equal(await js(`$('goal-criteria').children.length`),0);
+  shouldDelay=false;
+  previewFailures=2;
+  const callsBeforeFailure=previewCalls;
+  await js(`$('goal-generate-criteria').click()`);
+  await eventually(()=>js(`$('goal-feedback').textContent.includes('workspace routing discovery failed')`));
+  assert.match(await js(`$('goal-feedback').textContent`),/工作区路由/);
+  assert.equal(previewCalls,callsBeforeFailure+2);
+  assert.equal(chat.workflowRuns,undefined);
+  previewFailures=1;
+  await js(`$('goal-generate-criteria').click()`);
+  await eventually(()=>js(`$('goal-criteria').children.length===1`));
+  assert.equal(previewCalls,callsBeforeFailure+4);
+  assert.equal(await js(`document.activeElement.closest('#goal-criteria')?.id`),'goal-criteria');
+  assert.deepEqual(await js(`['99','100'].map(value=>{const input=$('goal-max-rounds');input.value=value;return input.validity.valid;})`),[true,false]);
+  store.message(chat.id,{kind:'user',status:'accepted',text:launchUpdate});
+  await js(`document.querySelector('#goal-draft details').open=true;$('goal-max-rounds').value='1';
+    document.querySelector('#goal-criteria textarea').value=${JSON.stringify(edited)};$('dialog-form').requestSubmit()`);
+  await eventually(()=>workerCalls===1 && chat.workflowRuns?.length===1);
+  const run=chat.workflowRuns[0];
+  const send=(text,mode)=>js(`api.send(${JSON.stringify({chatId:chat.id,text,mode,roleIds:[leader.id],rounds:1})})`);
+  const firstQueued=await send(firstFollowUp,'queue');
+  const secondQueued=await send(secondFollowUp,'interrupt');
+  assert.equal(firstQueued.queued,true);
+  assert.equal(secondQueued.queued,true);
+  await assert.rejects(js(`api['queue-now'](${JSON.stringify(chat.id)},${JSON.stringify(secondQueued.queueId)})`),/待发送消息会保留/);
+  assert.deepEqual(chat.inputQueue.map(entry=>entry.id),[firstQueued.queueId,secondQueued.queueId]);
+  assert.equal(run.status,'running');
+  assert(!historyFor(chat,{},true).some(message=>message.text===resultText||message.text===firstFollowUp));
+  const input={requestId:run.requestId,goal:run.goal,leaderId:leader.id,criteria:[edited],maxRounds:1,initialApproach};
+  assert.equal(await invoke('group-goal-start',chat.id,input),run.id);
+  await assert.rejects(invoke('group-goal-start',chat.id,{...input,requestId:randomUUID()}));
+  await assert.rejects(invoke('group-goal-start',chat.id,{...input,goal:'Different target'}));
+  await assert.rejects(invoke('group-goal-accept',chat.id,run.id));
+  assert.equal(chat.messages.filter(message=>message.workflowRunId===run.id&&message.kind==='user'&&!message.workflowInstruction).length,1);
+  await eventually(()=>js(`Boolean(document.querySelector('[data-goal-action="edit"]'))`));
+  await js(`document.querySelector('[data-goal-action="edit"]').click();$('goal-input').value=${JSON.stringify(revisedGoal)};
+    $('goal-input').dispatchEvent(new Event('input'));document.querySelector('#goal-criteria textarea').value=${JSON.stringify(revised)};
+    $('dialog-form').requestSubmit();`);
+  await eventually(()=>run.pendingEdit?.goal===revisedGoal);
+  assert.equal(run.goal,input.goal);
+  store.message(chat.id,{kind:'user',status:'accepted',text:laterMessage});
+  releaseWorker();
+  await eventually(()=>run.publishedAt&&followUps.length===2&&!services.running.has(chat.id));
+  assert.deepEqual(followUps,[firstFollowUp,secondFollowUp]);
+  assert.deepEqual(chat.roleIds,[leader.id,worker.id]);
+  assert.equal(run.stopReason,'budget');
+  assert.equal(run.goal,revisedGoal);
+  assert.equal(run.pendingEdit,undefined);
+  assert.equal(run.criteria[0].text,revised);
+  assert.equal(run.criteria[0].state,'open');
+  assert.deepEqual(run.attempts[0].priority,{domain:assignment.domain,duty:assignment.duty,tier:2,weight:3});
+  assert.equal(await invoke('group-goal-start',chat.id,input),run.id);
+  await eventually(()=>js(`$('group-goal-run').textContent.includes(${JSON.stringify(revised)})`));
+  assert.match(await js(`$('group-goal-run').textContent`),/第 2 档 · 权重 3/);
+  assert.equal(await js(`$('group-workflow-form').hidden`),true);
+  assert.equal(await js(`document.querySelector('[data-goal-receipt]').textContent`),'查看原始回复');
+  assert.equal(await js(`document.querySelector('[data-goal-action="follow"]')===null`),true);
+  await js(`document.querySelector('[data-goal-action="output"]').click()`);
+  await eventually(()=>js(`toolMode==='activity'&&activityView?.output.includes(${JSON.stringify(leaderLog)})`));
+  assert.equal(await js(`$('activity-role').value`),leader.id);
+  assert.match(await js(`$('activity-run').selectedOptions[0].textContent`),/检查本轮结果/);
+  assert.equal(await js(`$('messages').textContent.includes(${JSON.stringify(leaderLog)})`),false);
+  await js(`$('activity-role').value=${JSON.stringify(guest.id)};$('activity-role').dispatchEvent(new Event('change'))`);
+  await eventually(()=>js(`activityView?.output.includes(${JSON.stringify(resultText)})`));
+  assert.match(await js(`$('activity-run').selectedOptions[0].textContent`),/执行目标任务/);
+  await js(`openTools('workflow',${JSON.stringify(run.id)})`);
+  if (window) {
+    window.webContents.setZoomFactor(4);
+    try {
+      await eventually(()=>js(`innerWidth<450&&$('group-goal-run').clientWidth>0`));
+      assert.equal(await js(`$('group-goal-run').scrollWidth <= $('group-goal-run').clientWidth+1`),true);
+    } finally {window.webContents.setZoomFactor(1);}
+  }
+  await js(`document.querySelector('[data-goal-action="accept"]').click()`);
+  await eventually(()=>run.acceptedAt);
+  assert.deepEqual(await invoke('group-goal-accept',chat.id,run.id),{runId:run.id,acceptedAt:run.acceptedAt});
+  await assert.rejects(invoke('group-goal-accept',other.id,run.id));
+  assert.equal(run.stopReason,'budget');
+  assert.equal(chat.messages.filter(message=>message.workflowRunId===run.id&&message.workflowResult).length,1);
+  const persisted=store.persisted().chats.find(item=>item.id===chat.id);
+  assert.equal(persisted.workflowRuns[0].acceptedAt,run.acceptedAt);
+  assert.equal(persisted.messages.filter(message=>message.workflowResult).length,1);
+  const previousPreviewCalls=previewCalls;
+  await js(`openGoalMode(chat(),chat().workflowRuns[0]);$('goal-input').value='Check discovery';
+    document.querySelector('#goal-criteria button').click();$('dialog-form').requestSubmit();`);
+  await eventually(()=>chat.workflowRuns[1]?.publishedAt);
+  assert.equal(previewCalls,previousPreviewCalls);
+  assert.equal(chat.workflowRuns[1].criteria[0].implicit,true);
+  assert.equal(chat.workflowRuns[1].parentRunId,run.id);
+  assert.equal(chat.workflowRuns[0].acceptedAt,run.acceptedAt);
+  await assert.rejects(invoke('group-goal-start',other.id,{...input,requestId:randomUUID(),parentRunId:run.id}));
+  const start=store.save;
+  store.save=()=>{throw new Error('Fixture storage unavailable');};
+  try {await assert.rejects(invoke('group-goal-start',other.id,{...input,requestId:randomUUID()}));}
+  finally {store.save=start;}
+  assert.equal(other.workflowRuns.length,0);
+  assert.deepEqual(other.messages.map(message=>message.text),[otherChatText]);
+  const crossChat=await invoke('group-goal-start',other.id,{...input,maxRounds:99,requestId:randomUUID()});
+  await eventually(()=>other.workflowRuns[0]?.stopReason==='decision'&&!services.running.has(other.id));
+  assert.equal(other.workflowRuns[0].round,0);
+  await open({id:other.id,projectId:other.projectId});
+  await js(`$('tools-close').click()`);
+  await eventually(()=>js(`!$('discussion-result').hidden&&$('discussion-result').textContent.includes(${JSON.stringify(blockedQuestion)})`));
+  await js(`$('goal-notice-action').click()`);
+  assert.match(await js(`$('dialog-body').textContent`),/Where is the fixture input stored/);
+  assert.match(await js(`$('dialog-body').textContent`),/The benchmark needs the input location to run/);
+  await js(`$('goal-guidance').value=${JSON.stringify(partialGuidance)};$('dialog-form').requestSubmit();`);
+  await eventually(()=>other.workflowRuns[0].blocker?.question===remainingQuestion&&!services.running.has(other.id));
+  assert.equal(other.workflowRuns[0].round,0);
+  await eventually(()=>js(`$('discussion-result').textContent.includes(${JSON.stringify(remainingExplanation)})`));
+  await js(`$('goal-notice-action').click()`);
+  const feedback=await js(`$('dialog-body').textContent`);
+  assert(feedback.includes(remainingQuestion));
+  assert(feedback.includes(remainingExplanation));
+  assert(feedback.includes(partialGuidance));
+  store.save=()=>{throw new Error('Fixture resume could not be saved');};
+  try {
+    await js(`$('goal-guidance').value=${JSON.stringify(finalGuidance)};$('dialog-form').requestSubmit();`);
+    await eventually(()=>js(`!$('goal-resume-error').hidden&&$('goal-resume-error').textContent.includes('Fixture resume could not be saved')`));
+    assert.equal(await js(`$('goal-guidance').value`),finalGuidance);
+  } finally {store.save=start;}
+  await js(`$('dialog-form').requestSubmit()`);
+  await eventually(()=>other.workflowRuns[0]?.publishedAt);
+  assert.equal(other.workflowRuns[0].id,crossChat);
+  assert.equal(other.workflowRuns[0].maxRounds,99);
+  assert.equal(other.workflowRuns[0].criteria[0].state,'unknown');
+  assert.equal(other.workflowRuns[0].criteria[0].evidence.length,0);
+  assert.equal(workerCalls,3);
+  if (window) {
+    const loaded=new Promise(resolve=>window.webContents.once('did-finish-load',resolve));
+    window.webContents.reload();
+    await loaded;
+    await eventually(()=>js(`Boolean(state?.chats.find(item=>item.id===${JSON.stringify(chat.id)}))`));
+    await open({id:chat.id,projectId:chat.projectId});
+    assert.equal(await js(`$('group-workflow-select').value`),'');
+    assert.equal(await js(`$('group-workflow-form').hidden`),false);
+    await js(`openTools('workflow',${JSON.stringify(run.id)})`);
+    assert.match(await js(`$('group-goal-run').textContent`),/已由你验收/);
+    assert.equal(await js(`document.querySelector('[data-goal-action="accept"]')===null`),true);
+  }
 }
 
 module.exports={run};

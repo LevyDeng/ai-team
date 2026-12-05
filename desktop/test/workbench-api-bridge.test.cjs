@@ -14,6 +14,37 @@ async function request(t, upstreamFetch, tools = [], input = 'Reply OK.') {
   });
 }
 
+test('Chat adapters apply the selected effort in the provider-specific request format', async t => {
+  const cases = [
+    ['gemini', 'gemini-4-neon', 'xhigh', { reasoning_effort: 'xhigh' }],
+    ['gemini', 'gemini-2.5-flash', 'none', { reasoning_effort: 'none' }],
+    ['gemini', 'gemini-4-carbon', '', {}],
+    ['moonshot', 'kimi-k3', 'max', { reasoning_effort: 'max' }],
+    ['moonshot', 'kimi-k2.6', 'none', { thinking: { type: 'disabled' } }],
+    ['moonshot', 'kimi-k2.7-code', 'none', {}],
+  ];
+  for (const [id, model, effort, expected] of cases) {
+    const bridge = await startBridge({
+      settings: { id, effort, mode: 'chat', baseUrl: 'https://fixture.invalid', label: 'Fixture API' },
+      apiKey: 'fixture-key',
+      upstreamFetch: async (_url, init) => {
+        const { reasoning_effort, thinking } = JSON.parse(init.body);
+        assert.equal(reasoning_effort, expected.reasoning_effort);
+        assert.deepEqual(thinking, expected.thinking);
+        return new Response('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      },
+    });
+    try {
+      const result = await fetch(bridge.url + '/responses', {
+        method: 'POST', headers: { Authorization: `Bearer ${bridge.token}` },
+        body: JSON.stringify({ model, input: 'Reply OK.', stream: true, reasoning: { effort: 'medium' } }),
+      });
+      assert.equal(result.status, 200);
+      assert.match(await result.text(), /event: response\.completed/);
+    } finally { bridge.close(); }
+  }
+});
+
 test('Chat bridge parses SSE delimiters split across CRLF chunks and stops at DONE', async () => {
   async function* chunks() {
     yield Buffer.from('data: {"text":"OK"}\r');

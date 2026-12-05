@@ -65,6 +65,13 @@ class MessageImages{
   }
 
   async original(chatId, messageId, value) {
+    const result = await this.readOriginal(chatId, messageId, value);
+    if (result.unavailable) return { unavailable: result.unavailable };
+    const { filename, type, bytes } = result;
+    return { path: filename, dataUrl: 'data:image/' + type + ';base64,' + bytes.toString('base64') };
+  }
+
+  async readOriginal(chatId, messageId, value) {
     const source = this.messageSource(chatId, messageId);
     const reference = imagePath(value);
     if (!reference || !source.references.includes(reference)) throw new Error('这张图片不属于当前回复。');
@@ -82,7 +89,7 @@ class MessageImages{
       const image = this.nativeImage.createFromBuffer(bytes);
       if (image.isEmpty()) return { unavailable: 'format' };
       if (!withinPreviewDimensions(image.getSize())) return { unavailable: 'size' };
-      return { path:filename, dataUrl:'data:image/'+type+';base64,'+bytes.toString('base64') };
+      return { filename, type, bytes, image };
     } catch (error) {
       return { unavailable: error.code === 'ENOENT' ? 'path' : 'read' };
     }

@@ -1,37 +1,49 @@
 const {randomUUID} = require('node:crypto');
 const {backupHandover, unavailable} = require('./workflow.cjs');
+const {label} = require('./workflow-ratings.js');
 
 const roleIds = node => [node.roleId, ...(node.backupRoleIds || [])].filter(Boolean);
 
-function roleFields(node) {
-  const roleId = typeof node.roleId === 'string' ? node.roleId : '';
+function roleFields(node, {allowAuto = false} = {}) {
+  const auto = allowAuto && node.roleMode === 'auto';
+  const roleId = !auto && typeof node.roleId === 'string' ? node.roleId : '';
   const backupRoleIds = node.backupRoleIds ?? [];
   if (!Array.isArray(backupRoleIds) || backupRoleIds.length > 99 ||
       backupRoleIds.some(id => typeof id !== 'string' || !id.trim() || id === roleId) ||
       new Set(backupRoleIds).size !== backupRoleIds.length) {
     throw new Error('请为节点选择互不重复的执行角色和替补角色（最多 99 位替补）。');
   }
-  return {roleId, localOnly:node.localOnly === true, ...(backupRoleIds.length ? {backupRoleIds:[...backupRoleIds]} : {})};
+  const fields = {roleId, localOnly:node.localOnly === true, ...(backupRoleIds.length ? {backupRoleIds:[...backupRoleIds]} : {})};
+  if (!auto) return fields;
+  const domain = label(node.domain), duty = label(node.duty);
+  if (!domain || !duty) throw new Error('请为自动选人的节点填写场景和职责，各限 40 字。');
+  return {...fields, roleMode:'auto', domain, duty};
 }
 
 function settleAttempt(flow, node, attempt, receipt, settle, allowFallback = true) {
   const stoppingUnconfirmed = receipt?.stopConfirmed === false ||
     ['REMOTE_STOP_UNCONFIRMED','CLI_SHUTDOWN_STALLED'].includes(receipt?.errorCode);
-  const failure = allowFallback && node.backupRoleIds?.length && receipt && !stoppingUnconfirmed && unavailable(receipt);
+  const failure = allowFallback && node.backupRoleIds?.length && receipt && unavailable(receipt);
   if (failure) {
     attempt.status = receipt.status;
     attempt.reason = failure;
     flow.pending = null;
     const next = (flow.nodeCandidateIndex ?? 0) + 1;
-    if (next < roleIds(node).length) flow.nodeCandidateIndex = next;
+    if (next < roleIds(node).length) {
+      flow.nodeCandidateIndex = next;
+      attempt.handoff = true;
+    }
     else {
       delete flow.nodeCandidateIndex;
+      delete flow.nodeSelection;
       flow.status = 'unavailable';
       flow.reason = '「'+node.title+'」的执行角色和替补角色均不可用，请检查角色后重试。';
+      if (stoppingUnconfirmed && flow.id) flow.stopUnconfirmed = true;
     }
     return;
   }
   delete flow.nodeCandidateIndex;
+  delete flow.nodeSelection;
   settle(attempt, receipt);
 }
 

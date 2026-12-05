@@ -43,7 +43,7 @@ test('New native engines validate local account use, preserve permissions, and d
     if (engine === 'custom-acp' || !vendors.usesAcp(engine)) continue;
     const role=store.saveRole({...base,id:undefined,engine,model:'fixture-model',effort:'high',permission:'danger-full-access',codexLoginSource:'isolated'});
     assert.equal(store.saveRole({...role,permission:undefined}).permission,'danger-full-access');
-    assert.equal(role.effort,['kimi','cursor'].includes(engine)?'':'high');
+    assert.equal(role.effort,engine==='cursor'?'':'high');
     const args=vendors.args(role);if(engine!=='antigravity')assert(args.includes('fixture-model'));assert(!args.includes('--api-key'));
     assert.equal(args.includes('--effort'),vendors.catalog[engine].effort&&engine!=='antigravity');
     assert.throws(()=>store.saveRole({...role,provider:'openai'}),/Codex adapter/);
@@ -64,6 +64,32 @@ test('DeepSeek Harness launches with standalone Node.js and does not inherit Ele
   assert.match(path.basename(launch.command),/^node(?:\.exe)?$/i);
   assert.deepEqual(launch.args,[entry,'--profile','acp']);
   assert.deepEqual(launch.env,{FIXTURE:'value'});
+});
+test('MiniMax Code resolves the Windows installer release and its Node runtime without executing a shim', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const directory = fixture(t);
+  const install = path.join(directory, '.minimax-code');
+  const release = path.join(install, 'releases', '0.8.2-fixture');
+  const packageRoot = path.join(release, 'node_modules', '@minimax-ai', 'code');
+  const cli = path.join(packageRoot, 'cli.js');
+  const node = path.join(release, 'runtime', 'node.exe');
+  fs.mkdirSync(packageRoot, {recursive:true});
+  fs.mkdirSync(path.dirname(node), {recursive:true});
+  fs.writeFileSync(node, '');
+  fs.writeFileSync(cli, '');
+  fs.writeFileSync(path.join(packageRoot, 'package.json'), JSON.stringify({bin:{mcode:'cli.js'}}));
+  fs.writeFileSync(path.join(install, 'current'), '0.8.2-fixture\r\n');
+  fs.writeFileSync(path.join(release, 'mcode.cmd'), `@ECHO off\r\n"%~dp0${path.relative(release, node)}" "%~dp0${path.relative(release, cli)}" %*\r\n`);
+  const role = {engine:'custom-acp', executable:path.join(install, 'mcode.cmd'), acpArgs:['acp']};
+  assert.equal(vendors.find(role), cli);
+  assert.deepEqual(vendors.launch(cli, vendors.args(role), {ELECTRON_RUN_AS_NODE:'1'}), {
+    command:node,
+    args:[cli, 'acp'],
+    env:{},
+  });
+  fs.writeFileSync(path.join(install, 'current'), '../0.8.2-fixture');
+  assert.equal(vendors.find(role), '');
 });
 test('Built-in ACP adapters complete fixture jobs and query models without a prompt',async t=>{
   const directory=fixture(t),store=new Store(directory,directory),project=store.state.projects[0],agents=new Agents(store,{get:()=>''},{},()=>{});t.after(()=>agents.close());

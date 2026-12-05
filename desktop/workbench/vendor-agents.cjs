@@ -18,6 +18,7 @@ function supportsRemote(engine, location) {
 }
 const packages={kimi:'@moonshot-ai/kimi-code',codebuddy:'@tencent-ai/codebuddy-code'};
 const managedRoot=path.resolve(__dirname,'../../.runtime/workbench/agents');
+const mcodePackage = '@minimax-ai/code';
 function packageBin(root) {
   try {const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));const bin=typeof pkg.bin==='string'?pkg.bin:pkg.bin?.kimi || pkg.bin?.codebuddy || Object.values(pkg.bin || {})[0];const file=typeof bin==='string'?path.resolve(root,bin):'';return file.startsWith(root+path.sep)&&validEntry(file)?file:'';}catch{return '';}
 }
@@ -27,6 +28,44 @@ function validEntry(file) {
   // Desktop window launchers do not accept the headless/ACP protocol.
   if (/^(?:cursor|kimi|workbuddyai|zcode)\.exe$/i.test(path.basename(file)) && fs.existsSync(path.join(path.dirname(file),'resources','app.asar'))) return false;
   return true;
+}
+function findMcode(directories) {
+  for (const directory of directories.filter(path.isAbsolute)) {
+    let release = '';
+    try { release = fs.readFileSync(path.join(directory, 'current'), 'utf8').trim(); } catch {}
+    const active = /^[0-9a-z][0-9a-z._-]*$/i.test(release) ? path.join(directory, 'releases', release) : '';
+    for (const modules of [
+      ...(active ? [path.join(active, 'node_modules')] : []),
+      path.join(directory, 'node_modules'),
+      path.resolve(directory, '../lib/node_modules'),
+    ]) {
+      const entry = packageBin(path.join(modules, mcodePackage));
+      if (entry) return entry;
+    }
+    const binary = path.join(directory, process.platform === 'win32' ? 'mcode.exe' : 'mcode');
+    if (validEntry(binary)) return binary;
+  }
+  return '';
+}
+
+function mcodeNode(entry) {
+  const prefix = path.resolve(entry.slice(0, entry.search(/[\\/]node_modules[\\/]@minimax-ai[\\/]code[\\/]/i)));
+  // The Windows installer writes a per-release shim with the Node path it selected.
+  if (process.platform === 'win32') {
+    try {
+      const shim = fs.readFileSync(path.join(prefix, 'mcode.cmd'), 'utf8');
+      const relativeEntry = path.relative(prefix, entry);
+      for (const line of shim.split(/\r?\n/)) {
+        const invocation = /^"([^"]+)" "%~dp0([^"]+)" %\*$/.exec(line.trim());
+        if (!invocation || invocation[2].replaceAll('%%', '%') !== relativeEntry) continue;
+        const target = invocation[1].replaceAll('%%', '%');
+        const candidate = target.startsWith('%~dp0') ? path.resolve(prefix, target.slice(5)) : target;
+        if (path.isAbsolute(candidate) && path.basename(candidate).toLowerCase() === 'node.exe' && validEntry(candidate)) return candidate;
+      }
+    } catch {}
+  }
+  const adjacent = path.join(prefix, process.platform === 'win32' ? 'node.exe' : 'node');
+  return validEntry(adjacent) ? adjacent : find({engine:'custom-acp', executable:'node'});
 }
 function customSettings(role) {
   const { acpArgs: args = [], acpEnv: env = {} } = role;
@@ -42,6 +81,12 @@ function customSettings(role) {
 }
 function findCustom(command, directories, {home, local}) {
   command = String(command || '').trim();
+  if (command === 'mcode') {
+    return findMcode([process.env.MCODE_INSTALL_DIR || '', ...directories, path.join(home, '.minimax-code'), path.join(home, '.minimax-code', 'bin')]);
+  }
+  if (path.isAbsolute(command) && /^mcode\.(cmd|ps1)$/i.test(path.basename(command))) {
+    return findMcode([path.dirname(command)]);
+  }
   if (/\.bat$/i.test(command)) return '';
   if (path.isAbsolute(command)) return validEntry(command) ? command : '';
   if (!/^[a-z0-9_.-]+$/i.test(command)) return '';
@@ -108,6 +153,13 @@ function find(role, { home = os.homedir(), local = process.env.LOCALAPPDATA || '
 function launch(entry, args, env) {
   let script=/\.(?:mjs|cjs|js)$/i.test(entry);
   if(!path.extname(entry)){try{const fd=fs.openSync(entry,'r'),header=Buffer.alloc(150);try{fs.readSync(fd,header);}finally{fs.closeSync(fd);}script=/^#![^\r\n]*\bnode\b/.test(header.toString());}catch{}}
+  if (script && /[\\/]node_modules[\\/]@minimax-ai[\\/]code[\\/]/i.test(entry)) {
+    const node = mcodeNode(entry);
+    if (!node) throw new Error('MiniMax Code 需要 Node.js。请使用官方安装器，或确认兼容的 Node.js 已加入 PATH。');
+    const launchEnv = {...env};
+    delete launchEnv.ELECTRON_RUN_AS_NODE;
+    return {command:node, args:[entry,...args], env:launchEnv};
+  }
   if (script && path.basename(entry).toLowerCase() === 'zcode.cjs') {
     const node = find({engine:'custom-acp', executable:'node'});
     if (!node) throw new Error('ZCode CLI 脚本需要 Node.js 24，请安装 Node.js 并确认 node 已加入 PATH。');

@@ -1,5 +1,6 @@
 const nodeRoles = require('./graph-workflow-roles.cjs');
 const {decisionFor, exitInstructions} = require('./graph-workflow-exits.cjs');
+const {choose} = require('./generated-workflow.cjs');
 
 const publishedStatuses = new Set(['complete', 'unresolved', 'round_limit']);
 const loopEnds = ['iteration_end', 'loop_break'];
@@ -39,7 +40,7 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
       case 'role':
       case undefined:
         return {...base, kind:'role', instruction:field(node.instruction, 4000, '请为角色节点填写任务与判断标准（最多 4000 字）。'),
-          ...nodeRoles.roleFields(node)};
+          ...nodeRoles.roleFields(node,{allowAuto:true})};
       default: throw new Error('无法识别工作流节点类型。');
     }
   });
@@ -52,7 +53,7 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
     active.add(id);
     const node = byId.get(id);
     const ownSteps = node.kind === 'loop' ? 1 + node.rounds * node.body.maxSteps :
-      node.kind === 'role' ? Math.max(1,nodeRoles.roleIds(node).length) : 1;
+      node.kind === 'role' ? 1+(node.backupRoleIds?.length||0) : 1;
     const result = ownSteps + Math.max(...node.exits.map(exit => cost(exit.to)));
     active.delete(id);
     costs.set(id, result);
@@ -61,7 +62,9 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
   const maxSteps = cost(graph.entry);
   if (costs.size !== nodes.length) throw new Error('有节点无法从入口到达，请检查连线。');
   if (maxSteps > 2000) throw new Error('工作流最多允许执行 2000 步，请减少循环轮数或节点数。');
-  return {title, structured:true, entry:graph.entry, nodes, maxSteps};
+  const moderatorRoleId = !depth && graph.moderatorRoleId
+    ? field(graph.moderatorRoleId,100,'请选择有效的选人主持人。') : '';
+  return {title, structured:true, entry:graph.entry, nodes, maxSteps, ...(moderatorRoleId?{moderatorRoleId}:{})};
 }
 
 function allNodes(graph) {
@@ -113,7 +116,20 @@ function settle(flow, attempt, receipt) {
   advance(flow, exit);
 }
 
-async function run(chat, {turn, save, signal}) {
+function assignedNode(flow,node) {
+  const candidates = flow.nodeSelection;
+  return candidates ? {...node,roleId:candidates[0],backupRoleIds:candidates.slice(1)} : node;
+}
+
+async function selectNodeRoles(chat,node,{roles,priorityRoles,priorities,route,signal}) {
+  const eligible = list => () => list().filter(role=>!node.localOnly || role.locationId==='local');
+  const selection = await choose(chat,node,{roles:eligible(roles),priorityRoles:eligible(priorityRoles),priorities,route,signal});
+  const automatic = selection?.items.map(item=>item.roleId) || [];
+  // An explicit backup order takes precedence over the rest of the automatic list.
+  return node.backupRoleIds?.length ? [...new Set([...automatic.slice(0,1),...node.backupRoleIds])] : automatic;
+}
+
+async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles, priorities=()=>[], route}) {
   const flow = chat.workflow;
   flow.status = 'running';
   flow.reason = '';
@@ -131,6 +147,23 @@ async function run(chat, {turn, save, signal}) {
         advance(flow, node.exits[0]);
       }
     } else {
+      if (flow.attempts.length >= 2000) {
+        flow.status = 'round_limit';
+        flow.reason = '工作流已达到 2000 次角色执行上限。';
+        save();
+        return;
+      }
+      if (node.roleMode === 'auto' && !flow.nodeSelection) {
+        const candidates = await selectNodeRoles(chat,node,{roles,priorityRoles,priorities,route,signal});
+        if (signal.aborted) break;
+        if (!candidates.length) {
+          flow.status = 'needs_check';
+          flow.reason = '「'+node.title+'」没有可用的候选角色。请检查角色优先级规则、选人主持人或替补设置。';
+          save();
+          return;
+        }
+        flow.nodeSelection = candidates;
+      }
       const fields = {path:path.map(({node, round}) => ({id:node.id, title:node.title, round}))};
       const guidance = path.map(({node, round}) => node.title + (round ? ' (iteration '+round+')' : '')).join(' / ');
       const previous = flow.attempts.findLast(item => item.outcome);
@@ -141,7 +174,7 @@ async function run(chat, {turn, save, signal}) {
         'Perform the current node. Use the conversation and earlier steps as context. Report evidence in the language of the task.',
         ...exitInstructions(node),
       ].filter(Boolean).join('\n\n');
-      await nodeRoles.runAttempt(flow,node,fields,prompt,{turn,save,signal},(attempt,receipt)=>{
+      await nodeRoles.runAttempt(flow,assignedNode(flow,node),fields,prompt,{turn,save,signal},(attempt,receipt)=>{
         settle(flow, attempt, receipt);
         if (flow.status === 'needs_check' && receipt?.note && !flow.stopUnconfirmed) flow.reason += '\n'+receipt.note;
       });
@@ -163,10 +196,11 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt = flow.attempts.find(item => item.id === flow.pending);
   const receipt = chat.messages.find(message => message.kind === 'assistant' && message.workflowAttemptId === flow.pending);
-  if (attempt) nodeRoles.settleAttempt(flow,current(flow).at(-1).node,attempt,receipt,(item,result)=>settle(flow,item,result));
+  if (attempt) nodeRoles.settleAttempt(flow,assignedNode(flow,current(flow).at(-1).node),attempt,receipt,(item,result)=>settle(flow,item,result));
   else {
     flow.pending = null;
     delete flow.nodeCandidateIndex;
+    delete flow.nodeSelection;
     flow.status = 'needs_check';
     flow.reason = '缺少节点执行记录，请核对后重试。';
   }

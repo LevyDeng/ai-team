@@ -35,7 +35,8 @@ function version(executable){
 }
 function create(directory,context,{limit=maxBytes}={}){
   const folder=path.join(directory,'diagnostics'),file=path.join(folder,'codex-events.jsonl'),base={};
-  for(const key of ['traceId','chatId','roleId','provider','model','effort','locationType','callKind'])if(identifier(context[key]))base[key]=context[key];
+  for(const key of ['traceId','chatId','goalRunId','roleId','provider','model','effort','locationType','callKind'])if(identifier(context[key]))base[key]=context[key];
+  const jobStarted=Date.now();
   if(base.model)base.modelSource='requested';
   let attempt=0,started=0,events=0,tools=0,commands=0,stderr='',current={},disabled=false,latestFailure,latestWarning,shutdown;const observations=[];
   const observe=(source,detail)=>{observations.push({source,attempt,elapsedMs:Date.now()-started,...detail});if(observations.length>8)observations.shift();};
@@ -45,6 +46,7 @@ function create(directory,context,{limit=maxBytes}={}){
     try{fs.mkdirSync(folder,{recursive:true});const row=JSON.stringify({at:new Date().toISOString(),...base,event,attempt,...data})+'\n';if(fs.existsSync(file)&&fs.statSync(file).size+Buffer.byteLength(row)>limit){fs.rmSync(file+'.2',{force:true});if(fs.existsSync(file+'.1'))fs.renameSync(file+'.1',file+'.2');fs.renameSync(file,file+'.1');}fs.appendFileSync(file,row,{mode:0o600});}catch{disabled=true;}
   }
   return {
+    progress(phase){if(['preparing','starting','waiting','finishing'].includes(phase))write('goal_progress',{phase,elapsedMs:Date.now()-jobStarted});},
     begin({sessionId,resumed,compression,appPromptBytes,cliVersion='unknown'}){attempt++;started=Date.now();events=tools=commands=0;stderr='';latestFailure=latestWarning=shutdown=undefined;current={sessionId:identifier(sessionId),sessionMode:resumed?'resumed':'new',compression,appPromptBytes,cliVersion};write('attempt_start',current);},
     process(pid){if(Number.isInteger(pid)&&pid>0)write('process_start',{...current,pid});},
     event(value){events++;if(value.type==='thread.started')current.sessionId=identifier(value.thread_id);if(value.type==='item.completed'&&value.item?.type==='command_execution'&&value.item.exit_code===0)commands++;if(value.type==='item.completed'&&['command_execution','mcp_tool_call','file_change','web_search'].includes(value.item?.type))tools++;
@@ -56,7 +58,7 @@ function create(directory,context,{limit=maxBytes}={}){
     shutdown(value){if(!value)return;shutdown={reason:['normal','cleanup_timeout','nonzero_exit','signal_exit','unknown_exit'].includes(value.reason)?value.reason:'unknown_exit',exitCode:Number.isInteger(value.exitCode)?value.exitCode:null,exitSignal:typeof value.exitSignal==='string'&&/^[A-Z][A-Z0-9]{0,19}$/.test(value.exitSignal)?value.exitSignal:null,forced:value.forced===true,exitObserved:value.exitObserved===true};for(const key of ['graceMs','afterTerminalMs'])shutdown[key]=Number.isFinite(value[key])&&value[key]>=0&&value[key]<=3600000?value[key]:null;write('process_shutdown',{...current,...shutdown,elapsedMs:Date.now()-started});},
     end(error,state,observedExitCode=null){if(stderr){this.stderr('\n');}write('attempt_end',{...current,elapsedMs:Date.now()-started,events,toolsCompleted:tools,successfulCommands:commands,protocolState:state.turnEnded||'unknown',exitCode:shutdown?.exitObserved?shutdown.exitCode:Number.isInteger(error?.exitCode)?error.exitCode:Number.isInteger(observedExitCode)?observedExitCode:null,...(shutdown?{shutdown}:{}),error:error||state.turnEnded==='failed'?merge(latestFailure||inspect(state.error||state.warning||error?.message),inspect(error?.message)):null});},
     finish(message){let failure=message.status==='failed'?inspect(message.note):null;if(failure){if(latestFailure)failure=merge(latestFailure,failure);else if(latestWarning)failure=merge(latestWarning.category==='capacity'&&['bad_request','unknown'].includes(failure.category)?latestWarning:failure,latestWarning);}
-      const value={...base,attempts:attempt,lastAttempt:{...current},metadataOnly:true,observations:[...observations],...(shutdown?{shutdown}:{}) ,...(failure?{failure}:{})};message.diagnostics=value;write('job_end',{status:message.status,...(failure?{error:failure}:{})});value.localLogWritten=!disabled;return value;}
+      const value={...base,attempts:attempt,lastAttempt:{...current},metadataOnly:true,observations:[...observations],...(shutdown?{shutdown}:{}) ,...(failure?{failure}:{})};message.diagnostics=value;write('job_end',{status:message.status,elapsedMs:Date.now()-jobStarted,...(failure?{error:failure}:{})});value.localLogWritten=!disabled;return value;}
   };
 }
 module.exports={inspect,create,version,maxBytes};

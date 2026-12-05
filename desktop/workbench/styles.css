@@ -32,6 +32,19 @@
 .markdown-body:has(.markdown-section ~ .markdown-section) .markdown-section { border:1px solid var(--border);padding:11px;border-radius:8px;margin:9px 0; } .markdown-body:has(.markdown-section ~ .markdown-section) .markdown-section>.markdown-block-toolbar { display:flex; }
 .chat-header .group-avatar { width:55px;height:55px; } .participants .avatar { width:42px;height:42px; } .heading p { font-size:15px; } .message { gap:18px; } .message .avatar { width:60px;height:60px; } .message-meta { font-size:15px; } .message-meta b { font-size:17px; } .user-icon { width:52px;height:52px; } .chat-header>button { font-size:15px;padding:10px 14px; } .form-actions .primary { min-width:150px;padding:11px 24px;font-size:16px; } .role-preview .preview-reply .avatar { width:48px;height:48px; }
 body.tools-wide #main { display:none; } body.tools-wide #tools-panel { flex:1;width:auto; } .role-preview p { overflow-wrap:anywhere; }
+#tools-panel { position:relative; }
+body:not(.tools-wide):not(.mobile-web) #tools-panel {
+  --tools-default-width:420px;
+  width:var(--tools-width, var(--tools-default-width));
+  max-width:var(--tools-max-width, none);
+}
+@media (max-width:1220px) {
+  body:not(.tools-wide):not(.mobile-web) #tools-panel { --tools-default-width:380px; }
+}
+#tools-resize { position:absolute;inset:0 auto 0 0;width:8px;z-index:2;cursor:col-resize;touch-action:none; }
+#tools-resize:hover, #tools-resize:focus-visible, body.tools-resizing #tools-resize { box-shadow:inset 3px 0 var(--green); }
+body.tools-resizing, body.tools-resizing * { cursor:col-resize!important;user-select:none!important; }
+body.tools-wide #tools-resize, body.mobile-web #tools-resize { display:none; }
 @media(max-width:1220px) { .chat-header>button { font-size:12px;padding:8px; } .chat-header .heading { flex:1; } .heading h1 { font-size:21px; } body:has(#tools-panel:not([hidden])) .composer-footer>span { display:none; } body:has(#tools-panel:not([hidden])) #summary { display:none; } .message-meta { flex-wrap:wrap; } }
 
 .role-selection-dialog { width:690px;max-width:calc(100vw - 40px); }
@@ -312,6 +325,10 @@ dialog { background:var(--canvas); }
 .composer-toolbar #rounds { width:60px;min-width:60px;padding:5px 6px; }
 .composer-toolbar #auto-stop { width:14px;min-width:14px;height:14px;margin:0; }
 .discussion-result { padding:7px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted); }
+.goal-chat-notice { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.goal-chat-notice > div { min-width:0; }
+.goal-chat-notice p { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere; }
+.goal-chat-notice button { flex:none;white-space:nowrap; }
 .usage-center-launch { width:100%;margin:0 0 10px;text-align:left;background:var(--surface);border:1px solid var(--border);font-size:13px; }
 .role-usage-summary { display:block;margin-top:5px;font-size:11px;color:var(--muted-green);white-space:normal; }
 .usage-center-dialog { width:820px;max-width:calc(100vw - 40px); }
@@ -503,6 +520,17 @@ dialog { background:var(--canvas); }
 #workflow-tools label { display:grid;gap:4px;font-size:13px;min-width:0; }
 #workflow-tools input,#workflow-tools select { min-width:0; }
 #workflow-tools .workflow-tools-actions { display:flex;flex-wrap:wrap;align-items:end;gap:7px;margin:0 0 10px; }
+.tools-rail { overflow-y:auto; }
+.tools-rail>#tool-goal { white-space:nowrap; }
+#group-goal-run { display:grid;gap:10px;overflow-wrap:anywhere; }
+#group-goal-run h3 { font-size:15px; }
+.goal-run-copy { white-space:pre-wrap; }
+.goal-feedback p+p { margin-top:6px; }
+.goal-run-criteria { display:grid;gap:10px;padding-left:22px; }
+.goal-run-criteria li > p,.goal-run-criteria li > details { margin-top:4px; }
+.goal-run-criteria blockquote { margin:5px 0;padding-left:9px;border-left:2px solid var(--border);white-space:pre-wrap; }
+.goal-run-criteria button { white-space:normal;text-align:left;overflow-wrap:anywhere; }
+#goal-criteria textarea { width:100%; }
 .workflow-tools-actions label { flex:1 1 130px;max-width:280px; }
 #group-workflow-form>label { margin-bottom:8px; }
 #group-workflow-state { white-space:pre-wrap;margin-bottom:8px; }

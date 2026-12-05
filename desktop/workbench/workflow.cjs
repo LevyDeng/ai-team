@@ -1,5 +1,4 @@
 const { randomUUID } = require('node:crypto');
-const { Annotation, StateGraph, START, END } = require('@langchain/langgraph');
 const { inspect } = require('./codex-diagnostics.cjs');
 const { responseObject } = require('./moderator.cjs');
 const { engine: geminiWebEngine } = require('./gemini-web.cjs');
@@ -145,6 +144,7 @@ function recover(chat) {
 }
 
 async function run(chat,{turn,save,signal,route,describe = () => ({}),roleEnabled = () => true}) {
+  const { Annotation, StateGraph, START, END } = require('@langchain/langgraph');
   const flow=chat.workflow;
   if (!validCursor(flow)) {
     flow.status = 'needs_check';

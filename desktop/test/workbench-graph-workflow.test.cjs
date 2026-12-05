@@ -102,22 +102,82 @@ test('Graph preserves the ordered backup list and retries within the same visit 
   assert.equal(exhausted.workflow.attempts.length,3);
 });
 
-test('Loop iterations start with the primary again and stop on an unconfirmed shutdown',async()=>{
+test('A loop starts each iteration with the primary and hands off after an unconfirmed runtime failure',async()=>{
   const body={...node('n1','Check',1,[['Finished','iteration_end']]),kind:'role',backupRoleIds:[backup.id]};
   const loop={id:'n1',kind:'loop',title:'Review loop',rounds:2,mode:'fixed',exits:[{label:'Done',to:'complete'}],
     body:{entry:'n1',nodes:[body]}};
   const prepare=()=>({workflow:graph.configure({title:'Loop',goal:'Verify',structured:true,entry:'n1',nodes:[loop]},[role,backup]),messages:[]});
   const chat=prepare();
-  await run(chat,async attempt=>attempt.roleId===role.id?unavailable:receipt(1));
+  await run(chat,async attempt=>attempt.roleId===role.id?{...unavailable,stopConfirmed:false}:receipt(1));
   assert.equal(chat.workflow.status,'complete');
   assert.deepEqual(chat.workflow.attempts.map(a=>[a.roleId,a.path.at(-1).round]),
     [[role.id,1],[backup.id,1],[role.id,2],[backup.id,2]]);
 
-  const blocked=prepare();
-  await run(blocked,async()=>({...unavailable,stopConfirmed:false}));
+  const blocked=prepare(), controller=new AbortController();
+  await graph.run(blocked,{signal:controller.signal,save(){},turn:async()=>{
+    controller.abort();
+    return {status:'cancelled',stopConfirmed:false};
+  }});
   assert.equal(blocked.workflow.status,'needs_check');
   assert.equal(blocked.workflow.stopUnconfirmed,true);
   assert.equal(blocked.workflow.attempts.length,1);
+});
+
+test('AI graph planning validates the same connections, source IDs and role constraints as the canvas',()=>{
+  const {planTask}=require('../workbench/structured-workflow-plan.cjs');
+  const task=planTask('Read the source, then review twice',{catalog:{},plannerId:role.id,
+    roles:[{id:role.id,local:true},{id:backup.id,local:false}],chats:[{id:'source',name:'Source'}]});
+  const draft={token:task.token,title:'Review',entry:'n1',nodes:[
+    {id:'n1',kind:'context',title:'Source',sourceChatId:'source',exits:[{label:'Loaded',to:'n2'}]},
+    {id:'n2',kind:'loop',mode:'fixed',rounds:2,title:'Review',exits:[{label:'Finished',to:'complete'}],body:{entry:'n1',nodes:[
+      {...node('n1','Review',1,[['Done','iteration_end']]),localOnly:true},
+    ]}},
+  ]};
+  const decode=()=>task.decode(JSON.stringify(draft));
+  const graphDraft=decode();
+  assert.equal(graphDraft.structured,true);
+  assert.equal(graphDraft.moderatorRoleId,role.id);
+  assert.ok(graphDraft.nodes[1].x>graphDraft.nodes[0].x);
+  draft.nodes[0].sourceChatId='missing';
+  assert.throws(decode);
+  draft.nodes[0].sourceChatId='source';
+  draft.nodes[1].body.nodes[0].backupRoleIds=[backup.id];
+  assert.throws(decode);
+  draft.nodes[1].body.nodes[0].backupRoleIds=[];
+  draft.nodes[1].body.nodes[0].exits[0].to='n2';
+  assert.throws(decode);
+});
+
+test('An automatic graph node preserves its resolved backup order across a restart',async()=>{
+  const draft={title:'Review',structured:true,entry:'n1',nodes:[
+    {...node('n1','Review',1,[['Done','complete']]),roleMode:'auto',domain:'Code',duty:'Review',backupRoleIds:[backup.id,another.id]},
+  ]};
+  const chat=fixture(draft);
+  let saved;
+  const runWithSelection=(chat,options)=>graph.run(chat,{signal:new AbortController().signal,save(){},...options});
+  await runWithSelection(chat,{
+    roles:()=>[role,backup,another],
+    route:async task=>task.select(JSON.stringify({token:task.token,roleId:role.id,reason:'Eligible reviewer'})),
+    async turn(attempt,prompt) {
+      if (attempt.roleId===role.id) {
+        chat.messages.push({kind:'assistant',workflowAttemptId:attempt.id,...unavailable});
+        saved=structuredClone(chat);
+      } else assert.match(prompt,/taking over the current workflow step/);
+      return attempt.roleId===another.id?receipt(1):unavailable;
+    },
+  });
+  assert.deepEqual(chat.workflow.attempts.map(item=>item.roleId),[role.id,backup.id,another.id]);
+  assert.equal(chat.workflow.status,'complete');
+  graph.recover(saved);
+  await runWithSelection(saved,{
+    route:()=>assert.fail('The recovered node must keep its existing role selection'),
+    turn:async attempt=>{
+      assert.equal(attempt.roleId,backup.id);
+      return receipt(1);
+    },
+  });
+  assert.equal(saved.workflow.status,'complete');
+  assert.equal(saved.workflow.nodeSelection,undefined);
 });
 
 test('Single-exit nodes hand off reports without a routing marker and reuse prior reports on resume',async()=>{

@@ -42,6 +42,58 @@ test('ACP role resumes after Store reload, applies the new model, transfers peer
   const second=await agents.run(chat.id,nextRole,f.project,AbortSignal.timeout(30000));assert.equal(second.status,'complete',second.note);assert.equal(second.agentSessionId,id);assert.equal(second.nativeSession.mode,'resumed');assert(second.text.includes('fixture-model-v2'));const saved=JSON.parse(fs.readFileSync(path.join(backend,id+'.json'),'utf8'));assert.equal(saved.inputs.length,2);assert(saved.inputs[1].includes('NEW_PEER_DELTA_MARKER'));assert(saved.inputs[1].includes('SECOND_NATIVE_TASK_MARKER'));assert(!saved.inputs[1].includes('FIRST_NATIVE_TASK_MARKER'));assert(!saved.inputs[1].includes('SESSION_REUSE_FIXTURE_REPLY 1'));
   fs.unlinkSync(path.join(backend,id+'.json'));store.message(chat.id,{kind:'user',text:'THIRD_NATIVE_TASK_MARKER',status:'accepted'});const third=await agents.run(chat.id,nextRole,f.project,AbortSignal.timeout(30000));assert.equal(third.status,'complete',third.note);assert.notEqual(third.agentSessionId,id);assert.equal(third.nativeSession.reason,'session_missing');const replacement=JSON.parse(fs.readFileSync(path.join(backend,third.agentSessionId+'.json'),'utf8'));assert.equal(replacement.inputs.length,1);assert(replacement.inputs[0].includes('THIRD_NATIVE_TASK_MARKER'));assert(replacement.inputs[0].includes('FIRST_NATIVE_TASK_MARKER'));
 });
+test('A project guest resumes the same goal after reload with scoped history and keeps its ordinary chat session',async t=>{
+  const workflows=require('../workbench/group-workflows.cjs');
+  const f=fixture(t),backend=path.join(f.directory,'goal-session-fixture'),chatId=f.chat.id;
+  const guest=f.store.saveRole({...f.roles[0],id:undefined,name:'Goal project guest',engine:'codebuddy',provider:'native',
+    permission:'read-only',allowLocationTools:false,executable:path.join(__dirname,'fixtures/acp-session-agent.cjs')});
+  f.project.roleIds.push(guest.id);
+  const create=store=>{
+    const agents=new Agents(store,{get:()=>''},{},()=>{}),prepare=agents.prepareLocal.bind(agents);
+    agents.prepareLocal=async(...args)=>{
+      const prepared=await prepare(...args);
+      prepared.env.RELAY_NATIVE_SESSION_FIXTURE_DIR=backend;
+      return prepared;
+    };
+    t.after(()=>agents.close());
+    return agents;
+  };
+  const run=(agents,project,context)=>agents.run(chatId,guest,project,AbortSignal.timeout(30000),false,context);
+  f.store.message(chatId,{kind:'user',text:'PUBLIC_BEFORE_GOAL',status:'accepted'});
+  const agents=create(f.store), ordinary=await run(agents,f.project);
+  assert.equal(ordinary.status,'complete',ordinary.note);
+  const flow={id:'session-goal',type:'goal',baseSnapshot:workflows.freeze(f.chat,Date.now()),attempts:[]};
+  f.chat.workflowRuns=[flow];
+  async function assign(store,agents,chat,flow,id,text) {
+    store.message(chatId,{kind:'user',text,status:'accepted',workflowRunId:flow.id,workflowAttemptId:id,workflowInstruction:true});
+    return run(agents,store.get('projects',chat.projectId),{workflowContextRunId:flow.id,workflowAttemptId:id,
+      messages:workflows.context(chat,flow,id),relayReplies:true,ignoreModeratorMemory:true});
+  }
+  const first=await assign(f.store,agents,f.chat,flow,'goal-attempt-one','FIRST_GOAL_ASSIGNMENT');
+  assert.equal(first.status,'complete',first.note);
+  assert.notEqual(first.agentSessionId,ordinary.agentSessionId);
+  flow.attempts.push({status:'complete',receiptId:first.id});
+  f.store.save();
+  const store=new Store(f.directory,f.directory),chat=store.get('chats',chatId),restored=chat.workflowRuns[0];
+  const next=create(store),second=await assign(store,next,chat,restored,'goal-attempt-two','SECOND_GOAL_ASSIGNMENT');
+  assert.equal(second.status,'complete',second.note);
+  assert.equal(second.agentSessionId,first.agentSessionId);
+  assert.equal(second.nativeSession.mode,'resumed');
+  assert(!chat.roleIds.includes(guest.id));
+  const inputs=id=>JSON.parse(fs.readFileSync(path.join(backend,id+'.json'),'utf8')).inputs;
+  assert.match(inputs(first.agentSessionId)[1],/SECOND_GOAL_ASSIGNMENT/);
+  assert.doesNotMatch(inputs(first.agentSessionId)[1],/FIRST_GOAL_ASSIGNMENT|PUBLIC_BEFORE_GOAL/);
+  store.message(chatId,{kind:'user',text:'PUBLIC_WHILE_GOAL_UNPUBLISHED',status:'accepted'});
+  const before=await run(next,store.get('projects',chat.projectId));
+  assert.equal(before.agentSessionId,ordinary.agentSessionId);
+  assert.doesNotMatch(inputs(ordinary.agentSessionId)[1],/GOAL_ASSIGNMENT|SESSION_REUSE_FIXTURE_REPLY 2/);
+  restored.publishedAt=Date.now();
+  store.message(chatId,{kind:'user',text:'PUBLIC_AFTER_GOAL',status:'accepted'});
+  const after=await run(next,store.get('projects',chat.projectId));
+  assert.equal(after.agentSessionId,ordinary.agentSessionId);
+  assert.match(inputs(ordinary.agentSessionId)[2],/SESSION_REUSE_FIXTURE_REPLY 2/);
+  assert.doesNotMatch(inputs(ordinary.agentSessionId)[2],/GOAL_ASSIGNMENT/);
+});
 test('Remote Claude requests keep their exact persistent ID and use incremental input on the next SSH job',async t=>{
   const f=fixture(t),location={id:'remote-fixture',type:'ssh',control:'ssh',os:'linux',host:'example.test',port:22,username:'fixture'};f.store.state.locations.push(location);f.project.directories.push({locationId:location.id,path:'/tmp/fixture-project'});
   const role=f.store.saveRole({...f.roles[1],engine:'claude',provider:'native',locationId:location.id,model:'fixture-model',effort:'high',allowLocationTools:false}),requests=[];

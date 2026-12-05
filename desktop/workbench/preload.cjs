@@ -12,12 +12,13 @@ for(const name of ['schedule-message','schedule-workflow','schedule-edit'])api[n
 api['force-stop']=(...args)=>ipcRenderer.invoke('desk:force-stop',...args);
 for(const name of ['agent-terminals','agent-terminal-open','agent-terminal-input','agent-terminal-resize','agent-terminal-close','agent-terminal-screen'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 for(const name of ['skill-get','skill-save','skill-delete','skill-cancel','skill-models','skill-sources-save','skill-enabled','message-images','message-image-original'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
+api['message-image-copy']=(...args)=>ipcRenderer.invoke('desk:message-image-copy',...args);
 for(const name of ['quota-action','quota-screen','quota-resize','quota-stop'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 for(const name of ['gemini-web-open','gemini-web-link','gemini-web-open-turn','gemini-web-clipboard-reply','gemini-web-reply'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 api['chat-session-reset']=(...args)=>ipcRenderer.invoke('desk:chat-session-reset',...args);
 api['chat-disband']=(...args)=>ipcRenderer.invoke('desk:chat-disband',...args);
 for(const name of ['workflow-create','workflow-resume','workflow-teams','workflow-plan','workflow-plan-cancel','workflow-generated-update'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
-for(const command of ['save','start','stop','resume','finish','confirm-stop']){
+for(const command of ['save','start','stop','resume','finish','confirm-stop','goal-start','goal-edit','goal-accept']){
   const name='workflow-group-'+command;
   api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 }

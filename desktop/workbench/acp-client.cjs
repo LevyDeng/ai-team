@@ -2,6 +2,11 @@ const { StringDecoder } = require('node:string_decoder');
 const { addAbortListener } = require('node:events');
 const { terminal } = require('./activity.cjs');
 const { parseCursorModel, formatCursorModel } = require('./chat-settings.js');
+function reasoningOption(options) {
+  const selects = (Array.isArray(options) ? options : []).filter(option => Array.isArray(option?.options));
+  return selects.find(option => option.category === 'thought_level')
+    || selects.find(option => /^(?:effort|reasoning[-_]?effort|thinking|thought[-_]?level)$/i.test(option.id));
+}
 function requestTimeout(engine, method) {
   if (engine === 'antigravity' || engine === 'custom-acp') {
     if (method === 'initialize') return 60000;
@@ -112,7 +117,9 @@ class AcpClient {
     if (this.role.engine === 'cursor') clientCapabilities._meta = { parameterizedModelPicker: true };
     const result=await this.call('initialize',{protocolVersion:1,clientInfo:{name:'ai-team',title:'ai-team',version:'0.1.0'},clientCapabilities});
     if(result?.protocolVersion!==1)throw new Error(this.role.engine==='custom-acp'?'此 Agent 的 ACP 版本不兼容，请使用支持 ACP v1 的版本。':'The agent uses an unsupported ACP protocol version.');
-    this.capabilities=result.agentCapabilities || {};return result;
+    this.capabilities=result.agentCapabilities || {};
+    this.agentName=result.agentInfo?.name;
+    return result;
   }
   async session(cwd,mcp,previous) {
     const servers=[];
@@ -142,22 +149,65 @@ class AcpClient {
     finally{this.replaying=false;}
     const sessionId=result?.sessionId||(restored?previous.id:'');if(!sessionId)throw new Error(this.role.engine==='custom-acp'?'ACP Agent 未创建会话。请检查 Agent 配置和任务输出。':'The agent did not create a session.');if(restored&&sessionId!==previous.id){const error=new Error(this.role.engine==='custom-acp'?'ACP Agent 恢复了不同的会话。请检查任务输出，必要时重置原生会话。':'The agent returned a different session while resuming.');error.code='NATIVE_SESSION_MISMATCH';throw error;}this.sessionId=sessionId;return {...(restored?previous.metadata||{}:{}),...result,sessionId,restored,fallback};
   }
+  async catalogModelOptions(session, requested = '') {
+    let options = session.configOptions;
+    const select = options?.find(option => option.category === 'model' || option.id === 'model');
+    let modelId = select?.currentValue || session.models?.currentModelId;
+    if (requested && requested !== modelId) {
+      const choices = (select?.options || []).flatMap(item => item.options || [item]);
+      let result;
+      try {
+        if (choices.some(choice => choice.value === requested)) {
+          result = await this.call('session/set_config_option', { sessionId: session.sessionId, configId: select.id, value: requested });
+        } else if (session.models?.availableModels?.some(model => model.modelId === requested)) {
+          result = await this.call('session/set_model', { sessionId: session.sessionId, modelId: requested });
+        }
+      } catch (error) {
+        if (![-32601, -32602].includes(error.rpcCode)) throw error;
+      }
+      if (Array.isArray(result?.configOptions)) {
+        options = result.configOptions;
+        modelId = requested;
+      }
+    }
+    const effort = reasoningOption(options);
+    const efforts = effort ? {
+      efforts: effort.options.flatMap(item => item.options || [item]).map(item => item.value),
+      defaultEffort: effort.currentValue,
+    } : Array.isArray(options) && ['antigravity', 'custom-acp', 'kimi'].includes(this.role.engine)
+      ? { efforts: [] } : {};
+    return { modelId, options, efforts };
+  }
+
   async configure(session) {
     if (this.role.engine === 'cursor') return this.configureCursor(session);
-    const strict=this.role.engine==='antigravity', custom=this.role.engine==='custom-acp';if(!strict&&!custom&&!session.restored)return;
+    const strict=this.role.engine==='antigravity', custom=this.role.engine==='custom-acp';
+    const kimiEffort=this.role.engine==='kimi' && this.role.effort;
+    if(!strict&&!custom&&!session.restored&&!kimiEffort)return;
     let options=session.configOptions || [];
     const select=async(option,value)=>{
       const choices=(option.options || []).flatMap(item=>item.options || [item]);
       if(!choices.some(choice=>choice.value===value))throw new Error('The account does not offer the selected '+option.id+' value. Refresh the model/settings list.');
       const result=await this.call('session/set_config_option',{sessionId:this.sessionId,configId:option.id,value});if(result?.configOptions)options=result.configOptions;
     };
+    if (custom && this.agentName === 'minimax-code' && this.role.permission !== 'read-only') {
+      const permission = options.find(option => option.id === 'permissionMode');
+      const mode = this.role.permission === 'danger-full-access' ? 'bypassPermissions' : 'auto';
+      if (permission?.currentValue !== mode) {
+        if (permission?._meta?.['minimax-code/scope'] !== 'process'
+            || !permission.options?.some(choice => choice.value === mode)) {
+          throw new Error('当前 MiniMax Code CLI 无法为本次运行应用角色权限。请更新官方 CLI 后重试。');
+        }
+        await select(permission, mode);
+      }
+    }
     if (this.role.model || (custom && session.restored && session.previousSettings?.model)) {
       const model = options.find(option => option.category === 'model' || option.id === 'model');
       const choices = (model?.options || []).flatMap(item => item.options || [item]);
       const available = session.models?.availableModels || [];
       const requested = this.role.model;
       if (custom && !requested) throw new Error('请重置此角色的原生会话，以恢复 Agent 的默认模型。');
-      if (custom && (model?.currentValue || session.models?.currentModelId) === requested) {
+      if ((custom || kimiEffort) && (model?.currentValue || session.models?.currentModelId) === requested) {
         this.state.actualModel = requested;
       } else if (model && choices.some(choice => choice.value === requested)) {
         await select(model, requested);
@@ -175,7 +225,7 @@ class AcpClient {
         throw new Error(strict ? 'Antigravity did not offer the selected model to this client. Refresh the model list.' : 'This agent cannot apply the changed model to its restored session. Reset this role native session to use the new setting.');
       }
     }
-    if(this.role.effort){const effort=options.find(option=>option.category==='thought_level'||/effort|thinking|thought/i.test(option.id));if(!effort){if(strict||session.previousSettings?.effort!==this.role.effort)throw new Error('This agent does not expose thinking level for restored sessions. Clear the effort selection or reset this role native session.');}else await select(effort,this.role.effort);}
+    if(this.role.effort){const effort=reasoningOption(options);if(!effort){if(strict||session.previousSettings?.effort!==this.role.effort)throw new Error('此智能体未提供当前模型的推理强度选项。请刷新模型列表或改用默认设置。');}else await select(effort,this.role.effort);}
     if (this.role.permission === 'read-only' && (strict || custom)) {
       const readOnly = ['plan', 'ask', 'read-only'];
       const mode = session.modes?.availableModes?.find(mode => readOnly.includes(mode.id));

@@ -31,6 +31,7 @@ const acpPresets = {
   hermes: { label:'Hermes Agent', command:'hermes', args:['acp'] },
   pi: { label:'Pi（pi-acp）', command:'pi-acp', args:[] },
   dsh: { label:'DeepSeek Harness（dsh）', command:'dsh', args:['--profile','acp'] },
+  mcode: { label:'MiniMax Code', command:'mcode', args:['acp'] },
 };
 const geminiWebEngine = 'gemini-web';
 const slackChatEngine = 'slack-chat';
@@ -42,8 +43,9 @@ const workflowStatuses = {
   unavailable: '候选角色不可用', needs_check: '待人工确认', round_limit: '已达轮数上限',
   failed: '失败', interrupted: '已中断', cancelled: '已取消', unresolved: '未解决',
 };
-const {supportsEffort, usesExternalConversation, modelOffering, modelDefault, parseCursorModel}=window.deskChatSettings;
-const effortLabels={none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'Ultra'};
+const showGoalCreation = false;
+const {supportsEffort, effortNeedsCatalog, probesModelEffort, usesExternalConversation, modelOffering, modelDefault, parseCursorModel}=window.deskChatSettings;
+const effortLabels={none:'关闭推理',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'超高'};
 const fallbackEfforts=['low','medium','high','xhigh'];
 const roleCatalogs=new Map();
 let claudeUpdateView, cliUpdatesView, usageCenter, composerTargetKey, roleModelPicker, chatModelPicker, activityView, activityRoleId, activityRunId, activityFollow = true;
@@ -426,6 +428,8 @@ function activateChat({ targetMessageId } = {}) {
   const c = chat(); const has = Boolean(c); $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
   closeSendOptions(); renderScheduledTasks(c); renderScheduleSelection(c);
   $('tool-workflow').hidden = !c || Boolean(c.workflow || c.disbandedAt);
+  $('tool-goal').hidden = !showGoalCreation || $('tool-workflow').hidden;
+  if ($('mobile-tool-goal')) $('mobile-tool-goal').hidden=$('tool-goal').hidden;
   if (toolMode==='workflow'&&!$('tools-panel').hidden) renderGroupWorkflows();
   const workflowFilter = filter === 'workflow';
   $('empty-chat').querySelector('h2').textContent = workflowFilter ? '还没有工作流' : '让想法在这里碰面';
@@ -482,6 +486,12 @@ function renderMessages() {
       element.querySelector('.restore').textContent='恢复输入';
       element.querySelector('.restore').onclick = () => {if(!chat()?.disbandedAt)restoreInput(c.id,m.id);};
       element.querySelector('.task-output').onclick = () => { activityMode=m.nativeTerminalId&&agentTerminals.some(t=>t.id===m.nativeTerminalId&&t.state!=='ended')?'interactive':'log';activityRoleId = m.roleId; activityRunId = m.id; activityFollow = false; action(() => openTools('activity')); };
+      if (m.workflowResult && c.workflowRuns?.some(run=>run.id===m.workflowRunId&&run.type==='goal')) {
+        const inspect=document.createElement('button');
+        inspect.type='button';inspect.className='quiet';inspect.textContent='查看验收证据';
+        inspect.onclick=()=>action(()=>openTools('workflow',m.workflowRunId));
+        element.querySelector('.message-footer').append(inspect);
+      }
       if (m.kind === 'assistant') {
         const login = document.createElement('button'); login.type = 'button'; login.className = 'quiet native-login'; login.textContent = '登录此角色'; login.hidden = true;
         login.onclick = () => action(() => loginRole(m.roleId)); element.querySelector('.message-footer').append(login);
@@ -524,7 +534,7 @@ function renderMessages() {
       reset.disabled = Boolean(state.running[c.id]);
     }
     const diagnostic=element.querySelector('.diagnostic-copy');if(diagnostic)diagnostic.hidden=!m.diagnostics||m.status==='running';
-    if(m.kind==='assistant')window.deskMessageImages.render(element.querySelector('.message-images'),m,{chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),preview:file=>previewReplyImage(c,m,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:m.id}),copy:text=>api.copy(text),error:e=>toast(uiError(e)),layout:follow=>{if(chatId!==c.id)return false;if(follow==='before')return list.scrollHeight-list.scrollTop-list.clientHeight<100;if(follow)requestAnimationFrame(()=>{if(chatId===c.id)list.scrollTop=list.scrollHeight;});}});
+    if(m.kind==='assistant')window.deskMessageImages.render(element.querySelector('.message-images'),m,{chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),preview:file=>previewReplyImage(c,m,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:m.id}),copy:text=>api.copy(text),copyImage:replyImageCopy(c,m),error:e=>toast(uiError(e)),layout:follow=>{if(chatId!==c.id)return false;if(follow==='before')return list.scrollHeight-list.scrollTop-list.clientHeight<100;if(follow)requestAnimationFrame(()=>{if(chatId===c.id)list.scrollTop=list.scrollHeight;});}});
     const timedOut = isWorkflowStepTimeout(c, m);
     const key = m.text + '\0' + m.status + '\0' + m.activity + '\0' + m.note + '\0' + m.errorCode + '\0' + m.warningCode + '\0' + JSON.stringify(m.contextTransfer) + '\0' + JSON.stringify(m.cliShutdown) + '\0' + timedOut;
     if (element._key !== key) {
@@ -542,7 +552,8 @@ function renderMessages() {
       if(m.note==='CLI submission was not confirmed. Restore this message to retry.')note.textContent='连接结束前尚未确认 CLI 收到消息。文字和附件已保留，可点击“恢复输入”重试。';
       if(m.errorCode==='REMOTE_CHANNEL_CLOSED'){
         const flow=m.workflowRunId?c.workflowRuns?.find(run=>run.id===m.workflowRunId):c.workflow;
-        const backup=flow&&flow.type!=='graph'&&m.workflowAttemptId&&m.status==='failed';
+        const backup=flow&&m.workflowAttemptId&&m.status==='failed'&&
+          (flow.type!=='graph'||flow.attempts.some(attempt=>attempt.id===m.workflowAttemptId&&attempt.handoff));
         note.hidden=false;
         note.textContent=backup?'远程 SSH 通道中断，未收到退出状态。已保留收到的回复，工作流会尝试后续候选角色。':
           '远程 SSH 通道中断，未收到退出状态；这条错误不能用于判断账号被停用。请重新连接后继续，已收到的回复和发送记录保留，任务没有自动重试。';
@@ -579,11 +590,12 @@ function renderMessages() {
   $('chat-banner').hidden = !busy&&!terminalBusy&&!forceStop&&!workflowRun;
   const forceButton=forceStop?`<button type="button" id="force-stop" ${forceStop.stopping?'disabled':''}>强制结束</button>`:'';
   if (workflowRun) {
-    const stage=workflowRun.status==='queued'?'排队中':busy?.stopping?'正在停止…':'运行中';
-    $('chat-banner').innerHTML=`<span>工作流 · ${esc(workflowRun.title)} · ${stage}</span>
-      <button type="button" id="view-running-workflow">查看画板</button>
-      <button type="button" id="stop-running-workflow" ${busy?.stopping?'disabled':''}>停止</button>${forceButton}`;
-    $('view-running-workflow').onclick=()=>action(()=>openTools('workflow',workflowRun.definitionId));
+    const goal=workflowRun.type==='goal';
+    const stage=goal?goalRunStatus(workflowRun,busy):workflowRun.status==='queued'?'排队中':busy?.stopping?'正在停止…':'运行中';
+    $('chat-banner').innerHTML=`<span>${goal?'目标模式':'工作流'} · ${esc(workflowRun.title)} · ${stage}</span>
+      <button type="button" id="view-running-workflow">${goal?'查看进展':'查看画板'}</button>
+      <button type="button" id="stop-running-workflow" ${busy?.stopping?'disabled':''}>${goal?'暂停':'停止'}</button>${forceButton}`;
+    $('view-running-workflow').onclick=()=>action(()=>openTools('workflow',goal?workflowRun.id:workflowRun.definitionId));
     $('stop-running-workflow').onclick=()=>action(()=>invokeWorkflow('group-stop',c.id,workflowRun.id));
   } else if (busy) {
     const current=messages.findLast(m=>m.kind==='assistant'&&m.roleId===busy.roleId&&m.status==='running');
@@ -685,7 +697,8 @@ function renderInputQueue(c){
     const controls=document.createElement('div');controls.className='queued-input-actions';
     const add=(label,title,run,disabled=false)=>{const button=document.createElement('button');button.type='button';button.className='quiet';button.textContent=label;button.title=title;button.setAttribute('aria-label',title);button.disabled=disabled||entry.state==='dispatching';button.onclick=()=>action(run);controls.append(button);};
     add('↑','上移',()=>api['queue-move'](c.id,entry.id,-1),index===0);add('↓','下移',()=>api['queue-move'](c.id,entry.id,1),index===entries.length-1);
-    add('插队',blocked?'请先启用角色，或编辑待发消息改选角色':'停止当前轮后优先发送；不会自动重做被中断的任务',()=>api['queue-now'](c.id,entry.id),blocked);
+    const goalActive=c.workflowRuns?.some(run=>run.type==='goal'&&['queued','running'].includes(run.status));
+    add('插队',goalActive?'目标运行期间，待发消息按队列等待。':blocked?'请先启用角色，或编辑待发消息改选角色':'停止当前轮后优先发送；不会自动重做被中断的任务',()=>api['queue-now'](c.id,entry.id),blocked||goalActive);
     add('编辑','移回空输入框后修改',async()=>{if(chatId===c.id)saveDraftNow();const draft=await api['queue-restore'](c.id,entry.id),current=state.chats.find(chat=>chat.id===c.id);if(current){current.draft=draft.text;current.draftAttachments=draft.attachments;}if(chatId===c.id){$('input').value=draft.text;renderAttachments();quickSettings();renderSpeakingOrder();$('input').focus();}});
     add('×','移除这条排队消息',()=>api['queue-remove'](c.id,entry.id));row.append(info,controls);list.append(row);
   }
@@ -857,21 +870,27 @@ function quickRole() {
   const ids = composerRecipients().roleIds;
   return ids.length === 1 && chat()?.roleIds.includes(ids[0]) ? chatRole(ids[0]) : undefined;
 }
-function renderEfforts(select, offering, selected, {inherit=false, promote=false}={}) {
-  const levels=offering?.efforts || fallbackEfforts;
+function renderEfforts(select, offering, selected, {engine, provider, inherit=false, promote=false}={}) {
+  const levels=offering?.efforts || (effortNeedsCatalog(engine, provider) ? [] : fallbackEfforts);
+  select.title=offering?.efforts
+    ? (levels.length ? '该模型提供的推理强度' : '该模型未提供可选的推理强度')
+    : (levels.length ? '尚未获取模型档位，当前显示通用选项。' : '尚未获取模型档位，可刷新列表或使用模型默认值。');
   const defaultLabel='模型默认'+(offering?.defaultEffort?'（'+offering.defaultEffort+'）':'');
   const choices=inherit?[['','跟随角色'],[modelDefault,defaultLabel]]:[['',defaultLabel]];
   choices.push(...levels.map(level=>[level,effortLabels[level]&&level!== 'ultra'?`${effortLabels[level]} (${level})`:level]));
-  let next=selected;
-  if(selected && selected!==modelDefault && !levels.includes(selected)){
+  let next=canonicalEffort(offering, selected);
+  if(selected && next!==modelDefault && !levels.includes(next)){
     if(promote && offering?.efforts)next=inherit?modelDefault:'';
     else choices.push([selected,offering?.efforts?`${selected}（此模型不支持）`:selected]);
   }
   select.innerHTML=options(choices,next);
   select.value=next;
 }
+function canonicalEffort(offering, effort) {
+  return Object.hasOwn(offering?.effortAliases || {}, effort) ? offering.effortAliases[effort] : effort;
+}
 function assertEffort(offering, effort) {
-  if(effort && effort!==modelDefault && offering?.efforts && !offering.efforts.includes(effort))throw new Error('此模型不支持 '+effort+'，请选择其他推理强度或使用模型默认值。');
+  if(effort && effort!==modelDefault && offering?.efforts && !offering.efforts.includes(canonicalEffort(offering,effort)))throw new Error('此模型不支持 '+effort+'，请选择其他推理强度或使用模型默认值。');
 }
 function quickOffering(r) {
   return modelOffering(roleCatalogs.get(r.id)||[], $('quick-model').value.trim() || role(r.id)?.model);
@@ -879,8 +898,8 @@ function quickOffering(r) {
 function refreshQuickEfforts(r, promote=false) {
   const select=$('quick-effort');
   const offering=quickOffering(r), inherited=role(r.id)?.effort;
-  const selection=!select.value&&promote&&inherited&&offering?.efforts&&!offering.efforts.includes(inherited)?modelDefault:select.value;
-  renderEfforts(select,offering,selection,{inherit:true,promote});
+  const selection=!select.value&&promote&&inherited&&offering?.efforts&&!offering.efforts.includes(canonicalEffort(offering,inherited))?modelDefault:select.value;
+  renderEfforts(select,offering,selection,{engine:r.engine,provider:r.provider,inherit:true,promote});
 }
 function renderQuickCatalog(id) {
   const list=$('model-list');
@@ -901,10 +920,10 @@ function quickSettings() {
   $('quick-model').value=r?.model||'';
   renderQuickCatalog(r?.id);
   if(hidden)return;
-  renderEfforts($('quick-effort'),quickOffering(r),saved?.effort||'',{inherit:true});
+  renderEfforts($('quick-effort'),quickOffering(r),saved?.effort||'',{engine:r.engine,provider:r.provider,inherit:true});
   if(!roleCatalogs.has(r.id)){
     roleCatalogs.set(r.id,[]);
-    api.models(r.id,{cacheOnly:true}).then(result=>{
+    api.models(r.id,{cacheOnly:true,model:r.model}).then(result=>{
       if(roleCatalogs.get(r.id)?.length||!result.models?.length)return;
       receiveRoleCatalog(r.id,result.models);
     }).catch(()=>{});
@@ -972,10 +991,12 @@ function openChatRole(id) {
     if (cursor) return;
     const model=$('chat-model-picker').querySelector('input').value.trim()||role(id)?.model;
     const offering=modelOffering(roleCatalogs.get(id)||[],model), inherited=role(id)?.effort;
-    if(!selected&&promote&&inherited&&offering?.efforts&&!offering.efforts.includes(inherited))selected=modelDefault;
-    renderEfforts($('chat-effort'),offering,selected,{inherit:true,promote});
+    if(!selected&&promote&&inherited&&offering?.efforts&&!offering.efforts.includes(canonicalEffort(offering,inherited)))selected=modelDefault;
+    renderEfforts($('chat-effort'),offering,selected,{engine:r.engine,provider:r.provider,inherit:true,promote});
   };
-  chatModelPicker = window.createModelPicker($('chat-model-picker'), { value: selection.model || '', load: force => api.models(r, { force }),
+  chatModelPicker = window.createModelPicker($('chat-model-picker'), { value: selection.model || '',
+    load: (force, model) => api.models(r, { force, model: model || role(id)?.model }),
+    reloadOnModelChange: () => probesModelEffort(r.engine),
     cursor: cursor ? { active: () => true, effort: $('chat-effort'), inherit: () => role(id)?.model } : undefined,
     onCatalog:models=>{receiveRoleCatalog(id,models);syncEfforts($('chat-effort').value);} });
   const modelInput=$('chat-model-picker').querySelector('input');
@@ -1003,7 +1024,25 @@ function renderDiscussion(){
   $('rounds').disabled=!relay;$('auto-stop').disabled=!relay;
   const moderated=relay&&roleEnabled(c.moderatorRoleId),hint=relay?'轮数仅为上限，不要求跑满。最多 '+(Number($('rounds').value)||1)*participants+' 次角色发言；'+(moderated?($('auto-stop').checked?'主持人每轮额外判断一次；':'主持人本次不进行结束判断；')+(c.moderatorCompression!==false?'每次发送最多两次长历史压缩调用。':'长历史自动压缩已关闭。'):'轮数不能精确限制 Token。'):'单聊或独立作答每位角色仅回答一次。';
   $('round-limit-control').title=hint;$('auto-stop-control').title=relay?moderated?'每轮由所选主持人判断是否结束；关闭后不额外调用主持人判断，仍保留已启用的历史压缩。':'每轮全部参与者判断结束；信号不完整时停止自动追加。取消勾选则按指定上限执行。':hint;
-  const result=c.lastDiscussion,box=$('discussion-result');box.hidden=!result||Boolean(state.running[c.id])||c.roleIds.length<2;
+  const result=c.lastDiscussion,box=$('discussion-result');
+  const goal=c.workflowRuns?.findLast(run=>run.type==='goal');
+  if (!c.disbandedAt && goal && ['needs_check','unavailable','paused'].includes(goal.status) && !state.running[c.id]) {
+    const waitingForAnswer=goal.stopReason==='decision';
+    const feedback=goalFeedback(goal);
+    const status=goalRunStatus(goal), detail=[feedback.explanation,feedback.question].filter(Boolean).join(' ');
+    const key=JSON.stringify([c.id,goal.id,status,detail,goal.stopUnconfirmed]);
+    box.hidden=false;
+    if (box._goalNotice!==key) {
+      box._goalNotice=key;
+      box.title='';
+      box.innerHTML=`<div class="goal-chat-notice"><div><strong>目标模式 · ${esc(status)}</strong>
+        ${detail?`<p>${esc(detail)}</p>`:''}</div><button type="button" class="quiet" id="goal-notice-action">${waitingForAnswer?'查看并补充':'查看原因'}</button></div>`;
+      $('goal-notice-action').onclick=()=>action(()=>waitingForAnswer?continueGoal(c,goal):openTools('workflow',goal.id));
+    }
+    return;
+  }
+  box._goalNotice=null;
+  box.hidden=!result||Boolean(state.running[c.id])||c.roleIds.length<2;
   if(result){const labels={complete:'AI 判断讨论已收敛，提前结束',needs_user:'讨论已暂停：需要你的信息或决定',unconfirmed:'结束判定不完整，已停止自动追加',limit:'已达到轮数上限，是否继续由你决定',paused:'讨论已手动结束',failed:'角色调用失败，后续发言已停止',moderator_failed:'主持人协调未完成，已停止自动追加',moderator_budget:'主持人压缩达到本次任务上限，已暂停以控制消耗',answered:'已完成本次作答',summary:'总结已完成'};box.textContent=(labels[result.state]||'本次讨论已结束')+' · 完成 '+result.rounds+' 轮 / 上限 '+result.maxRounds+' 轮'+(result.reason?' · '+result.reason:'');box.title='结束判定由 AI 给出，可能有误；你仍可发送消息继续讨论。';}
 }
 function saveDiscussionSettings(){const c=chat();if(!c)return;return api['chat-discussion'](c.id,{maxRounds:Number($('rounds').value),autoStop:$('auto-stop').checked});}
@@ -1193,10 +1232,20 @@ function dialog(html, submit, label = '保存') {
   modal.showModal();
   if (headerSave) modal.scrollTop = 0;
 }
+function replyImageCopy(chat, message) {
+  if (!api['message-image-copy']) return;
+  return async (file, contextMenu = false, inPreview = false) => {
+    const copied = await api['message-image-copy'](chat.id, message.id, file.sourcePath || file.reference || file.path, contextMenu);
+    if (copied && !inPreview) toast('图片已复制');
+    return copied;
+  };
+}
 function previewReplyImage(chat, message, file) {
   return window.deskMessageImages.showPreview(file, {
     load: reference => api['message-image-original'](chat.id, message.id, reference),
     open: reference => openPathReference(reference, chat.projectId, {chatId:chat.id,messageId:message.id}),
+    copyImage: replyImageCopy(chat, message),
+    errorText: uiError,
   });
 }
 async function openPathReference(filename, targetProjectId, context) {
@@ -1633,11 +1682,8 @@ function openGraphWorkflow(activeProject,{goal='',draft}={}) {
 }
 
 function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,groupTarget,definition}={}) {
-  const eligible=state.roles.filter(r=>{
-    if (!r||r.enabled===false||usesExternalConversation(r.engine)||!activeProject.directories.some(d=>d.locationId===r.locationId)) return false;
-    const location=locationOf(r.locationId);
-    return location?.type==='local'||(location?.os==='linux'&&r.provider==='native');
-  });
+  const structured=Boolean(groupTarget&&!definition&&!existing);
+  const eligible=workflowBoardRoles(activeProject);
   if (!eligible.length) {toast('请先在项目设置中加入一位已启用且能自动运行的角色，并配置对应的工作目录。');return;}
   const flow=definition||existing?.workflow;
   const editing=existing&&!rerun;
@@ -1648,15 +1694,26 @@ function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,group
   const planning=flow?'':`<label id="wf-plan-planner-field">生成角色<select id="wf-plan-planner">${options(hostOptions,projectRoles[0]?.id || eligible[0].id)}</select></label>`;
   const preview=`<section id="wf-plan-preview" hidden><label>工作流名称<input id="wf-plan-title" maxlength="100" ${editing?'readonly':''}></label><label>未匹配规则时的主持人<select id="wf-plan-moderator">${options([['','不指定主持人'],...hostOptions],flow?.moderatorRoleId||'')}</select></label><p class="hint">每一步开始时读取角色优先级表。未匹配规则时，由这里选定的主持人选人。</p><label>整个工作流最多返工次数<input id="wf-rework-limit" type="number" min="0" max="20" value="3" required ${editing?'readonly':''}></label><div id="wf-plan-nodes"></div></section>`;
   let readNodes, requestId, root, feedback, target, submit, goalInput, plannerField, readSchedule;
-  dialog(`<h2>${title}</h2><div id="wf-plan-form">${fields}${planning}${preview}<p id="wf-plan-error" class="message-note" role="status" hidden></p></div>`,async()=>{
+  const hint=structured?'<p class="hint">可以描述循环次数、分支条件、角色替补和来源群聊。生成后可在画板里检查和编辑。</p>':'';
+  dialog(`<h2>${title}</h2><div id="wf-plan-form">${fields}${planning}${hint}${structured?'':preview}<p id="wf-plan-error" class="message-note" role="status" hidden></p></div>`,async()=>{
     submit.disabled=true;feedback.hidden=true;
     try {
       if (!readNodes) {
         requestId=crypto.randomUUID();
         const plannerId=$('wf-plan-planner').value;
         feedback.textContent='正在生成工作流预览…';feedback.hidden=false;
-        const plan=await invokeWorkflow('plan',{projectId:activeProject.id,goal:goalInput.value,plannerId,requestId});
-        if (plan&&root.isConnected&&target.open) showPreview(plan,plannerId);
+        const plan=await invokeWorkflow('plan',{projectId:activeProject.id,goal:goalInput.value,plannerId,requestId,
+          ...(structured?{mode:'structured',chatId:groupTarget.id}:{})});
+        if (plan&&root.isConnected&&target.open) {
+          if (structured) {
+            if (chat()?.id!==groupTarget.id) throw new Error('请返回原群聊后重新生成工作流。');
+            groupWorkflowSelection.set(groupTarget.id,'');
+            await openTools('workflow');
+            mountGroupWorkflow(groupTarget,groupWorkflowEditor.key,plan,false);
+            return true;
+          }
+          showPreview(plan,plannerId);
+        }
         return false;
       }
       const value={type:'generated',projectId:activeProject.id,goal:goalInput.value,title:$('wf-plan-title').value,nodes:readNodes(),reworkLimit:$('wf-rework-limit').valueAsNumber,moderatorRoleId:$('wf-plan-moderator').value};
@@ -1673,7 +1730,7 @@ function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,group
       requestId=undefined;
       if (root.isConnected&&target.open) submit.disabled=false;
     }
-  },editing?'保存设置':rerun?'创建并排队':'生成预览');
+  },editing?'保存设置':rerun?'创建并排队':structured?'生成画板':'生成预览');
   root=$('wf-plan-form');feedback=$('wf-plan-error');target=$('dialog');submit=$('dialog-submit');goalInput=$('wf-plan-goal');plannerField=$('wf-plan-planner-field');
   if(!editing&&!groupTarget)readSchedule=workflowScheduleOptions($('wf-plan-preview'));
   function showPreview(plan,moderatorId) {
@@ -2065,7 +2122,7 @@ function editRole(r) {
     if (engine === 'zcode') for (const id of ['r-location','r-provider','role-model-picker','r-effort','r-key','r-url','r-location-tools']) $(id).closest('label').hidden=true;
     for (const id of ['r-slack-channel-field','r-slack-token-field']) $(id).hidden=!useSlack();
     for (const id of ['r-acp-preset','r-acp-args','r-acp-env']) $(id).closest('label').hidden=!customAcp();
-    if (customAcp()) for (const id of ['r-provider','r-key','r-url','r-effort']) $(id).closest('label').hidden = true;
+    if (customAcp()) for (const id of ['r-provider','r-key','r-url']) $(id).closest('label').hidden = true;
     $('agent-runtime-guide').hidden = customAcp() && !$('r-acp-preset').value;
     $('agent-runtime-guide').textContent = customAcp() ? '查看预设安装说明' : '官方安装 / 登录说明';
     $('agent-runtime-detect').textContent = customAcp() ? '检查启动程序' : '检测引擎';
@@ -2077,7 +2134,9 @@ function editRole(r) {
     $('r-key').disabled=$('r-provider').value==='native';$('r-url').disabled=$('r-provider').value==='native';
     if (customAcp()) {
       $('agent-runtime-title').textContent = vendorKinds[engine] + ' · 本机';
-      $('agent-runtime-help').textContent = '先安装并配置支持 ACP 的智能体。模型可刷新列表、输入 ID，或留空使用 Agent 的默认模型。';
+      $('agent-runtime-help').textContent = $('r-acp-preset').value === 'mcode'
+        ? '先在终端运行 mcode login（中国大陆）或 mcode login --region global（国际站）。模型留空时使用 MiniMax Code 的默认配置。'
+        : '先安装并配置支持 ACP 的智能体。模型可刷新列表、输入 ID，或留空使用 Agent 的默认模型。';
     } else if(engine==='zcode'){
       $('agent-runtime-title').textContent='ZCode · 本机';
       $('agent-runtime-help').textContent='登录智谱账号后使用 ZCode 配置中的默认模型。可用「检测引擎」检查运行时路径。';
@@ -2094,14 +2153,18 @@ function editRole(r) {
   const editorOffering=()=>modelOffering(editorModels,$('r-model').value.trim());
   const isCursor = () => $('r-engine').value === 'cursor';
   const syncEditorEfforts=(selected,promote=false)=>{
-    if (!isCursor()) renderEfforts($('r-effort'),editorOffering(),selected,{promote});
+    if (!isCursor()) renderEfforts($('r-effort'),editorOffering(),selected,{
+      engine:$('r-engine').value,provider:$('r-provider').value,promote,
+    });
   };
   const catalogDraft=()=>({ id:savedRoleId, engine:$('r-engine').value, provider:$('r-provider').value, locationId:$('r-location').value, baseUrl:customAcp()?'':$('r-url').value, executable:$('r-executable').value, apiKey:customAcp()?'':$('r-key').value, proxyMode:$('r-proxy').value, codexLoginSource:loginSource(), ...acpFields() });
-  roleModelPicker = window.createModelPicker($('role-model-picker'), { value:value.model, load:force=>api.models(catalogDraft(),{force}),
+  roleModelPicker = window.createModelPicker($('role-model-picker'), { value:value.model,
+    load:(force, model)=>api.models(catalogDraft(),{force, model}),
+    reloadOnModelChange:()=>probesModelEffort($('r-engine').value),
     cursor: { active: isCursor, effort: $('r-effort') }, onCatalog:models=>{
     editorModels=models;
     syncEditorEfforts($('r-effort').value);
-    if(models.length&&r)api.models(r.id,{cacheOnly:true}).then(result=>{
+    if(models.length&&r)api.models(r.id,{cacheOnly:true,model:quickRole()?.id===r.id ? quickRole().model : r.model}).then(result=>{
       if(result.models?.length)receiveRoleCatalog(r.id,result.models);
     }).catch(()=>{});
   } });
@@ -2122,6 +2185,8 @@ function editRole(r) {
       $('r-model').value = '';
     }
     refreshAgentKind();
+    if (preset?.command === 'mcode') action(detectRuntime);
+    refreshPermission();
     picker.reset();
   };
   const refreshProxyHint = () => { const target = locationOf($('r-location').value); const config = target?.proxy || { mode: 'system' }; $('r-proxy-hint').textContent = $('r-proxy').value === 'direct' ? '直连模型服务。' : '使用「' + (target?.name || '') + '」的代理设置：' + (config.mode === 'custom' ? config.url : config.mode === 'direct' ? '直连' : target?.type === 'local' ? '系统代理' : '服务器环境变量') + '。'; };
@@ -2143,7 +2208,9 @@ function editRole(r) {
     }
     if (customAcp()) {
       $('r-permission').querySelector('[value="workspace-write"]').textContent = '标准权限（按 Agent 规则）';
-      $('permission-hint').textContent = '工具权限由 Agent 自身管理。只读模式需要 Agent 支持；完全权限会自动同意 Agent 发给 AI 小队的单次审批。';
+      $('permission-hint').textContent = $('r-acp-preset').value === 'mcode'
+        ? '标准权限使用 MiniMax Code 的自动审批，完全权限跳过常规审批。当前 MiniMax Code ACP 未提供只读模式。'
+        : '工具权限由 Agent 自身管理。只读模式需要 Agent 支持；完全权限会自动同意 Agent 发给 AI 小队的单次审批。';
       return;
     }
     if(vendor){$('permission-hint').textContent='标准模式保留官方审批规则，额外审批请求会被拒绝；完全权限自动批准工具请求。';return;}
@@ -2597,16 +2664,25 @@ function openGroupWorkflowDestination(graph) {
     ()=>open(candidates.find(item=>item.id===$('group-workflow-destination').value)),'打开画板');
 }
 
-function mountGroupWorkflow(c, key, draft, readOnly) {
-  const board=$('group-workflow-board');
-  const p=project();
-  const roles=state.roles.filter(role=>{
+function workflowBoardRoles(p) {
+  return state.roles.filter(role=>{
     const location=locationOf(role.locationId);
     return role.enabled!==false&&!usesExternalConversation(role.engine)&&p.directories.some(dir=>dir.locationId===role.locationId)&&
       (location?.type==='local'||location?.os==='linux'&&role.provider==='native');
   }).map(role=>({...role,location:locationOf(role.locationId).name,local:role.locationId==='local'}));
+}
+
+function mountGroupWorkflow(c, key, draft, readOnly) {
+  const board=$('group-workflow-board');
+  const roles=workflowBoardRoles(project());
   const chats=state.chats.map(item=>({id:item.id,name:item.id===c.id?'本群 · '+item.name:
     (state.projects.find(project=>project.id===item.projectId)?.name||'')+' / '+item.name}));
+  const moderator=$('group-workflow-moderator');
+  $('group-workflow-moderator-field').hidden=!draft.structured;
+  const hostOptions=roles.map(role=>[role.id,role.name+' · '+role.location]);
+  if (draft.moderatorRoleId&&!roles.some(role=>role.id===draft.moderatorRoleId)) hostOptions.push([draft.moderatorRoleId,'原主持人当前不可用']);
+  moderator.innerHTML=options([['','不指定主持人'],...hostOptions],draft.moderatorRoleId||'');
+  moderator.disabled=readOnly;
   board.innerHTML=`<div class="graph-workspace"><div class="graph-toolbar">
     <button type="button" class="graph-add">添加角色</button>
     <button type="button" class="graph-fit">适应画布</button>
@@ -2620,6 +2696,244 @@ function mountGroupWorkflow(c, key, draft, readOnly) {
   requestAnimationFrame(()=>{if(groupWorkflowEditor?.read===read&&!board.closest('[hidden]')) read.fit();});
 }
 
+function goalRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&15)|64;
+  bytes[8]=(bytes[8]&63)|128;
+  const hex=Array.from(bytes, byte=>byte.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
+function openGoalMode(c,parent,editing=false) {
+  const p=state.projects.find(item=>item.id===c.projectId);
+  const eligible=c.roleIds.map(role).filter(r=>{
+    if (!r?.engine || r.enabled===false || usesExternalConversation(r.engine) || !p?.directories.some(d=>d.locationId===r.locationId)) return false;
+    const location=locationOf(r.locationId);
+    return location?.type==='local'||(location?.os==='linux'&&r.provider==='native');
+  });
+  if (!eligible.length) {toast('请先在当前群聊加入能自动运行的角色，并配置对应的工作目录。');return;}
+  const draft=parent?.pendingEdit||parent;
+  const draftCriteria=parent?.pendingEdit?.criteria||parent?.criteria.filter(item=>!item.implicit).map(item=>item.text)||[];
+  const selected=[draft?.leaderId,draft?.moderatorRoleId,c.moderatorRoleId].find(id=>eligible.some(r=>r.id===id))||eligible[0].id;
+  let approach=draft?.initialApproach, requestId, confirmId;
+  dialog(`<h2>${editing?'编辑目标':parent?'编辑后再运行':'目标模式'}</h2><div id="goal-draft">
+    <label>目标<textarea id="goal-input" rows="4" maxlength="16000" required>${esc(draft?.goal||'')}</textarea></label>
+    ${editing?'<p class="hint">当前任务结束后应用修改。可在目标面板查看生效状态。</p>':'<p class="hint">负责人会参考当前聊天的上文。</p>'}
+    <label>负责人<select id="goal-leader">${options(eligible.map(r=>[r.id,r.name+' · '+(locationOf(r.locationId)?.name||'')]),selected)}</select></label>
+    <p class="hint">负责人来自当前群聊。派单按角色分工优先级选人。项目开启点名时，也可安排未入群的项目角色。</p>
+    <label>提交方式<select id="goal-policy">${options([['requirements','达标即提交'],['polish','达标后继续打磨']],draft?.finishPolicy||'requirements')}</select></label>
+    <details><summary>高级设置</summary><label>最多执行轮数<input id="goal-max-rounds" type="number" min="1" max="99" value="${draft?.maxRounds||8}" required></label>
+    <p class="hint">每轮执行一项任务，由负责人检查结果后决定下一步。</p></details>
+    <details id="goal-brief" ${draftCriteria.length?'open':''}><summary>验收条件（可选）</summary>
+    <p class="hint">留空时，负责人按目标本身判断完成情况。</p>
+    <div id="goal-criteria"></div><div class="workflow-tools-actions"><button type="button" id="goal-add-criterion">手动添加</button>
+    <button type="button" id="goal-generate-criteria">生成验收条件</button></div><p id="goal-approach" class="hint goal-run-copy">${approach?'初步做法 · '+esc(approach):''}</p></details>
+    <p id="goal-feedback" class="message-note" role="status" hidden></p></div>`,async()=>{
+    if (submit.disabled) return false;
+    submit.disabled=true;generate.disabled=true;feedback.hidden=true;
+    try {
+      const value={goal:goal.value,leaderId:leader.value,initialApproach:approach,
+        criteria:readCriteria(),finishPolicy:$('goal-policy').value,maxRounds:$('goal-max-rounds').valueAsNumber};
+      if (editing) {
+        const result=await invokeWorkflow('group-goal-edit',c.id,parent.id,value);
+        if (current()) toast(result.pending?'已保存，将在当前任务处理完后生效。':'目标设置已更新。');
+      } else {
+        confirmId ||= goalRequestId();
+        const runId=await invokeWorkflow('group-goal-start',c.id,{...value,requestId:confirmId,...(parent?{parentRunId:parent.id}:{})});
+        if (chat()?.id===c.id) await openTools('workflow',runId);
+      }
+      return current() ? undefined : false;
+    } catch (error) {
+      if (current()) showError(error);
+      return false;
+    } finally {
+      if (current()) {submit.disabled=false;generate.disabled=false;}
+    }
+  },editing?'保存更改':'确认并启动');
+  const root=$('goal-draft'), modal=$('dialog'), goal=$('goal-input'), leader=$('goal-leader');
+  const criteria=$('goal-criteria'), feedback=$('goal-feedback'), submit=$('dialog-submit'), add=$('goal-add-criterion');
+  const generate=$('goal-generate-criteria'), approachText=$('goal-approach');
+  const current=()=>root.isConnected&&modal.open;
+  const readCriteria=()=>[...criteria.querySelectorAll('textarea')].map(input=>input.value.trim()).filter(Boolean);
+  const showError=error=>{
+    const detail=uiError(error);
+    feedback.textContent=/^[\u3400-\u9fff]/.test(detail)?detail:'目标模式暂时无法继续，请检查角色连接或工作区设置。\n'+detail;
+    feedback.hidden=false;
+  };
+  const cancelPreview=()=>{
+    if (requestId) invokeWorkflow('plan-cancel',p.id,requestId).catch(()=>{});
+    requestId=undefined;feedback.hidden=true;
+  };
+  root.oninput=()=>{confirmId=undefined;};
+  goal.oninput=leader.onchange=()=>{approach=undefined;approachText.textContent='';cancelPreview();};
+  modal.addEventListener('close',cancelPreview,{once:true});
+  function updateCriteria() {
+    const rows=[...criteria.children];
+    rows.forEach((row,index)=>{
+      row.querySelector('span').textContent=`验收条件 ${index+1}`;
+    });
+    add.disabled=rows.length>=8;
+  }
+  function addCriterion(value='') {
+    const row=document.createElement('div');
+    row.innerHTML='<label><span></span><textarea maxlength="500" rows="2"></textarea></label><button type="button" class="quiet">移除这条条件</button>';
+    const input=row.querySelector('textarea');
+    input.value=value;
+    row.querySelector('button').onclick=()=>{row.remove();confirmId=undefined;updateCriteria();add.focus();};
+    criteria.append(row);updateCriteria();
+    return input;
+  }
+  for (const text of draftCriteria) addCriterion(text);
+  add.onclick=()=>{confirmId=undefined;addCriterion().focus();};
+  generate.onclick=async()=>{
+    if (generate.disabled||!goal.reportValidity()) return;
+    const pending=goalRequestId();
+    requestId=pending;submit.disabled=true;generate.disabled=true;
+    feedback.textContent='正在生成验收条件…';feedback.hidden=false;
+    try {
+      const result=await invokeWorkflow('plan',{mode:'goal-brief',chatId:c.id,projectId:p.id,requestId:pending,plannerId:leader.value,goal:goal.value,
+        ...(parent&&!editing?{parentRunId:parent.id}:{})});
+      if (!current()||requestId!==pending||!result) return;
+      const conditions=[...new Set([...readCriteria(),...result.criteria])].slice(0,8);
+      criteria.replaceChildren();
+      for (const condition of conditions) addCriterion(condition);
+      updateCriteria();
+      approach=result.approach;confirmId=undefined;
+      approachText.textContent='初步做法 · '+approach;
+      feedback.hidden=true;
+      criteria.querySelector('textarea')?.focus();
+    } catch (error) {
+      if (current()&&requestId===pending) showError(error);
+    } finally {
+      requestId=undefined;
+      if (current()) {submit.disabled=false;generate.disabled=false;}
+    }
+  };
+}
+
+function goalFeedback(run) {
+  if (run.stopReason!=='decision') return {explanation:run.reason};
+  return run.blocker || {question:run.reason?.replace('需要你补充信息或作出决定。\n','')};
+}
+
+function goalFeedbackHtml(run) {
+  const {explanation,question}=goalFeedback(run);
+  if (!explanation && !question) return '';
+  return `<div class="goal-feedback" role="status">
+    ${explanation?`<p class="goal-run-copy">${question?'<strong>暂停原因</strong>\n':''}${esc(explanation)}</p>`:''}
+    ${question?`<p class="goal-run-copy"><strong>还需补充</strong>\n${esc(question)}</p>`:''}
+  </div>`;
+}
+
+function goalRunStatus(run,busy) {
+  if (busy?.workflowRunId===run.id && busy.stopping) return '正在暂停…';
+  if (run.status==='running') {
+    const planning=run.round===0?'负责人正在安排首项任务':'负责人正在规划';
+    return {plan:planning,work:'执行任务',evaluate:'负责人正在检查结果',inspect:'等待检查上次任务'}[run.phase]||'运行中';
+  }
+  if (run.status==='needs_check' && run.stopReason==='decision') return '等待补充';
+  return {queued:'排队中',paused:'已暂停',needs_check:'等待检查',unavailable:'角色暂不可用',complete:'已提交',unresolved:'已提交部分成果',round_limit:'已提交部分成果'}[run.status];
+}
+
+function continueGoal(c,run) {
+  if (run.phase==='handoff') return invokeWorkflow('group-resume',c.id,run.id);
+  dialog(`<h2>继续目标</h2>${goalFeedbackHtml(run)}
+    ${run.lastGuidance?`<details><summary>上次提交的说明</summary><p class="goal-run-copy">${esc(run.lastGuidance)}</p></details>`:''}
+    ${run.phase==='inspect'?`<label>上一次任务如何处理<select id="goal-resolution">
+    <option value="">请选择</option><option value="retry">重试本轮任务</option><option value="findings">使用我的检查结果</option></select></label>`:''}
+    <label>补充说明<textarea id="goal-guidance" rows="4" maxlength="16000"></textarea></label>
+    <p id="goal-resume-error" class="message-note" role="alert" hidden></p>`,async()=>{
+    const submit=$('dialog-submit'), feedback=$('goal-resume-error'), modal=$('dialog');
+    if (submit.disabled) return false;
+    submit.disabled=true;feedback.hidden=true;
+    try {
+      await invokeWorkflow('group-resume',c.id,run.id,$('goal-guidance').value,$('goal-resolution')?.value);
+      return feedback.isConnected&&modal.open ? undefined : false;
+    } catch (error) {
+      if (feedback.isConnected&&modal.open) {
+        feedback.textContent='本次继续未启动。'+uiError(error);
+        feedback.hidden=false;
+      }
+      return false;
+    } finally {
+      if (feedback.isConnected&&modal.open) submit.disabled=false;
+    }
+  },run.stopReason==='decision'?'补充后继续':'继续');
+}
+
+function renderGoalRun(c, run, active) {
+  const panel=$('group-goal-run'), attempt=run.attempts.at(-1), busy=state.running[c.id];
+  const running=['queued','running'].includes(run.status), resumable=['paused','needs_check','unavailable'].includes(run.status);
+  const status=goalRunStatus(run,busy);
+  const criterionLabel={met:'已达标',open:'待达标',unknown:'待验证'};
+  const kindLabel={verification:'验证结果',editorial:'编辑判断',reported:'角色报告'};
+  const selectionLabel={leader:'负责人选定',priority:'按角色优先级选择',backup:'优先级候补'};
+  const disabled=Boolean(active||state.inputBusy[c.id]||run.stopUnconfirmed);
+  const html=`<h3>${esc(status)} · ${run.round} / ${run.maxRounds} 轮</h3>
+    <p class="hint">负责人 ${esc(role(run.moderatorRoleId)?.name||'原角色不可用')} · ${run.finishPolicy==='polish'?'达标后继续打磨':'达标即提交'}</p>
+    <p class="goal-run-copy">${esc(run.goal)}</p>
+    ${run.lastTask?`<p class="goal-run-copy">${attempt?.round===run.round?'任务':'计划任务'} · ${esc(run.lastTask.instruction)}\n检查方式 · ${esc(run.lastTask.check)}</p>`:''}
+    ${attempt?`<p class="hint">第 ${attempt.round} 轮 · ${esc(attempt.roleName||role(attempt.roleId)?.name||'原角色不可用')} · ${esc(selectionLabel[attempt.via])}${attempt.priority?` · ${esc(attempt.priority.domain)} × ${esc(attempt.priority.duty)} · 第 ${attempt.priority.tier} 档 · 权重 ${attempt.priority.weight}`:''}${attempt.via==='leader'?' · 未匹配规则':''}${attempt.selectionReason?' · '+esc(attempt.selectionReason):''}</p>`:''}
+    ${run.pendingEdit?'<p class="hint" role="status">修改已保存，将在当前任务处理完后生效。</p>':''}
+    ${run.lastChange?`<p class="goal-run-copy">最近进展 · ${esc(run.lastChange)}</p>`:''}
+    ${run.phase==='handoff'&&resumable?'<p>未能保存提交结果。请检查工作区存储后继续提交。</p>':''}
+    ${goalFeedbackHtml(run)}
+    ${attempt?.reason&&!run.reason?.includes(attempt.reason)?`<details><summary>执行角色诊断</summary><p class="goal-run-copy">${esc(attempt.reason)}</p></details>`:''}
+    ${run.stopUnconfirmed?'<p>请先核对任务输出和进程，确认上一次任务已停止。</p>':''}
+    <h3>${run.criteria.some(item=>!item.implicit)?'验收条件':'目标完成情况'}</h3><ol class="goal-run-criteria">${run.criteria.map((item,index)=>`<li><strong>${criterionLabel[item.state]}</strong>${item.implicit?'':' · '+esc(item.text)}
+      ${item.reason?`<p class="goal-run-copy">${esc(item.reason)}</p>`:''}
+      ${item.evidence.length?`<details><summary>查看证据（${item.evidence.length}）</summary>${item.evidence.map((ref,i)=>`<blockquote>${kindLabel[ref.kind]} · ${esc(ref.excerpt)}</blockquote>
+        ${ref.check?`<p class="hint goal-run-copy">检查 · ${esc(ref.check)}\n条件 · ${esc(ref.conditions)}\n结果 · ${esc(ref.observed)}</p>`:''}
+        <button type="button" class="quiet" data-goal-receipt="${index}:${i}">查看原始回复</button>
+        ${ref.artifactPath?`<button type="button" class="quiet" data-goal-artifact="${index}:${i}">${esc(locationOf(ref.locationId)?.name||'原运行位置')} · ${esc(ref.artifactPath)}</button>`:''}`).join('')}</details>`:''}</li>`).join('')}</ol>
+    ${run.publishedAt?`<p class="hint">引用的产物可能已变化，请按当前版本验收。${run.acceptedAt?' 已由你验收。':''}</p>`:''}
+    <div class="workflow-tools-actions">
+      ${run.status!=='queued'?'<button type="button" data-goal-action="output">查看任务输出</button>':''}
+      ${!run.publishedAt&&run.phase!=='handoff'?'<button type="button" data-goal-action="edit">编辑目标</button>':''}
+      ${running?`<button type="button" data-goal-action="stop" ${busy?.stopping?'disabled':''}>暂停</button>`:''}
+      ${resumable?`<button type="button" data-goal-action="resume" ${disabled?'disabled':''}>${run.phase==='inspect'?'处理上一次任务':run.stopReason==='decision'?'补充后继续':'继续'}</button>
+        ${run.phase==='handoff'?'':`<button type="button" data-goal-action="finish" ${disabled?'disabled':''}>结束并提交</button>`}`:''}
+      ${run.stopUnconfirmed?'<button type="button" data-goal-action="confirm-stop">确认进程已停</button>':''}
+      ${run.publishedAt&&!run.acceptedAt?'<button type="button" class="primary" data-goal-action="accept">接受当前成果</button>':''}
+      ${showGoalCreation&&run.publishedAt?'<button type="button" data-goal-action="follow">编辑后再运行</button>':''}
+    </div>`;
+  if (panel._html===html&&panel._chatId===c.id&&panel._runId===run.id) return;
+  panel._html=html;panel._chatId=c.id;panel._runId=run.id;
+  panel.innerHTML=html;
+  const commands={
+    output:async()=>{
+      const entries=await api['chat-runs'](c.id);
+      if (chat()?.id!==c.id) return;
+      const output=entries.findLast(entry=>entry.workflowRunId===run.id&&entry.roleId);
+      if (!output) {toast('本次目标还没有任务输出。');return;}
+      activityMode='log';activityRoleId=output.roleId;activityRunId=output.id;activityFollow=false;
+      await openTools('activity');
+    },
+    edit:()=>openGoalMode(c,run,true),
+    stop:()=>invokeWorkflow('group-stop',c.id,run.id), resume:()=>continueGoal(c,run),
+    finish:()=>{if(confirm('结束目标运行并提交当前成果？')) return invokeWorkflow('group-finish',c.id,run.id);},
+    'confirm-stop':()=>{if(confirm('已检查任务输出并确认相关进程结束？')) return invokeWorkflow('group-confirm-stop',c.id,run.id);},
+    accept:()=>invokeWorkflow('group-goal-accept',c.id,run.id), follow:()=>openGoalMode(c,run),
+  };
+  for (const button of panel.querySelectorAll('[data-goal-action]')) button.onclick=()=>action(commands[button.dataset.goalAction]);
+  const evidence=key=>{const [index,item]=key.split(':');return run.criteria[index].evidence[item];};
+  for (const button of panel.querySelectorAll('[data-goal-receipt]')) button.onclick=()=>action(()=>{
+    const {messageId}=evidence(button.dataset.goalReceipt);
+    $('tools-close').click();
+    return loadMessagePage({around:messageId},{navigate:true,target:messageId});
+  });
+  for (const button of panel.querySelectorAll('[data-goal-artifact]')) button.onclick=()=>action(async()=>{
+    const {messageId,locationId,artifactPath}=evidence(button.dataset.goalArtifact);
+    if (locationId==='local') return openPathReference(artifactPath,c.projectId,{chatId:c.id,messageId});
+    const index=project().directories.findIndex(d=>d.locationId===locationId&&artifactPath.startsWith(d.path.replace(/\/+$/,'')+'/'));
+    if (index<0) throw new Error('产物所在的远端目录已不在当前项目中。');
+    const relative=artifactPath.slice(project().directories[index].path.replace(/\/+$/,'').length+1).split('/');
+    await openTools('files',index);
+    await loadFiles('list',relative.slice(0,-1));
+  });
+}
+
 function renderGroupWorkflows() {
   const c=chat(), section=$('workflow-tools'), picker=$('group-workflow-select');
   const available=c&&!c.workflow&&!c.disbandedAt;
@@ -2631,7 +2945,9 @@ function renderGroupWorkflows() {
   $('tools-title').textContent='群聊工作流';
   const definitions=c.workflowDefinitions||[];
   const active=c.workflowRuns?.find(run=>['queued','running'].includes(run.status));
-  const id=groupWorkflowSelection.get(c.id)??active?.definitionId??definitions[0]?.id??'';
+  const goals=c.workflowRuns?.filter(run=>run.type==='goal')||[];
+  const id=groupWorkflowSelection.get(c.id)??(active?.type==='goal'?active.id:active?.definitionId)??definitions[0]?.id??'';
+  const goal=goals.find(item=>item.id===id);
   const definition=definitions.find(item=>item.id===id);
   const run=definition&&c.workflowRuns?.findLast(item=>item.definitionId===definition.id);
   const readOnly=Boolean(active&&run===active);
@@ -2646,7 +2962,20 @@ function renderGroupWorkflows() {
     }
     element.value=value;
   };
-  updateOptions(picker,[['','新工作流'],...definitions.map(item=>[item.id,item.title])],definition?.id||'');
+  updateOptions(picker,[['','新工作流'],...definitions.map(item=>[item.id,item.title]),
+    ...goals.map(item=>[item.id,'目标 · '+item.title])],goal?.id||definition?.id||'');
+  const select = selected=>{
+    groupWorkflowSelection.set(c.id,selected);
+    groupWorkflowEditor=undefined;
+    renderGroupWorkflows();
+  };
+  picker.onchange=()=>select(picker.value);
+  $('group-goal-new').hidden=!showGoalCreation;
+  $('group-goal-new').onclick=()=>openGoalMode(c);
+  $('group-workflow-definition-actions').hidden=Boolean(goal);
+  $('group-workflow-form').hidden=Boolean(goal);
+  $('group-goal-run').hidden=!goal;
+  if (goal) {renderGoalRun(c,goal,active);return;}
   const templates=(state.workflowTemplates||[]).map(item=>[item.id,item.title]);
   updateOptions(templatePicker,[['','选择模板'],...templates],templates.some(([id])=>id===templatePicker.value)?templatePicker.value:'');
   $('group-workflow-load').disabled=!templatePicker.value;
@@ -2658,6 +2987,7 @@ function renderGroupWorkflows() {
   const progress=readOnly&&run.frames?.length?run.frames:readOnly&&run.nodes?.[run.nodeIndex]?[{nodeId:run.nodes[run.nodeIndex].id}]:[];
   if (isGraph) groupWorkflowEditor.read.setProgress(progress);
   else {
+    $('group-workflow-moderator-field').hidden=true;
     $('group-workflow-title').value=definition.title;
     const shown=readOnly?run:definition;
     const steps=shown.type==='generated'?shown.nodes.map(node=>node.title):[
@@ -2679,7 +3009,7 @@ function renderGroupWorkflows() {
     run.reason&&(workflowMessages.get(run.reason)||uiError(run.reason)),
     run.stopUnconfirmed?'进程停止尚未确认。请先检查任务输出和相关进程。':''].filter(Boolean).join('\n'):
     definition?'已保存，等待启动。':'填写节点和连线后保存，启动时再填写任务目标。';
-  $('group-workflow-state').textContent=[status,definition?.maxSteps?'最多 '+definition.maxSteps+' 个执行步骤':''].filter(Boolean).join('\n');
+  $('group-workflow-state').textContent=[status,definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':''].filter(Boolean).join('\n');
   $('group-workflow-title').disabled=readOnly||!isGraph;
   $('group-workflow-save').hidden=!isGraph;
   $('group-workflow-template-save').hidden=!isGraph;
@@ -2694,12 +3024,6 @@ function renderGroupWorkflows() {
   $('group-workflow-finish').hidden=!resumable;
   $('group-workflow-finish').disabled=Boolean(active||run?.stopUnconfirmed);
   $('group-workflow-confirm').hidden=!run?.stopUnconfirmed;
-  const select = selected=>{
-    groupWorkflowSelection.set(c.id,selected);
-    groupWorkflowEditor=undefined;
-    renderGroupWorkflows();
-  };
-  picker.onchange=()=>select(picker.value);
   $('group-workflow-new').onclick=()=>select('');
   $('group-workflow-generate').onclick=()=>openGeneratedWorkflow(project(),{groupTarget:c});
   $('group-workflow-teams').onclick=()=>openWorkflow(undefined,{groupTarget:c});
@@ -2710,7 +3034,8 @@ function renderGroupWorkflows() {
     select('');
     mountGroupWorkflow(c,groupWorkflowEditor.key,template,false);
   };
-  const value=()=>({...groupWorkflowEditor.read(),title:$('group-workflow-title').value});
+  const value=()=>({...groupWorkflowEditor.read(),title:$('group-workflow-title').value,
+    moderatorRoleId:$('group-workflow-moderator').value});
   $('group-workflow-save').onclick=()=>action(()=>saveGroupWorkflow(c,definition?.id,value()));
   $('group-workflow-template-save').onclick=()=>action(async()=>{
     const saved=await invokeWorkflow('template-save',value());
@@ -2808,8 +3133,12 @@ async function renderActivity() {
   $('activity-hint').textContent='选中文字后 Ctrl+C 或右键复制；点击路径链接打开文件。可切换到交互终端操作 Claude / Codex。';
   const runs = entries.filter(m => m.roleId === activityRoleId);
   if (activityFollow || !runs.some(m => m.id === activityRunId)) activityRunId = runs.at(-1)?.id;
-  $('activity-run').innerHTML = options(runs.slice().reverse().map(m => [m.id, new Date(m.at).toLocaleTimeString('zh-CN') + ' · ' +
-    (isWorkflowStepTimeout(c, m) ? '超时中断' : ({ running:'运行中', complete:'完成', failed:'失败', cancelled:'暂停', interrupted:'中断' }[m.status] || m.status))]),activityRunId);
+  const goalLabels = {brief:'生成验收条件',plan:'安排目标任务',evaluate:'检查本轮结果'};
+  $('activity-run').innerHTML = options(runs.slice().reverse().map(m => {
+    const stage=goalLabels[m.goalTask] || (m.workflowAttemptId && c?.workflowRuns?.some(run=>run.id===m.workflowRunId&&run.type==='goal')?'执行目标任务':'');
+    const status=isWorkflowStepTimeout(c,m)?'超时中断':({running:'运行中',complete:'完成',failed:'失败',cancelled:'暂停',interrupted:'中断'}[m.status]||m.status);
+    return [m.id,[new Date(m.at).toLocaleTimeString('zh-CN'),stage,status].filter(Boolean).join(' · ')];
+  }),activityRunId);
   if (!activityView) {
     const element = document.createElement('div'); element.className = 'terminal-container'; $('activity-host').append(element);
     const term = new Terminal({ fontSize:14, fontFamily:'Cascadia Mono, Consolas, monospace', theme:{ background:'#18202a', foreground:'#e0e8ed' }, disableStdin:true, convertEol:true, scrollback:8000, cursorBlink:false });
@@ -3023,7 +3352,17 @@ $('auto-stop').onchange = () => { renderDiscussion(); action(saveDiscussionSetti
 $('input').onkeydown = e => { if (skillCommands.keydown(e)||mentions.keydown(e)) { e.preventDefault(); return; } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey) { e.preventDefault(); send(); } };
 $('input').oninput = () => { const id = chatId, text = $('input').value;skillCommands.update(); mentions.update(true); const target = composerRecipients().roleIds.join(','); if (target !== composerTargetKey) { composerTargetKey = target; quickSettings(); } renderSpeakingOrder(); clearTimeout(draftTimer); if (chat()) chat().draft = text; draftTimer = setTimeout(() => api.draft(id,text).catch(e => toast(e.message)),350); };
 $('input').addEventListener('paste', e => { if ([...(e.clipboardData?.items || [])].some(x => x.type.startsWith('image/'))) { e.preventDefault(); action(pasteImage); } });
-$('quick-model').onchange = () => {const r=quickRole();if(r)refreshQuickEfforts(r,true);action(saveQuick);}; $('quick-effort').onchange = () => action(saveQuick);
+$('quick-model').onchange = () => action(async () => {
+  const r = quickRole(), chatId = chat()?.id, model = $('quick-model').value.trim();
+  if (r && probesModelEffort(r.engine)) {
+    const result = await api.models(r.id, { model: model || role(r.id)?.model }).catch(() => null);
+    if (chat()?.id !== chatId || quickRole()?.id !== r.id || $('quick-model').value.trim() !== model) return;
+    if (result) receiveRoleCatalog(r.id, result.models);
+  }
+  if (r) refreshQuickEfforts(r, true);
+  await saveQuick();
+});
+$('quick-effort').onchange = () => action(saveQuick);
 $('reply-flow').onchange = () => action(async () => { await api['chat-flow'](chatId, $('reply-flow').value !== 'independent'); renderSpeakingOrder(); });
 $('group-order').onclick = openGroupOrder;
 $('expand-input').onclick = () => { $('composer').classList.toggle('expanded'); $('expand-input').textContent = $('composer').classList.contains('expanded') ? '收起' : '展开'; };
@@ -3031,8 +3370,101 @@ $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () =
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
 $('tools-panel').append($('workflow-tools'));
-$('tool-workflow').onclick = () => action(() => openTools('workflow'));
-$('tool-activity').onclick = () => { activityFollow = true; action(() => openTools('activity')); };
+if (!api.isMobileWeb) installToolsPanelResize();
+
+function installToolsPanelResize() {
+  const panel = $('tools-panel');
+  const handle = $('tools-resize');
+  const main = $('main');
+  const storageKey = 'ai-team.tools-panel-width';
+  const minWidth = 280;
+  const minChatWidth = 320;
+  let drag;
+  panel.prepend(handle);
+  try {
+    const saved = Number(localStorage.getItem(storageKey));
+    if (Number.isFinite(saved) && saved >= minWidth) panel.style.setProperty('--tools-width', saved + 'px');
+  } catch {}
+
+  function limits() {
+    const available = document.body.clientWidth - main.getBoundingClientRect().left;
+    const max = Math.floor(Math.max(0, Math.min(available, Math.max(minWidth, available - minChatWidth))));
+    return { min: Math.min(minWidth, max), max };
+  }
+
+  function refresh() {
+    if (panel.hidden || document.body.classList.contains('tools-wide')) return;
+    const { min, max } = limits();
+    panel.style.setProperty('--tools-max-width', max + 'px');
+    handle.setAttribute('aria-valuemin', min);
+    handle.setAttribute('aria-valuemax', max);
+    handle.setAttribute('aria-valuenow', Math.round(panel.getBoundingClientRect().width));
+  }
+
+  function resize(width) {
+    const { min, max } = limits();
+    panel.style.setProperty('--tools-width', Math.round(Math.max(min, Math.min(width, max))) + 'px');
+    refresh();
+  }
+
+  function save() {
+    const width = panel.style.getPropertyValue('--tools-width');
+    if (!width) return;
+    try { localStorage.setItem(storageKey, parseInt(width, 10)); } catch {}
+  }
+
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    handle.focus({preventScroll:true});
+    handle.setPointerCapture(event.pointerId);
+    drag = { id:event.pointerId, x:event.clientX, width:panel.getBoundingClientRect().width };
+    document.body.classList.add('tools-resizing');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId || (!drag.moved && event.clientX === drag.x)) return;
+    drag.moved = true;
+    resize(drag.width + drag.x - event.clientX);
+  });
+  function finishDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    if (drag.moved) save();
+    drag = undefined;
+    document.body.classList.remove('tools-resizing');
+  }
+  handle.addEventListener('pointerup', finishDrag);
+  handle.addEventListener('pointercancel', finishDrag);
+  handle.addEventListener('lostpointercapture', finishDrag);
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const width = panel.getBoundingClientRect().width;
+    const { min, max } = limits();
+    const next = {ArrowLeft:width + 24, ArrowRight:width - 24, Home:min, End:max};
+    resize(next[event.key]);
+    save();
+  });
+  const observer = new ResizeObserver(() => requestAnimationFrame(refresh));
+  observer.observe(panel);
+  observer.observe(main);
+}
+$('tool-workflow').onclick = () => action(() => {
+  const c=chat();
+  if (c?.workflowRuns?.some(run=>run.id===groupWorkflowSelection.get(c.id)&&run.type==='goal')) {
+    groupWorkflowSelection.set(c.id,c.workflowRuns.find(run=>run.definitionId&&['running','queued'].includes(run.status))?.definitionId||
+      c.workflowDefinitions?.[0]?.id||'');
+  }
+  return openTools('workflow');
+});
+$('tool-goal').onclick = () => action(async()=>{
+  const c=chat();
+  if (!c||$('tool-goal').hidden) return;
+  const goals=c.workflowRuns?.filter(run=>run.type==='goal')||[];
+  const run=goals.find(item=>['queued','running'].includes(item.status))||goals.at(-1);
+  if (run) await openTools('workflow',run.id);
+  else openGoalMode(c);
+});
+$('tool-activity').onclick = () => { activityFollow = true; activityRoleId = state.running[chat()?.id]?.roleId || activityRoleId; action(() => openTools('activity')); };
 $('activity-role').onchange = e => { activityRoleId = e.target.value; activityRunId = undefined; activityFollow = true; renderActivity(); };
 $('activity-mode').onchange=e=>{activityMode=e.target.value;renderActivity();};
 $('agent-terminal-start').onclick=()=>action(async()=>{const id=chatId,rid=activityRoleId,key=id+':'+rid;terminalConnectPending.add(key);renderActivity();let problem;try{await api['agent-terminal-open'](id,rid);}catch(error){problem=error;}try{agentTerminals=await api['agent-terminals']();}catch(error){problem||=error;}finally{terminalConnectPending.delete(key);if(toolMode==='activity')renderActivity();}if(problem)throw problem;if(chatId===id&&activityRoleId===rid)agentTerminalViews.get(selectedAgentTerminal()?.id)?.term.focus();});
@@ -3099,16 +3531,20 @@ api.on('state', value => {
 api.on('message', ({ chatId: messageChatId, message, updatedAt, lastMessage, atEnd }) => {
   const conversation = state?.chats.find(item => item.id === messageChatId);
   if (!conversation) return;
-  const previous = conversation.lastMessage;
-  conversation.updatedAt = updatedAt;
-  conversation.lastMessage = lastMessage;
   if (activityRuns?.id === messageChatId && message.kind === 'assistant') {
     const index = activityRuns.list.findIndex(run => run.id === message.id);
-    const {id, roleId, roleName, at, status, errorCode, workflowAttemptId, kind} = message;
-    const run = {id, roleId, roleName, at, status, errorCode, workflowAttemptId, kind};
+    const {id, roleId, roleName, at, status, errorCode, workflowAttemptId, workflowRunId, goalTask, kind} = message;
+    const run = {id, roleId, roleName, at, status, errorCode, workflowAttemptId, workflowRunId, goalTask, kind};
     if (index < 0) activityRuns.list.push(run);
     else activityRuns.list[index] = run;
   }
+  if (message.taskOutputOnly) {
+    if (chat()?.id===messageChatId && toolMode==='activity' && activityMode==='log' && !$('tools-panel').hidden) renderActivity();
+    return;
+  }
+  const previous = conversation.lastMessage;
+  conversation.updatedAt = updatedAt;
+  conversation.lastMessage = lastMessage;
   if (historyView?.id === messageChatId) {
     historyView.request?.pending.set(message.id, {message, atEnd});
     applyMessage(historyView, message, atEnd);

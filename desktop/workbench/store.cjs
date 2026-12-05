@@ -52,7 +52,7 @@ function searchChatMessages(chats, query, offset, includeChat = false) {
   for (const chat of chats) {
     for (let position = chat.messages.length - 1; position >= 0; position--) {
       const message = chat.messages[position];
-      if (message.workflowInstruction) continue;
+      if (message.workflowInstruction || message.taskOutputOnly) continue;
       const value = messageText(message);
       const index = value.toLowerCase().indexOf(needle);
       if (index < 0) continue;
@@ -141,8 +141,11 @@ class Store {
       return {
         ...metadata,
         ...(scheduledTasks?.length ? {scheduledTasks:scheduledTasks.map(require('./scheduled-tasks.cjs').view)} : {}),
-        ...(workflowRuns?{workflowRuns:workflowRuns.map(({baseSnapshot,sourceSnapshots,visits,activeSources,attempts,...run})=>
-          ({...run,attempts:attempts.slice(-1)}))}:{}),
+        ...(workflowRuns?{workflowRuns:workflowRuns.map(flow=>{
+          if (flow.type==='goal') return require('./goal-workflow.cjs').summary(flow);
+          const {baseSnapshot,sourceSnapshots,visits,activeSources,attempts,...run}=flow;
+          return {...run,attempts:attempts.slice(-1)};
+        })}:{}),
         historyVersion: this.database.historyVersion(chat.id),
         nativeSessions: nativeSessions && Object.fromEntries(Object.entries(nativeSessions).map(([id, {seen, ...record}]) => [id, record])),
         lastMessage: messagePreview(messages.findLast(message => !message.moderatorTask&&!message.workflowInstruction)),
@@ -177,7 +180,7 @@ class Store {
     chat.draft = draft;
   }
   messagePage(chatId, { before, after, around } = {}) {
-    const messages = this.get('chats', chatId).messages.filter(message=>!message.workflowInstruction);
+    const messages = this.get('chats', chatId).messages.filter(message=>!message.workflowInstruction&&!message.taskOutputOnly);
     const limit = 40;
     const last = Math.max(0, messages.length - limit);
     const anchor = before ?? after ?? around;
@@ -198,7 +201,7 @@ class Store {
     const needle = String(query).trim().slice(0, 300).toLowerCase();
     if (!needle) return [];
     return this.state.chats.filter(chat => chat.projectId === projectId &&
-      chat.messages.some(message => !message.workflowInstruction&&messageText(message).toLowerCase().includes(needle))).map(chat => chat.id);
+      chat.messages.some(message => !message.workflowInstruction&&!message.taskOutputOnly&&messageText(message).toLowerCase().includes(needle))).map(chat => chat.id);
   }
   searchMessages(chatId, query, offset = 0) {
     return searchChatMessages([this.get('chats', chatId)], query, offset);
@@ -257,9 +260,9 @@ class Store {
     if ((['codex','claude'].includes(value.engine) || isVendor(value.engine)) && !allowedPermissions.includes(permission)) throw new Error('Choose a supported agent permission mode.');
     const avatarId = value.avatarId === undefined ? (previous.avatarId || '') : value.avatarId;
     if (typeof avatarId !== 'string' || (avatarId && !/^(?:[a-f0-9]{32}|preset-[a-z0-9-]{1,40})$/.test(avatarId))) throw new Error('Choose a valid local avatar.');
-    const next = { ...previous, name: text(value.name, 60), description: text(value.description), avatar: Math.max(0, Math.min(2, Number(value.avatar) || 0)), persona: text(value.persona, 30000), examples: text(value.examples, 30000), engine: value.engine, provider: value.provider, locationId: location.id, model: text(value.model), effort: text(value.effort, 20), executable, baseUrl: text(value.baseUrl, 2000), permission: value.engine === 'codex' ? permission : 'acceptEdits' };
+    const next = { ...previous, name: text(value.name, 60), description: text(value.description), avatar: Math.max(0, Math.min(2, Number(value.avatar) || 0)), persona: text(value.persona, 30000), examples: text(value.examples, 30000), engine: value.engine, provider: value.provider, locationId: location.id, model: text(value.model), effort: text(value.effort, 32), executable, baseUrl: text(value.baseUrl, 2000), permission: value.engine === 'codex' ? permission : 'acceptEdits' };
     if(value.engine==='claude'||isVendor(value.engine))next.permission=permission;
-    if(['kimi','cursor','custom-acp','zcode'].includes(value.engine))next.effort='';
+    if(['cursor','zcode'].includes(value.engine))next.effort='';
     if(value.engine==='zcode')next.model='';
     if (value.engine === 'custom-acp') {
       if (!executable) throw new Error('请输入 ACP 启动命令或可执行文件路径。');
@@ -417,7 +420,7 @@ class Store {
   }
   message(chatId, value) {
     const chat = this.get('chats', chatId); const message = { id: id(), at: Date.now(), ...value };
-    chat.messages.push(message); chat.updatedAt = message.at; this.save(); return message;
+    chat.messages.push(message); if (!message.taskOutputOnly) chat.updatedAt = message.at; this.save(); return message;
   }
   saveChatRole(chatId, roleId, value) {
     const chat = this.get('chats', chatId);

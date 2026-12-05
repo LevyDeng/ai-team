@@ -72,7 +72,7 @@
       element.querySelector('.graph-card-meta').textContent = (node.id===entry?'起点 · ':'') +
         (node.kind==='loop'?'最多 '+node.rounds+' 轮 · '+node.body.nodes.length+' 个节点':
           node.kind==='context'?(chats.find(chat=>chat.id===node.sourceChatId)?.name||'待选择来源群聊'):
-            (roles.find(role=>role.id===node.roleId)?.name || '待选择角色')+
+            (node.roleMode==='auto'?'自动选人':roles.find(role=>role.id===node.roleId)?.name || '待选择角色')+
               (node.backupRoleIds?.length?' · 替补 '+node.backupRoleIds.length+' 位':''));
       node.exits.forEach((exit,i)=>{
         const caption = element.querySelector('.graph-port-'+(i+1));
@@ -171,20 +171,26 @@
       if (!node) { inspector.textContent = '请选择一个节点。'; return; }
       const eligible = roles.filter(role=>!node.localOnly || role.local);
       const backups = node.backupRoleIds || [];
+      const automatic = structured && node.roleMode === 'auto';
+      const primary = automatic ? '' : node.roleId;
       const roleOptions = (selected, choices) =>
         (selected && !choices.some(role=>role.id===selected)?option(selected,'原角色当前不可用',selected):'')+
         choices.map(role=>option(role.id,role.name+' · '+role.location,selected)).join('');
-      const nextBackup = eligible.find(role=>role.id!==node.roleId && !backups.includes(role.id));
+      const nextBackup = eligible.find(role=>role.id!==primary && !backups.includes(role.id));
       const backupFields = `<div class="graph-inspector-actions"><strong>替补角色</strong>
         <button type="button" data-add-backup ${!nextBackup||backups.length>=99?'disabled':''}>添加替补</button></div>
         ${backups.map((id,index)=>`<div class="graph-backup-row"><label>第 ${index+1} 顺位<select data-backup-role="${index}">
-          ${roleOptions(id,eligible.filter(role=>role.id===id || role.id!==node.roleId && !backups.includes(role.id)))}</select></label>
+          ${roleOptions(id,eligible.filter(role=>role.id===id || role.id!==primary && !backups.includes(role.id)))}</select></label>
           <div class="graph-backup-actions"><button type="button" data-backup-up="${index}" aria-label="上移第 ${index+1} 顺位替补" ${index===0?'disabled':''}>↑</button>
           <button type="button" data-backup-down="${index}" aria-label="下移第 ${index+1} 顺位替补" ${index===backups.length-1?'disabled':''}>↓</button>
           <button type="button" data-remove-backup="${index}" aria-label="移除第 ${index+1} 顺位替补">移除</button></div></div>`).join('')}`;
       const roleFields = `
         <label class="graph-checkbox"><input data-field="localOnly" type="checkbox" ${node.localOnly?'checked':''}>仅使用本机角色</label>
-        <label>执行角色<select data-field="roleId">${option('','请选择角色',node.roleId)}${roleOptions(node.roleId,eligible.filter(role=>!backups.includes(role.id)))}</select></label>
+        ${structured?`<label>选人方式<select data-field="roleMode">${option('ordered','指定执行角色',automatic?'auto':'ordered')}${option('auto','自动选人',automatic?'auto':'ordered')}</select></label>`:''}
+        ${automatic?`<label>场景<input data-field="domain" maxlength="40" value="${esc(node.domain)}"></label>
+        <label>职责<input data-field="duty" maxlength="40" value="${esc(node.duty)}"></label>
+        <p class="hint">先按角色优先级选人，未匹配时由指定的主持人选人。添加替补后，按这里的顺序接手。</p>`:
+        `<label>执行角色<select data-field="roleId">${option('','请选择角色',node.roleId)}${roleOptions(node.roleId,eligible.filter(role=>!backups.includes(role.id)))}</select></label>`}
         ${backupFields}
         <label>任务提示词与验收标准<textarea data-field="instruction" rows="4" maxlength="4000">${esc(node.instruction)}</textarea></label>
         ${structured?'':`<label>最多执行次数（含首次）<input data-field="limit" type="number" min="1" max="50" value="${esc(node.limit)}"></label>`}`;
@@ -225,6 +231,10 @@
             showNode();
           }
           if (name==='roleId') showNode();
+          if (name==='roleMode') {
+            if (node.roleMode==='ordered' && backups.includes(node.roleId)) node.roleId='';
+            showNode();
+          }
           if (name==='mode') {
             if (node.mode==='until') node.exits.push({label:'轮次用尽',to:''});
             else node.exits.splice(1);

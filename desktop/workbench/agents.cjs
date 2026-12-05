@@ -54,12 +54,20 @@ function findExecutable(role) {
     }
   }
   const names = process.platform === 'win32' ? [role.engine + '.exe', role.engine + '.cmd'] : [role.engine];
-  for (const directory of (process.env.PATH || '').split(path.delimiter)) for (const name of names) {
-    const file = path.join(directory, name); if (fs.existsSync(file)) return file;
+  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+    for (const name of names) {
+      const file = path.join(directory, name);
+      if (!fs.existsSync(file)) continue;
+      if (name === 'opencode.cmd') {
+        const entry = vendors.packageBin(path.resolve(directory, 'node_modules', 'opencode-ai'));
+        if (entry && /\.exe$/i.test(entry)) return entry;
+      }
+      return file;
+    }
   }
   throw new Error('Agent CLI not found. Install it or choose its executable in role settings.');
 }
-function argumentsFor(role,session) {
+function argumentsFor(role,session,openCodeFlags) {
   if(vendors.usesAcp(role.engine))return vendors.args(role);
   if (role.engine === 'codex') {
     const permission = role.permission || 'workspace-write';
@@ -89,7 +97,11 @@ function argumentsFor(role,session) {
   }
   const args = ['run', '--standalone', '--format', 'json'];
   if(session?.resumed)args.push('--session',session.id);
-  if (role.model) args.push('--model', role.model);
+  if (role.model && role.effort && role.engine === 'opencode') {
+    if (openCodeFlags && !openCodeFlags.includes('--standalone')) args.splice(1, 1);
+    if (openCodeFlags?.includes('--variant')) args.push('--model', role.model, '--variant', role.effort);
+    else args.push('--model', role.model.replace(/#[^#]+$/, '') + '#' + role.effort);
+  } else if (role.model) args.push('--model', role.model);
   return args;
 }
 const invitations = require('./agent-invitations.cjs');
@@ -172,7 +184,8 @@ class Agents {
     if (role.provider !== 'native') {
       // The CLI only calls the local bridge. Explicit loopback exclusions work with Windows proxy discovery.
       if (env.NO_PROXY === '*') env.NO_PROXY = env.no_proxy = 'localhost,127.0.0.1,::1';
-      const settings = { ...defaults[role.provider], ...(role.baseUrl ? { baseUrl: role.baseUrl } : {}), model: role.model, id: role.provider };
+      const settings = { ...defaults[role.provider], ...(role.baseUrl ? { baseUrl: role.baseUrl } : {}),
+        model: role.model, effort: role.effort, id: role.provider };
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
       const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key) throw new Error('Save an API key for this role first.');
       if(nativeSession)fs.mkdirSync(nativeSession.runtime,{recursive:true});
@@ -226,12 +239,23 @@ class Agents {
   async run(chatId, role, project, signal, summary = false, context = {}) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
     const detached = moderation?.kind === 'workflow-plan' && chatId === null;
-    if (['workflow-route','workflow-plan'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
+    const goalTask = moderation?.diagnosticKind === 'goal-brief' ? 'brief' : moderation?.goalPhase;
+    if (['workflow-route','workflow-plan','workflow-goal-decision'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
     const location = this.store.get('locations', role.locationId);
     const directory = project.directories.find(d => d.locationId === location.id);
     if (!directory) throw new Error(formatMissingProjectDirectories(project, [role], () => location.name || location.id));
     let nativeSession;
-    if(!moderation&&!summary&&!context.workflowContextRunId){let executable='';if(location.type==='local')try{executable=findExecutable(role);}catch{}nativeSession=require('./native-sessions.cjs').plan({store:this.store,chatId,role,project,location,directory,executable,desktopHome:usesDesktopLogin(role)?this.desktopHome():'',env:location.type==='local'?this.environment(role):{},apiKey:role.provider!=='native'?this.vault.get('api:'+role.id)||'':'',relayReplies:context.relayReplies});}
+    if (!moderation&&!summary) {
+      const runId=context.workflowContextRunId;
+      const goalRun=runId&&this.store.get('chats',chatId).workflowRuns?.find(run=>run.id===runId&&run.type==='goal');
+      if(!runId||goalRun){
+        let executable='';if(location.type==='local')try{executable=findExecutable(role);}catch{}
+        nativeSession=require('./native-sessions.cjs').plan({store:this.store,chatId,role,project,location,directory,executable,
+          desktopHome:usesDesktopLogin(role)?this.desktopHome():'',env:location.type==='local'?this.environment(role):{},
+          apiKey:role.provider!=='native'?this.vault.get('api:'+role.id)||'':'',relayReplies:context.relayReplies,
+          goalRun,historyContext:context});
+      }
+    }
     const makeTransfer = () => {
       if (moderation) return { prompt: moderation.prompt, history: moderation.history };
       const base = { ...this.store.get('chats', chatId), ...context };
@@ -242,15 +266,29 @@ class Agents {
     };
     let transfer=makeTransfer(),prompt=transfer.prompt;
     const jobId = crypto.randomUUID(); const runHome = path.join(this.store.directory, 'jobs', jobId); fs.mkdirSync(runHome, { recursive: true });
-    const diagnostics=role.engine==='codex'&&!detached?require('./codex-diagnostics.cjs').create(this.store.directory,{traceId:jobId,chatId,roleId:role.id,provider:role.provider||'native',model:role.model,effort:role.effort,locationType:location.type,callKind:moderation?'moderator':summary?'summary':'chat'}):undefined;
+    const diagnostics=role.engine==='codex'&&(!detached||moderation?.diagnosticKind)?require('./codex-diagnostics.cjs').create(this.store.directory,
+      {traceId:jobId,chatId,goalRunId:moderation?.goalRunId,roleId:role.id,provider:role.provider||'native',model:role.model,effort:role.effort,
+        locationType:location.type,callKind:moderation?.diagnosticKind||(moderation?'moderator':summary?'summary':'chat')}):undefined;
+    let goalStage;
+    const reportGoalProgress=phase=>{
+      if (!moderation?.diagnosticKind||phase===goalStage) return;
+      goalStage=phase;
+      diagnostics?.progress(phase);
+    };
+    reportGoalProgress('preparing');
     const fields = { kind: 'assistant', roleId: role.id, roleName: role.name, model: role.model, effort: role.effort,permission:role.permission||'workspace-write', locationId: role.locationId, text: '', status: 'running' };
+    if (moderation) fields.moderatorTask=moderation.kind;
+    if (goalTask) Object.assign(fields,{goalTask,taskOutputOnly:true,workflowRunId:moderation.goalRunId});
     if (context.replyMessageId) fields.id = context.replyMessageId;
     if (context.workflowContextRunId) Object.assign(fields, {workflowRunId:context.workflowContextRunId,
       workflowTitle:context.workflowTitle, workflowPath:context.workflowPath, workflowAttemptId:context.workflowAttemptId});
     const message = detached ? fields : this.store.message(chatId, fields);
     if(context.workflowAttemptId){message.workflowAttemptId=context.workflowAttemptId;message.workflowSubmitted=false;}
-    const submitted=()=>{if(context.workflowAttemptId)message.workflowSubmitted=true;nativeSession?.submit();};
-    if(moderation)message.moderatorTask=moderation.kind;
+    const submitted=()=>{
+      if(context.workflowAttemptId)message.workflowSubmitted=true;
+      if(role.engine!=='codex') reportGoalProgress('waiting');
+      nativeSession?.submit();
+    };
     if(nativeSession)message.nativeSession=nativeSession.info();
     if(diagnostics)message.diagnostics={traceId:jobId,metadataOnly:true};
     if(transfer.metadata)message.contextTransfer=transfer.metadata;
@@ -282,7 +320,21 @@ class Agents {
     const consume = chunk => {
       buffer += decoder.write(chunk);
       if (buffer.length > 8 * 1024 * 1024) { state.error = 'Agent output event exceeds the size limit.'; transport?.cancel(); return; }
-      for (;;) { const index = buffer.indexOf('\n'); if (index < 0) break; const line = buffer.slice(0, index); buffer = buffer.slice(index + 1); try { const event=JSON.parse(line);diagnostics?.event(event);parseEvent(role.engine,event,state,update);if(expectedSessionId&&state.nativeSessionId&&state.nativeSessionId!==expectedSessionId){const error=new Error('The agent resumed a different native session.');error.code='NATIVE_SESSION_MISMATCH';throw error;}if(nativeSession&&state.nativeSessionId&&message.agentSessionId!==state.nativeSessionId){nativeSession.identify(state.nativeSessionId);message.agentSessionId=state.nativeSessionId;message.nativeSession=nativeSession.info();} } catch(error){if(error.code==='NATIVE_SESSION_MISMATCH'){state.error=error.message;message.errorCode=error.code;transport?.cancel();}} }
+      for (;;) {
+        const index = buffer.indexOf('\n');
+        if (index < 0) break;
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        try {
+          const event=JSON.parse(line);
+          diagnostics?.event(event);
+          parseEvent(role.engine,event,state,update);
+          if (event.type==='turn.started') reportGoalProgress('waiting');
+          if (state.completed && ['turn.completed','result'].includes(event.type)) reportGoalProgress('finishing');
+          if(expectedSessionId&&state.nativeSessionId&&state.nativeSessionId!==expectedSessionId){const error=new Error('The agent resumed a different native session.');error.code='NATIVE_SESSION_MISMATCH';throw error;}
+          if(nativeSession&&state.nativeSessionId&&message.agentSessionId!==state.nativeSessionId){nativeSession.identify(state.nativeSessionId);message.agentSessionId=state.nativeSessionId;message.nativeSession=nativeSession.info();}
+        } catch(error){if(error.code==='NATIVE_SESSION_MISMATCH'){state.error=error.message;message.errorCode=error.code;transport?.cancel();}}
+      }
     };
     let activeCustomClient, cancelTimer;
     const cancel = () => {
@@ -322,6 +374,7 @@ class Agents {
       signal.throwIfAborted();
       submitted();
       await client.prompt(prompt, context.workflowAttemptId ? { workflowSignal: signal } : undefined);
+      if(state.completed) reportGoalProgress('finishing');
     };
     const input = role.engine === 'claude' ? JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } }) + '\n' : prompt;
     try {
@@ -336,10 +389,14 @@ class Agents {
         for (const [name,value] of Object.entries(prepared.env)) if (name.startsWith('RELAY_MCP_') && value) secrets.push(value);
         if (signal.aborted) throw new Error('Cancelled before the agent started.');
         const cliVersion=diagnostics?require('./codex-diagnostics.cjs').version(prepared.executable):'unknown';
+        const openCodeFlags = role.engine === 'opencode' && role.model && role.effort
+          ? (await require('node:util').promisify(execFile)(prepared.executable, ['run', '--help'],
+            { cwd: directory.path, env: prepared.env, windowsHide: true, timeout: 5000, signal })).stdout
+          : undefined;
         const runLocal=async({input:recoveryInput,session:launchSession=nativeSession}={})=>{
         buffer='';errors='';decoder=new StringDecoder('utf8');stderrDecoder=new StringDecoder('utf8');expectedSessionId=launchSession?.resumed?launchSession.id:'';
         diagnostics?.begin({sessionId:launchSession?.id,resumed:launchSession?.resumed,compression:launchSession?.disableRequestCompression||launchSession?.record?.disableRequestCompression?'disabled_by_override':'cli_default',appPromptBytes:Buffer.byteLength(recoveryInput===undefined?prompt:recoveryInput),cliVersion});let attemptError,observedExitCode=null;
-        const args = role.engine === 'zcode' ? zcode.taskArgs(role,launchSession,prompt) : argumentsFor(role,launchSession);
+        const args = role.engine === 'zcode' ? zcode.taskArgs(role,launchSession,prompt) : argumentsFor(role,launchSession,openCodeFlags);
         // Isolated profiles have no saved Windows sandbox selection; otherwise exec can fall back to read-only.
         if (process.platform === 'win32' && role.engine === 'codex' && (role.permission || 'workspace-write') === 'workspace-write') args.unshift('-c', 'features.prefer_mxc=true', '-c', 'windows.sandbox="unelevated"');
         if (role.engine === 'codex') args.unshift(...prepared.extra); else args.push(...prepared.extra);
@@ -348,6 +405,7 @@ class Agents {
         if (/\.cmd$/i.test(command)) throw new Error('Select the native .exe agent binary; command shims are not executed by this adapter.');
         const launch = vendors.isVendor(role.engine)?vendors.launch(command,args,{...prepared.env,...custom.env}):{command,args,env:prepared.env};
         const child = spawn(launch.command, launch.args, { cwd: directory.path, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        reportGoalProgress('starting');
         if(context.workflowAttemptId&&role.engine==='opencode'&&child.pid)message.workflowSubmitted=true;
         let treeStop;
         shutdownConfirmed=!child.pid;child.once('exit',()=>{if(!treeStop)shutdownConfirmed=true;});
@@ -398,6 +456,7 @@ class Agents {
         if (role.provider !== 'native') throw new Error('Remote API-provider adapters are not enabled. Use a local role or a native remote agent.');
         const remote = await waitForRemotePreparation(() => this.locations.runner(location.id, directory.path), signal);
         if (signal.aborted) throw new Error('Cancelled before the agent started.');
+        reportGoalProgress('starting');
         const remoteAcp = vendors.supportsRemote(role.engine, location);
         if (location.managed && !remoteAcp) {
           const memory = Number((await waitForRemotePreparation(

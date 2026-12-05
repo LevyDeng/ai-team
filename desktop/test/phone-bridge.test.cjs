@@ -130,6 +130,12 @@ function createTestBridge(t, extra = {}) {
       withSender: false,
       fn: (a = 'defA', b = 'defB', c = 'defC') => ({ a, b, c }),
     }],
+    ['workflow-group-goal-start', {withSender:false,fn:(chatId,input)=>{
+      calls.push({method:'workflow-group-goal-start',chatId,input});return 'goal-run';
+    }}],
+    ['workflow-group-goal-accept', {withSender:false,fn:(chatId,runId)=>{
+      calls.push({method:'workflow-group-goal-accept',chatId,runId});return {runId,acceptedAt:123};
+    }}],
     ['workbench-quit', {
       withSender: false,
       fn: () => ({ quit: true }),
@@ -252,6 +258,17 @@ test('PhoneBridge pairing, undefined RPC arg restoration, method guards, and Web
     body: JSON.stringify({ method: 'echo-args', args: ['x', null, 'z'], undefinedIndexes: [1] }),
   }).then(r => r.json());
   assert.deepEqual(midUndef.result, { a: 'x', b: 'defB', c: 'z' });
+
+  const goalInput = {requestId:crypto.randomUUID(),goal:'Improve the fixture',leaderId:'lead',criteria:['One observable condition'],maxRounds:2};
+  const goalRpc = (method,args) => fetch(`${base}/api/rpc`, {
+    method:'POST',headers:authHeaders,body:JSON.stringify({method,args}),
+  }).then(r=>r.json());
+  assert.equal((await goalRpc('workflow-group-goal-start',['chat-1',goalInput])).result,'goal-run');
+  assert.deepEqual((await goalRpc('workflow-group-goal-accept',['chat-1','goal-run'])).result,{runId:'goal-run',acceptedAt:123});
+  assert.deepEqual(calls.slice(-2),[
+    {method:'workflow-group-goal-start',chatId:'chat-1',input:goalInput},
+    {method:'workflow-group-goal-accept',chatId:'chat-1',runId:'goal-run'},
+  ]);
 
   // Blocked admin method & sensitive method guard
   const blocked = await drain(await fetch(`${base}/api/rpc`, {
