@@ -28,6 +28,23 @@ const backgroundContinuation = [
   'Wait for any further required validation to finish before reporting the result. Respond in the user language and use the same final response format as the original workflow step.',
 ].join(' ');
 
+const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
+
+function applyAntigravityUsage(state, turns) {
+  const reported = turns.filter(usage => tokenCount(usage?.inputTokens) && tokenCount(usage.outputTokens));
+  if (!reported.length) return;
+  const inputTokens = reported.reduce((sum, usage) => sum + usage.inputTokens, 0);
+  const outputTokens = reported.reduce((sum, usage) => sum + usage.outputTokens, 0);
+  state.reportedTokens = {inputTokens, outputTokens, partial:reported.length !== turns.length};
+  if (!inputTokens || reported.length !== turns.length || !reported.every(usage =>
+    tokenCount(usage.cachedReadTokens) && usage.cachedReadTokens <= usage.inputTokens)) return;
+  state.cacheUsage = {
+    inputTokens, outputTokens,
+    cachedInputTokens:reported.reduce((sum, usage) => sum + usage.cachedReadTokens, 0),
+    cacheCreationTokens:reported.reduce((sum, usage) => sum + (tokenCount(usage.cachedWriteTokens) ? usage.cachedWriteTokens : 0), 0),
+  };
+}
+
 class AcpClient {
   constructor(child, state, update, role) {
     Object.assign(this,{child,state,update,role});this.pending=new Map();this.nextId=1;this.buffer='';this.decoder=new StringDecoder('utf8');
@@ -348,6 +365,7 @@ class AcpClient {
     let start=this.state.text.length;
     try{
       let result=await this.promptTurn(text);
+      const turns = [result.usage];
       let continuations=0;
       while(result.stopReason==='end_turn' && (this.backgroundAtTurnEnd || this.backgroundCommands?.size)){
         this.state.activity='Waiting for background commands';
@@ -369,10 +387,12 @@ class AcpClient {
         start=this.state.text.length;
         this.update();
         result=await this.promptTurn(backgroundContinuation);
+        turns.push(result.usage);
       }
       if(continuations && (result.stopReason!=='end_turn' || !this.state.text.slice(start).trim())){
         throw new Error('后台命令已结束，但 Antigravity 未返回验收结果。请查看任务输出后继续。');
       }
+      if (this.role.engine === 'antigravity') applyAntigravityUsage(this.state, turns);
       this.state.completed=true;
       this.update();
       return result;

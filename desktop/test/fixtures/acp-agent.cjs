@@ -44,7 +44,8 @@ input.on('line',line=>{
         return send({id:message.id,error:{code:-32603,message:'Background validation started before exit or in another session'}});
       }
       notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Verified background results\nWORKFLOW: DONE'}});
-      return send({id:message.id,result:{stopReason:'end_turn'}});
+      return send({id:message.id,result:{stopReason:'end_turn',
+        usage:{inputTokens:800,outputTokens:30,cachedReadTokens:0,cachedWriteTokens:40}}});
     }
     if(text.includes('ASYNC_COMMAND_FIXTURE')){
       backgroundRemaining=2;
@@ -54,7 +55,8 @@ input.on('line',line=>{
       commandUpdate('server','in_progress', {title:'Development server',rawInput:{RunPersistent:true}});
       commandUpdate('daemon','in_progress', {title:'Daemon',rawInput:{IsDaemon:true}});
       notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Still building'}});
-      send({id:message.id,result:{stopReason:'end_turn'}});
+      const usage={inputTokens:1200,outputTokens:40,...(!text.includes('OMIT_CACHE')&&{cachedReadTokens:750})};
+      send({id:message.id,result:{stopReason:'end_turn',usage}});
       if(!text.includes('NEVER_EXIT')){
         for(const [id, delay] of [['build',30],['tests',300]])setTimeout(()=>{
           backgroundRemaining--;

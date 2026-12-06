@@ -226,6 +226,14 @@ test('Antigravity workflow waits for every finite background command and verifie
   assert.equal(result.text,'Still building\n\nVerified background results\nWORKFLOW: DONE');
   assert.ok(activities.includes('Waiting for background commands'));
 });
+test('Antigravity accumulates cache readings from the prompt and background continuation',async t=>{
+  const {acp,state}=client(t);
+  acp.role.engine='antigravity';
+  await acp.initialize();
+  await acp.session(process.cwd(),{});
+  await acp.prompt('ASYNC_COMMAND_FIXTURE',{workflowSignal:AbortSignal.timeout(5000)});
+  assert.deepEqual(state.cacheUsage,{inputTokens:2000,cachedInputTokens:750,cacheCreationTokens:40,outputTokens:70});
+});
 test('Antigravity workflow can be stopped while waiting for background commands', {timeout:10000}, async t=>{
   const directory=fixture(t);
   const store=new Store(directory,directory);
@@ -249,9 +257,11 @@ test('Antigravity chat ends on the first response even while a command is active
   acp.role.engine='antigravity';
   await acp.initialize();
   await acp.session(process.cwd(),{});
-  await acp.prompt('ASYNC_COMMAND_FIXTURE NEVER_EXIT');
+  await acp.prompt('ASYNC_COMMAND_FIXTURE NEVER_EXIT OMIT_CACHE');
   assert.equal(state.text,'Still building');
   assert(state.completed);
+  assert.deepEqual(state.reportedTokens,{inputTokens:1200,outputTokens:40,partial:false});
+  assert.equal(state.cacheUsage,undefined);
   assert.equal(state.activity,undefined);
 });
 test('Antigravity reports missing command exit results at the background wait deadline', async t=>{
