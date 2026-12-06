@@ -232,7 +232,7 @@ test('Antigravity accumulates cache readings from the prompt and background cont
   await acp.initialize();
   await acp.session(process.cwd(),{});
   await acp.prompt('ASYNC_COMMAND_FIXTURE',{workflowSignal:AbortSignal.timeout(5000)});
-  assert.deepEqual(state.cacheUsage,{inputTokens:2000,cachedInputTokens:750,cacheCreationTokens:40,outputTokens:70});
+  assert.deepEqual(state.cacheUsage,{inputTokens:4500,cachedInputTokens:2500,cacheCreationTokens:40,outputTokens:70});
 });
 test('Antigravity workflow can be stopped while waiting for background commands', {timeout:10000}, async t=>{
   const directory=fixture(t);

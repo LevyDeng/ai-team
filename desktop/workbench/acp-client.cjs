@@ -31,16 +31,18 @@ const backgroundContinuation = [
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
 
 function applyAntigravityUsage(state, turns) {
+  delete state.reportedTokens;
+  delete state.cacheUsage;
   const reported = turns.filter(usage => tokenCount(usage?.inputTokens) && tokenCount(usage.outputTokens));
   if (!reported.length) return;
-  const inputTokens = reported.reduce((sum, usage) => sum + usage.inputTokens, 0);
+  // Antigravity ACP reports uncached input and cache reads separately.
+  const cachedInputTokens = reported.reduce((sum, usage) => sum + (tokenCount(usage.cachedReadTokens) ? usage.cachedReadTokens : 0), 0);
+  const inputTokens = reported.reduce((sum, usage) => sum + usage.inputTokens, cachedInputTokens);
   const outputTokens = reported.reduce((sum, usage) => sum + usage.outputTokens, 0);
   state.reportedTokens = {inputTokens, outputTokens, partial:reported.length !== turns.length};
-  if (!inputTokens || reported.length !== turns.length || !reported.every(usage =>
-    tokenCount(usage.cachedReadTokens) && usage.cachedReadTokens <= usage.inputTokens)) return;
+  if (!inputTokens || reported.length !== turns.length || !reported.every(usage => tokenCount(usage.cachedReadTokens))) return;
   state.cacheUsage = {
-    inputTokens, outputTokens,
-    cachedInputTokens:reported.reduce((sum, usage) => sum + usage.cachedReadTokens, 0),
+    inputTokens, outputTokens, cachedInputTokens,
     cacheCreationTokens:reported.reduce((sum, usage) => sum + (tokenCount(usage.cachedWriteTokens) ? usage.cachedWriteTokens : 0), 0),
   };
 }

@@ -55,7 +55,7 @@ input.on('line',line=>{
       commandUpdate('server','in_progress', {title:'Development server',rawInput:{RunPersistent:true}});
       commandUpdate('daemon','in_progress', {title:'Daemon',rawInput:{IsDaemon:true}});
       notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Still building'}});
-      const usage={inputTokens:1200,outputTokens:40,...(!text.includes('OMIT_CACHE')&&{cachedReadTokens:750})};
+      const usage={inputTokens:1200,outputTokens:40,...(!text.includes('OMIT_CACHE')&&{cachedReadTokens:2500})};
       send({id:message.id,result:{stopReason:'end_turn',usage}});
       if(!text.includes('NEVER_EXIT')){
         for(const [id, delay] of [['build',30],['tests',300]])setTimeout(()=>{
