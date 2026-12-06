@@ -816,7 +816,7 @@ body.mobile-force-landscape #input {
   }
 
   /* Messages compact & readable */
-  #messages {
+  #messages, .workflow-chat-messages {
     padding: 14px 12px 12px;
   }
   .message {

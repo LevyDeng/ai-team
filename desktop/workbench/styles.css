@@ -12,8 +12,21 @@
 #chat-banner:has(> .workflow-banner-actions) { flex-wrap:wrap; }
 #chat-banner .workflow-banner-status { min-width:0;overflow-wrap:anywhere; }
 #chat-banner > p.workflow-banner-status { flex-basis:100%; }
-.workflow-records { display:grid;gap:10px; }
-.workflow-records pre { white-space:pre-wrap;overflow-wrap:anywhere; }
+.workflow-chat-open > #chat-view { display:none; }
+#workflow-records { min-width:0;min-height:0;flex:1;display:flex;flex-direction:column; }
+#workflow-records .chat-header { min-height:0;flex-wrap:wrap; }
+#workflow-records .chat-header > .workflow-chat-back { display:inline-flex;flex:none; }
+#workflow-records .heading { flex:1;min-width:0;overflow-wrap:anywhere; }
+.workflow-chat-actions,.workflow-background-sources { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.workflow-chat-messages { flex:1;min-height:0;overflow:auto;padding:32px 27px 22px;overscroll-behavior:contain;scrollbar-gutter:stable; }
+.workflow-chat-messages > button { display:block;margin:0 auto 22px; }
+.workflow-chat-messages > p { text-align:center; }
+.workflow-chat-instruction { max-width:800px;margin:0 0 22px;padding:0 0 0 18px;border-left:2px solid var(--line);color:var(--muted);font-size:13px; }
+.workflow-chat-instruction .markdown-body { margin-top:8px;color:var(--ink); }
+.workflow-chat-composer .composer-footer { justify-content:flex-end; }
+.workflow-chat-composer [data-run-reason] { margin-bottom:8px;white-space:pre-wrap; }
+#workflow-background,.workflow-message-detail { display:grid;gap:12px; }
+.workflow-message-detail pre { white-space:pre-wrap;overflow-wrap:anywhere; }
 #chat-banner .workflow-banner-actions { display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:inherit;margin-inline-start:auto;max-width:100%; }
 #chat-banner .workflow-banner-actions > button { margin-left:0;white-space:nowrap; }
 .input-queue>summary { cursor:pointer;color:var(--accent-ink);font-size:13px; }

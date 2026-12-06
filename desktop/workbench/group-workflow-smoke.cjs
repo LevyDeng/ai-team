@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {historyFor} = require('./conversations.cjs');
 const {prepare} = require('./chat-context.cjs');
@@ -163,8 +165,15 @@ async function run({store,services,fixture,js,window}) {
   await eventually(()=>js(`Boolean($('view-running-workflow'))`));
   assert.equal(await js(`document.querySelector('#messages').textContent.includes('Receiver evidence 1')`),false);
   await js(`$('view-running-workflow').click()`);
-  await eventually(()=>js(`$('workflow-records')?.textContent.includes('Receiver evidence 1')`));
+  await eventually(()=>js(`Array.from(document.querySelectorAll('#workflow-records .message.assistant .message-bubble')).some(element=>element.textContent.includes('Receiver evidence 1'))`));
+  assert.equal(await js(`getComputedStyle($('chat-view')).display`),'none');
+  assert.equal(await js(`$('dialog').open`),false);
+  fs.writeFileSync(path.join(store.directory,'workflow-chat.png'),(await window.webContents.capturePage()).toPNG());
+  await js(`$('workflow-records').querySelector('[data-run-message-details]').click()`);
+  await eventually(()=>js(`Boolean($('workflow-message-detail'))&&$('dialog').open`));
   await js(`$('dialog').close()`);
+  await js(`$('workflow-records').querySelector('.workflow-chat-back').click()`);
+  assert.equal(await js(`getComputedStyle($('chat-view')).display`),'flex');
   await eventually(()=>js(`Boolean($('force-stop'))`));
   const bannerButtons=await js(`(() => {
     const banner=$('chat-banner');
@@ -401,8 +410,10 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
     const {promise,resolve}=Promise.withResolvers();
     calls.push({round:context.workflowPath.at(-1).round, signal, release:resolve});
     await promise;
-    return store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,status:'complete',
+    const message=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,status:'complete',
       text:'Reviewed batch.',workflowAttemptId:context.workflowAttemptId,workflowRunId:context.workflowContextRunId});
+    services.agents.emit({chatId:id,message});
+    return message;
   };
   await open({id:chat.id,projectId:chat.projectId});
   await invoke('group-start',chat.id,definition.id,'Verify both batches');
@@ -419,8 +430,17 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   assert.equal(flow.attempts[0].status,'complete');
   assert.equal(calls.length,1);
   assert.equal(flow.publishedAt,undefined);
-  await invoke('group-resume',chat.id,flow.id);
+  await js(`$('view-running-workflow').click()`);
+  await eventually(()=>js(`$('workflow-records')?.querySelector('form:not([hidden]) textarea')?.value===''`));
+  await js(`{
+    const form=$('workflow-records').querySelector('form');
+    form.querySelector('textarea').value='Keep the second batch scoped.';
+    form.requestSubmit();
+  }`);
   await eventually(()=>calls.length===2);
+  const guidance=chat.messages.find(message=>message.text==='Keep the second batch scoped.');
+  assert.equal(guidance.workflowRunId,flow.id);
+  await eventually(()=>js(`[...$('workflow-records').querySelectorAll('.message.user .message-bubble')].some(bubble=>bubble.textContent.includes('Keep the second batch scoped.'))`));
   assert.deepEqual(calls.map(call=>call.round),[1,2]);
   await invoke('group-stop',chat.id,flow.id,'after-node');
   calls[1].release();
@@ -428,6 +448,17 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   assert.equal(flow.status,'complete');
   assert.equal(flow.stopAfterNode,undefined);
   assert.equal(chat.messages.filter(message=>message.workflowResult).length,1);
+  await eventually(()=>js(`$('workflow-records')?.querySelector('[data-run-subtitle]').textContent.includes('已完成')`));
+  for (let index=0;index<25;index++) {
+    const message=store.message(chat.id,{kind:'assistant',roleId:role.id,roleName:role.name,status:'complete',
+      text:'Paging fixture '+index,workflowRunId:flow.id});
+    services.agents.emit({chatId:chat.id,message});
+  }
+  await eventually(()=>js(`$('workflow-records').textContent.includes('Paging fixture 24')&&!$('workflow-records').querySelector('[data-run-more]').hidden`));
+  assert.equal(await js(`$('workflow-records').textContent.includes('Paging fixture 0')`),false);
+  await js(`$('workflow-records').querySelector('[data-run-more]').click()`);
+  await eventually(()=>js(`$('workflow-records').textContent.includes('Paging fixture 0')`));
+  assert.equal((await invoke('group-records',chat.id,flow.id,{timeline:true})).records.length,24);
 }
 
 async function batchSmoke({store,services,fixture,js,invoke,open}) {

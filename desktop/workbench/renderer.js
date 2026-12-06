@@ -351,6 +351,7 @@ function renderList() {
   renderUpdateBadges();
 }
 function showPage(next) {
+  closeWorkflowRecords();
   saveDraftNow(); roleModelPicker?.destroy(); roleModelPicker = undefined; page = next; query = '';
   cliUpdatesView = claudeUpdateView = undefined;
   refreshPriorityView = undefined;
@@ -425,6 +426,7 @@ function refreshMessagePage() {
   }
 }
 function activateChat({ targetMessageId } = {}) {
+  closeWorkflowRecords();
   skillCommands.close();
   $('workflow-status')?.remove();
   const c = chat(); const has = Boolean(c); $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
@@ -558,7 +560,7 @@ function renderMessages() {
       element._key = key;
       const body = element.querySelector('.message-bubble');
       if (m.kind === 'user') {body.replaceChildren();if(m.text){const text=document.createElement('div');text.className='user-message-text';text.textContent=m.text;body.append(text);}if(m.attachments?.length){const files=document.createElement('div');files.className='message-attachments';attachmentCards(files,m.attachments,{projectId:c.projectId});body.append(files);}}
-      else if (m.text) window.relayMarkdown.render(body, m.text, { copy: text => api.copy(text), openLink: value => api.open(value, c.projectId), openPath: value => openPathReference(value, c.projectId, {chatId:c.id,messageId:m.id}), inspectPath: value => openPathReference(value, c.projectId, {chatId:c.id,messageId:m.id,inspect:true}), error: e => toast(uiError(e)) });
+      else if (m.text) renderChatMarkdown(body,m.text,c,m.id);
       else body.textContent = m.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE' ? '尚未接通 WorkBuddy 桌面账号，本次未收到回复。' : m.errorCode === 'CODEX_MODEL_REQUIRED' ? '请先选择本对话使用的模型。' : m.errorCode === 'CODEX_DESKTOP_LOGIN_REQUIRED' ? '请先在桌面版 Codex 中登录，再重新发送。' : m.errorCode === 'CODEX_LOGIN_REQUIRED' ? '需要登录此角色后才能开始任务。' : m.status === 'running' ? '正在思考…' : '没有收到回复内容。';
       const statusLabels={running:m.geminiWeb?'待录入回复':'生成中',complete:'',failed:'失败',interrupted:'已中断',cancelled:'已暂停',submitting:'等待 CLI 接收',unconfirmed:'提交未确认'};
       element.querySelector('.message-state').textContent = m.status==='running'
@@ -760,7 +762,7 @@ function renderModeratorMessage(list,c,m){
   element.querySelector('.moderator-note').textContent=[m.moderatorFallback?'本次未采用新摘要，已保留原始历史并继续角色回复。':'',note||(result?.kind==='compact'?'原始记录保留，最新提问和近期消息未压缩。':result?.reason||''),details].filter(Boolean).join('\n');
   const memory=element.querySelector('.moderator-memory');memory.hidden=!result?.summary;memory.querySelector('pre').textContent=result?.summary||'';
 }
-function markReadAtBottom() { const c = chat(); if (page === 'projects' && c?.unread && historyView?.id === c.id && historyView.revision !== undefined && !historyView.newer && !$('dialog').open && $('messages').scrollHeight - $('messages').scrollTop - $('messages').clientHeight < 50 && document.hasFocus()) { c.unread = false; api.read(c.id).catch(() => {}); renderList(); renderProjectNotifications(); } }
+function markReadAtBottom() { const c = chat(); if (!workflowRecordView && page === 'projects' && c?.unread && historyView?.id === c.id && historyView.revision !== undefined && !historyView.newer && !$('dialog').open && $('messages').scrollHeight - $('messages').scrollTop - $('messages').clientHeight < 50 && document.hasFocus()) { c.unread = false; api.read(c.id).catch(() => {}); renderList(); renderProjectNotifications(); } }
 let chatSearchTimer;
 const currentChatSearch = { channel: 'chat-search', version: 0, offset: 0 };
 const otherChatsSearch = { channel: 'other-chats-search', version: 0, offset: 0 };
@@ -902,6 +904,10 @@ $('history-newer').onclick = () => action(() => loadMessagePage({ after: history
 $('history-latest').onclick = () => action(() => loadMessagePage(undefined, { navigate: true }));
 document.addEventListener('keydown', event => {
   if (page !== 'projects' || !state || !chat() || document.querySelector('dialog[open]')) return;
+  if (workflowRecordView) {
+    if (event.key==='Escape') {event.preventDefault();closeWorkflowRecords(true);}
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     openChatSearch();
@@ -2722,118 +2728,317 @@ function answerWorkflowRun(c,run) {
   },'继续运行');
 }
 
-async function openWorkflowRecords(c,run) {
-  const page=await invokeWorkflow('group-records',c.id,run.id);
-  if (chat()?.id!==c.id) return;
-  const waiting=['needs_check','paused','unavailable'].includes(run.status);
-  dialog(`<h2>${esc(page.title)} · 运行记录</h2><div id="workflow-records" class="workflow-records">
-    <p>${esc(workflowStatuses[page.status]||'')} · <span data-run-count>${page.total}</span> 条记录</p>
-    ${page.reason?`<p>${esc(page.reason)}</p>`:''}
-    <details><summary>启动时的任务与上文</summary><pre>${esc(page.assignment||'这次历史运行没有可用的启动交接记录。')}</pre>
-    <button type="button" data-run-background="startup">查看启动时的原始消息</button>
-    ${page.sources.map(source=>`<button type="button" data-run-background="${esc(source.id)}">查看来源 · ${esc(source.name||'本群快照')}</button>`).join('')}
-    <div data-run-background-results></div></details>
-    <div class="tool-actions"><button type="button" data-run-refresh>刷新记录</button>
-    ${run.type==='goal'?'<button type="button" data-run-goal>查看验收证据</button>':''}
-    ${waiting?'<button type="button" data-run-answer>处理待确认事项</button>':''}</div>
-    <p class="hint" data-run-updated hidden>有新的运行记录，可刷新查看。</p><div data-run-rows></div>
-    <button type="button" data-run-more hidden>加载更多记录</button></div>`,()=>true,'关闭');
-  const root=$('workflow-records'), view={chatId:c.id,runId:run.id,root};
-  workflowRecordView=view;
-  const rows=root.querySelector('[data-run-rows]'), more=root.querySelector('[data-run-more]');
-  const current=()=>workflowRecordView===view&&root.isConnected&&$('dialog').open&&chat()?.id===c.id;
-  let generation=0;
-  function append(data) {
-    root.querySelector('[data-run-count]').textContent=data.total;
-    for (const record of data.records) {
-      const detail=document.createElement('details'), heading=document.createElement('summary');
-      const path=record.workflowPath?.map(part=>part.title+(part.round?' · 第 '+part.round+' 轮':'')).join(' / ');
-      const label=record.workflowInstruction?'节点指令':record.workflowResult?'交付报告':record.kind==='user'?'用户补充':record.roleName||'执行记录';
-      heading.textContent=[label,path,(workflowStatuses[record.status]||''),record.preview].filter(Boolean).join(' · ');
-      detail.append(heading);
-      detail.ontoggle=()=>{if(detail.open&&detail.childElementCount===1)action(async()=>{
-        const result=await invokeWorkflow('group-records',c.id,run.id,{messageId:record.id});
-        if(!current()||!detail.isConnected||detail.childElementCount>1)return;
-        const message=result.message;
-        const content=document.createElement('div');
-        const session=message.nativeSession?.id;
-        const location=locationOf(message.locationId)?.name;
-        content.innerHTML=`${session||location?`<p class="hint">${esc([location,session&&'原生会话 '+session].filter(Boolean).join(' · '))}</p>`:''}
-          <pre>${esc([message.text,message.note].filter(Boolean).join('\n'))}</pre>`;
-        if (message.attachments?.length) attachmentCards(content,message.attachments,{projectId:c.projectId});
-        if (message.kind==='assistant') {
-          const images=document.createElement('div');images.className='message-images';content.append(images);
-          window.deskMessageImages.render(images,message,{chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),
-            preview:file=>previewReplyImage(c,message,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:message.id}),
-            copy:text=>api.copy(text),copyImage:replyImageCopy(c,message),error:error=>toast(uiError(error)),layout:()=>false});
-        }
-        const paths=window.relayPaths?.links(message.text||'').filter(link=>link.kind==='local')||[];
-        for(const path of [...new Set(paths.map(item=>item.value))]) {
-          const link=document.createElement('button');link.type='button';link.className='quiet';link.textContent=path;
-          link.onclick=()=>action(()=>openPathReference(path,c.projectId,{chatId:c.id,messageId:message.id}));content.append(link);
-        }
-        for(const [label,value] of [['实际输入',result.inputs.length&&JSON.stringify(result.inputs,null,2)],
-          ['工具活动',result.activities.length&&JSON.stringify(result.activities,null,2)],['任务日志',result.terminal]]) {
-          if(value)content.insertAdjacentHTML('beforeend',`<details><summary>${label}</summary><pre>${esc(value)}</pre></details>`);
-        }
-        if(message.nativeSession?.id&&['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(message.errorCode)) {
-          const reset=document.createElement('button');reset.type='button';reset.textContent='重新建立本次运行的会话';
-          reset.onclick=()=>action(async()=>{
-            await invokeWorkflow('group-session-reset',c.id,run.id,message.id,message.nativeSession.id);
-            reset.disabled=true;toast('已清除这次运行的角色绑定。继续运行时会建立新会话。');
-          });
-          content.append(reset);
-        }
-        detail.append(content);
-      });};
-      rows.append(detail);
-    }
-    more.hidden=data.nextOffset===null;
-    more.onclick=()=>action(async()=>{
-      const request=generation;more.disabled=true;
-      try {const next=await invokeWorkflow('group-records',c.id,run.id,{offset:data.nextOffset});if(current()&&request===generation)append(next);}
-      finally {more.disabled=false;}
-    });
-  }
-  append(page);
-  root.querySelector('[data-run-refresh]').onclick=()=>action(async()=>{
-    const request=++generation;
-    const fresh=await invokeWorkflow('group-records',c.id,run.id);
-    if(current()&&request===generation){rows.replaceChildren();append(fresh);root.querySelector('[data-run-updated]').hidden=true;}
+function renderChatMarkdown(body, text, c, messageId) {
+  window.relayMarkdown.render(body, text, {
+    copy: text => api.copy(text),
+    openLink: value => api.open(value,c.projectId),
+    openPath: value => openPathReference(value,c.projectId,{chatId:c.id,messageId}),
+    inspectPath: value => openPathReference(value,c.projectId,{chatId:c.id,messageId,inspect:true}),
+    error: error => toast(uiError(error)),
   });
-  root.querySelector('[data-run-answer]')?.addEventListener('click',()=>action(()=>{
-    const fresh=chat()?.workflowRuns?.find(item=>item.id===run.id);
-    if (!fresh||!['needs_check','paused','unavailable'].includes(fresh.status)) throw new Error('这次运行的状态已变化，请刷新记录。');
-    $('dialog').close();return answerWorkflowRun(c,fresh);
-  }));
-  root.querySelector('[data-run-goal]')?.addEventListener('click',()=>action(()=>{$('dialog').close();return openTools('workflow',run.id);}));
-  for(const button of root.querySelectorAll('[data-run-background]')) {
+}
+
+function closeWorkflowRecords(restoreFocus=false) {
+  const view=workflowRecordView;
+  if (!view) return;
+  workflowRecordView=undefined;
+  clearTimeout(view.refreshTimer);
+  view.root.querySelectorAll('.message-images').forEach(element=>window.deskMessageImages.remove(element));
+  view.root.remove();
+  $('main').classList.remove('workflow-chat-open');
+  if (restoreFocus) {
+    $('messages').scrollTop=view.parentScrollTop;
+    if (view.opener?.isConnected) view.opener.focus({preventScroll:true});
+  }
+}
+
+function openWorkflowBackground(view) {
+  const {page:record,c,runId}=view;
+  dialog('<h2>任务与上文</h2><div id="workflow-background"><div data-run-assignment></div>'+
+    '<div class="workflow-background-sources">'+(record.hasStartup?'<button type="button" data-run-source="startup">启动时的原始消息</button>':'')+
+    record.sources.map(source=>'<button type="button" data-run-source="'+esc(source.id)+'">'+esc(source.name||'群聊快照')+'</button>').join('')+
+    '</div><div data-run-background-results></div></div>',()=>true,'关闭');
+  const root=$('workflow-background'), box=root.querySelector('[data-run-background-results]');
+  const assignment=root.querySelector('[data-run-assignment]');
+  for (const [label,text] of [['本次任务',record.goal],['验收条件',record.criteria],['交接说明',record.handoffNote]]) {
+    if (!text) continue;
+    const title=document.createElement('h3'), body=document.createElement('div');
+    title.textContent=label;
+    renderChatMarkdown(body,text,c);
+    assignment.append(title,body);
+  }
+  if (!assignment.hasChildNodes()) assignment.textContent='这次运行没有单独填写任务或交接说明。';
+  let version=0;
+  for (const button of root.querySelectorAll('[data-run-source]')) {
     button.onclick=()=>action(async()=>{
-      const box=root.querySelector('[data-run-background-results]'), backgroundId=button.dataset.runBackground;
-      const token=Symbol();box.requestToken=token;box.replaceChildren();
-      const appendBackground=async offset=>{
-        const payload=await invokeWorkflow('group-records',c.id,run.id,{backgroundId,offset});
-        if(!current()||box.requestToken!==token)return;
-        for(const record of payload.records) {
-          const item=document.createElement('details'), heading=document.createElement('summary');
-          heading.textContent=(record.kind==='user'?'用户':record.roleName||'角色')+' · '+record.preview;item.append(heading);
-          item.ontoggle=()=>{if(item.open&&item.childElementCount===1)action(async()=>{
-            const data=await invokeWorkflow('group-records',c.id,run.id,{backgroundId,messageId:record.id});
-            if(!current()||!item.isConnected||item.childElementCount>1)return;
-            const body=document.createElement('pre');body.textContent=data.message.text;item.append(body);
+      const request=++version, backgroundId=button.dataset.runSource;
+      box.replaceChildren();
+      const current=()=>view.current()&&root.isConnected&&request===version;
+      async function append(offset) {
+        const payload=await invokeWorkflow('group-records',c.id,runId,{backgroundId,offset});
+        if (!current()) return;
+        if (!payload.records.length) box.textContent='没有背景消息。';
+        for (const record of payload.records) {
+          const details=document.createElement('details'), summary=document.createElement('summary');
+          summary.textContent=(record.kind==='user'?'我':record.roleName||'角色')+' · '+record.preview;
+          details.append(summary);
+          details.ontoggle=()=>{if(details.open&&details.childElementCount===1)action(async()=>{
+            const {message}=await invokeWorkflow('group-records',c.id,runId,{backgroundId,messageId:record.id});
+            if (!current()||details.childElementCount>1) return;
+            const body=document.createElement('div');
+            renderChatMarkdown(body,message.text||'',c);
+            details.append(body);
           });};
-          box.append(item);
+          box.append(details);
         }
-        if(payload.nextOffset!==null) {
-          const next=document.createElement('button');next.type='button';next.textContent='加载更多背景消息';
-          next.onclick=()=>action(async()=>{next.disabled=true;try{await appendBackground(payload.nextOffset);next.remove();}finally{next.disabled=false;}});
-          box.append(next);
-        }
-      };
-      await appendBackground(0);
+        if (payload.nextOffset===null) return;
+        const more=document.createElement('button');
+        more.type='button';more.textContent='加载更早记录';
+        more.onclick=()=>action(async()=>{
+          more.disabled=true;
+          try {await append(payload.nextOffset);more.remove();}
+          finally {more.disabled=false;}
+        });
+        box.append(more);
+      }
+      await append(0);
     });
   }
 }
+
+async function openWorkflowMessageDetails(view,id) {
+  const {c,runId}=view;
+  const {message,inputs,activities,terminal}=await invokeWorkflow('group-records',c.id,runId,{messageId:id});
+  if (!view.current()) return;
+  dialog('<h2>运行消息详情</h2><div id="workflow-message-detail" class="workflow-message-detail"></div>',()=>true,'关闭');
+  const root=$('workflow-message-detail');
+  const metadata=[locationOf(message.locationId)?.name,message.nativeSession?.id&&'原生会话 '+message.nativeSession.id].filter(Boolean);
+  if (metadata.length) root.insertAdjacentHTML('beforeend','<p class="hint">'+esc(metadata.join(' · '))+'</p>');
+  const body=document.createElement('div');
+  renderChatMarkdown(body, [message.text,message.note].filter(Boolean).join('\n\n'),c,id);
+  root.append(body);
+  for (const [label,value] of [['实际输入',inputs.length&&JSON.stringify(inputs,null,2)],
+    ['工具活动',activities.length&&JSON.stringify(activities,null,2)],['任务日志',terminal]]) {
+    if (value) root.insertAdjacentHTML('beforeend','<details><summary>'+label+'</summary><pre>'+esc(value)+'</pre></details>');
+  }
+  if (message.nativeSession?.id&&['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(message.errorCode)) {
+    const button=document.createElement('button');
+    button.type='button';button.textContent='重新建立本次运行的会话';
+    button.onclick=()=>action(async()=>{
+      if (!view.current()) return;
+      await invokeWorkflow('group-session-reset',c.id,runId,id,message.nativeSession.id);
+      button.disabled=true;
+      toast('继续运行时会建立新会话。');
+    });
+    root.append(button);
+  }
+}
+
+function renderWorkflowChatMessage(view, message) {
+  const {c,scroll}=view;
+  const article=document.createElement('article');
+  const user=message.kind==='user'&&!message.workflowInstruction;
+  const path=(message.workflowPath||[]).map(step=>step.title+(step.round?' · 第 '+step.round+' 轮':'')).join(' / ');
+  if (message.workflowInstruction) {
+    article.className='workflow-chat-instruction';
+    article.innerHTML='<details><summary>节点指令'+(path?' · '+esc(path):'')+'</summary><div class="markdown-body"></div></details>';
+    renderChatMarkdown(article.querySelector('.markdown-body'),message.text,c,message.id);
+    if (message.truncated) {
+      const more=document.createElement('button');
+      more.type='button';more.className='quiet';more.textContent='查看完整指令';
+      more.onclick=()=>action(()=>openWorkflowMessageDetails(view,message.id));
+      article.querySelector('details').append(more);
+    }
+    return article;
+  }
+  article.className='message '+(user?'user':'assistant');
+  const speaker=message.workflowResult?'交付报告':message.roleName||role(message.callerRoleId)?.name||
+    (message.kind==='skill'?message.skillName||'技能':'工作流');
+  const avatarMarkup=user?'<img class="user-icon" src="icons/user.svg" alt="我">':
+    message.roleId?avatar(role(message.roleId)):group();
+  article.innerHTML=avatarMarkup+'<div class="message-content">'+
+    (user?'':'<div class="message-meta"><b>'+esc(speaker)+'</b></div>')+
+    (path?'<p class="workflow-message-label hint">'+esc(path)+'</p>':'')+
+    '<div class="message-bubble"></div><div class="message-images" hidden></div>'+
+    (message.note?'<div class="message-note">'+esc(uiError(message.note))+'</div>':'')+
+    '<div class="message-footer"><time>'+new Date(message.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</time>'+
+    '<span class="message-state">'+esc(({running:'生成中',failed:'失败',cancelled:'已暂停',interrupted:'已中断'})[message.status]||'')+'</span>'+
+    '<button type="button" class="quiet" data-run-message-details>'+(message.truncated?'查看全文':'运行详情')+'</button>'+
+    '<button type="button" class="quiet" data-run-copy>复制全文</button></div></div>';
+  const body=article.querySelector('.message-bubble');
+  if (user) {
+    const text=document.createElement('div');
+    text.className='user-message-text';text.textContent=message.text;body.append(text);
+  } else if (message.text) {
+    const text=message.kind==='assistant'&&message.workflowAttemptId&&!message.truncated&&message.status==='complete'
+      ? message.text.replace(/\r?\n[ \t]*WORKFLOW: (?:EXIT \d+|BLOCKED|NEEDS_USER)\s*$/,'').trimEnd() : message.text;
+    renderChatMarkdown(body,text||message.text,c,message.id);
+  }
+  else body.textContent=message.status==='running'?'正在思考…':'没有收到回复内容。';
+  if (message.attachments?.length) {
+    const files=document.createElement('div');
+    files.className='message-attachments';
+    attachmentCards(files,message.attachments,{projectId:c.projectId});
+    body.append(files);
+  }
+  if (message.kind==='assistant') window.deskMessageImages.render(article.querySelector('.message-images'),message,{
+    chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),
+    preview:file=>previewReplyImage(c,message,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:message.id}),
+    copy:text=>api.copy(text),copyImage:replyImageCopy(c,message),error:error=>toast(uiError(error)),
+    layout:follow=>{
+      if (!view.current()) return false;
+      if (follow==='before') return scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
+      if (follow) scroll.scrollTop=scroll.scrollHeight;
+    },
+  });
+  article.querySelector('[data-run-message-details]').onclick=()=>action(()=>openWorkflowMessageDetails(view,message.id));
+  article.querySelector('[data-run-copy]').onclick=()=>action(async()=>{
+    const full=message.truncated?(await invokeWorkflow('group-records',c.id,view.runId,{messageId:message.id})).message:message;
+    await api.copy(window.deskAttachments.messageText(full));
+    toast('已复制整条消息');
+  });
+  return article;
+}
+
+function openWorkflowRecords(c,run) {
+  closeWorkflowRecords();
+  const root=document.createElement('section');
+  root.id='workflow-records';
+  root.setAttribute('aria-labelledby','workflow-chat-title');
+  root.innerHTML='<header class="chat-header"><button type="button" class="icon-button workflow-chat-back" aria-label="返回原群聊" title="返回原群聊"><img src="icons/chevron-left.svg" alt=""></button>'+
+    group()+'<div class="heading"><h1 id="workflow-chat-title">'+esc(run.title)+'</h1><p data-run-subtitle></p></div>'+
+    '<div class="workflow-chat-actions"><button type="button" class="quiet" data-run-background>任务与上文</button>'+
+    '<button type="button" class="quiet" data-run-goal>查看验收证据</button></div></header>'+
+    '<div class="workflow-chat-messages" role="log" aria-live="off"><button type="button" class="quiet" data-run-more hidden>更早消息</button>'+
+    '<div data-run-rows></div><p class="hint" data-run-empty>正在加载运行消息…</p></div>'+
+    '<form class="composer workflow-chat-composer" hidden><p class="hint" data-run-reason></p>'+
+    '<div class="composer-input"><textarea maxlength="16000" aria-label="本次运行的补充说明" placeholder="补充给本次运行（可选）"></textarea></div>'+
+    '<div class="composer-footer"><button type="button" data-run-resolve>处理待确认事项</button>'+
+    '<button type="submit" class="primary" data-run-resume>继续运行</button></div></form>';
+  const scroll=root.querySelector('.workflow-chat-messages'), rows=root.querySelector('[data-run-rows]');
+  const more=root.querySelector('[data-run-more]'), empty=root.querySelector('[data-run-empty]');
+  const background=root.querySelector('[data-run-background]'), goal=root.querySelector('[data-run-goal]');
+  const form=root.querySelector('form'), input=form.querySelector('textarea'), resume=form.querySelector('[data-run-resume]');
+  const resolve=form.querySelector('[data-run-resolve]');
+  const view={c,chatId:c.id,runId:run.id,root,scroll,opener:document.activeElement,parentScrollTop:$('messages').scrollTop};
+  view.current=()=>workflowRecordView===view&&chat()?.id===c.id&&page==='projects';
+  workflowRecordView=view;
+  $('main').append(root);
+  $('main').classList.add('workflow-chat-open');
+  const back=root.querySelector('.workflow-chat-back');
+  back.onclick=()=>closeWorkflowRecords(true);
+  back.focus();
+  background.disabled=true;
+  background.onclick=()=>openWorkflowBackground(view);
+  goal.hidden=run.type!=='goal';
+  goal.onclick=()=>action(()=>openTools('workflow',run.id));
+  const latestRun=()=>chat()?.workflowRuns?.find(item=>item.id===run.id);
+  const waiting=()=>['paused','needs_check','unavailable'].includes(latestRun()?.status);
+  view.syncRun=()=>{
+    const fresh=latestRun()||run, busy=state.running[c.id];
+    const currentJob=busy?.workflowRunId===run.id?busy:undefined;
+    const status=run.type==='goal'?goalRunStatus(fresh,busy):currentJob?.stopping?'正在停止…':
+      currentJob?.stopAfterNode&&fresh.status==='running'?waitingForNode:workflowStatuses[fresh.status];
+    const subtitle=root.querySelector('[data-run-subtitle]');
+    const nextSubtitle=[c.name,'运行记录',status].filter(Boolean).join(' · ');
+    if (subtitle.textContent!==nextSubtitle) {
+      subtitle.textContent=nextSubtitle;
+      view.refresh?.();
+    }
+    const actions=waiting();
+    form.hidden=!actions;
+    form.querySelector('[data-run-reason]').textContent=fresh.blocker?.question||fresh.reason||'可以补充说明后继续本次运行。';
+    const needsDialog=fresh.type==='goal'||fresh.stopUnconfirmed;
+    form.querySelector('.composer-input').hidden=Boolean(needsDialog);
+    resolve.hidden=!needsDialog;
+    resume.hidden=Boolean(needsDialog);
+    resume.disabled=Boolean(busy)||view.submitting===true;
+    resolve.disabled=Boolean(busy);
+  };
+  view.syncRun();
+  resolve.onclick=()=>action(()=>{if(view.current()&&waiting())return answerWorkflowRun(c,latestRun());});
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if (!view.current()||!waiting()||resume.disabled||resume.hidden) return;
+    action(async()=>{
+      view.submitting=true;
+      view.syncRun();
+      try {
+        await invokeWorkflow('group-resume',c.id,run.id,input.value);
+        input.value='';
+        view.refresh();
+      } finally {view.submitting=false;if(view.current())view.syncRun();}
+    });
+  };
+
+  const entries=new Map();
+  let request=0, older=null;
+  function upsert(message, earlier) {
+    const old=entries.get(message.id), key=JSON.stringify(message);
+    if (old?.key===key) return;
+    const element=renderWorkflowChatMessage(view,message);
+    if (old) {
+      window.deskMessageImages.remove(old.element.querySelector('.message-images'));
+      old.element.replaceWith(element);
+    } else if (earlier) earlier.append(element);
+    else rows.append(element);
+    entries.set(message.id,{key,element});
+  }
+  async function loadLatest() {
+    const version=++request;
+    try {
+      const data=await invokeWorkflow('group-records',c.id,run.id,{timeline:true});
+      if (!view.current()||version!==request) return;
+      const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
+      if (!data.records.some(message=>entries.has(message.id))) {
+        for (const {element} of entries.values()) window.deskMessageImages.remove(element.querySelector('.message-images'));
+        rows.replaceChildren();
+        entries.clear();
+        older=data.older;
+      }
+      view.page=data;
+      data.records.forEach(message=>upsert(message));
+      background.disabled=false;
+      more.hidden=older===null;
+      empty.hidden=entries.size>0;
+      empty.textContent='这次运行还没有消息。';
+      view.syncRun();
+      if (follow) scroll.scrollTop=scroll.scrollHeight;
+    } catch (error) {
+      if (!view.current()||version!==request) return;
+      if (entries.size) throw error;
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='quiet';retry.textContent='重新加载';
+      retry.onclick=()=>action(loadLatest);
+      empty.replaceChildren(document.createTextNode(uiError(error)+' '),retry);
+    }
+  }
+  more.onclick=()=>action(async()=>{
+    const before=older;
+    if (!before) return;
+    more.disabled=true;
+    try {
+      const data=await invokeWorkflow('group-records',c.id,run.id,{timeline:true,before});
+      if (!view.current()||older!==before) return;
+      const previousHeight=scroll.scrollHeight;
+      const earlier=document.createDocumentFragment();
+      data.records.forEach(message=>upsert(message,earlier));
+      rows.prepend(earlier);
+      older=data.older;
+      more.hidden=older===null;
+      scroll.scrollTop+=scroll.scrollHeight-previousHeight;
+    } finally {more.disabled=false;}
+  });
+  view.refresh=()=>{
+    if (!view.current()||view.refreshTimer!==undefined) return;
+    view.refreshTimer=setTimeout(()=>{
+      view.refreshTimer=undefined;
+      if (view.current()) action(loadLatest);
+    },160);
+  };
+  return loadLatest();
+}
+
 
 async function openWorkflowProposal(c,message) {
   const proposal=message.workflowProposal;
@@ -3773,6 +3978,7 @@ api.on('state', value => {
     renderProjectOptions();
     if (previousChat !== chatId || historyView?.id !== chat()?.id) activateChat();
     else { renderMessages(); renderAttachments(); }
+    workflowRecordView?.syncRun();
   }
   renderWorkbenchFooter();
   renderProjectNotifications();
@@ -3780,11 +3986,10 @@ api.on('state', value => {
 api.on('message', ({ chatId: messageChatId, message, updatedAt, lastMessage, atEnd, workflowRecordChanged }) => {
   const conversation = state?.chats.find(item => item.id === messageChatId);
   if (!conversation) return;
-  if (workflowRecordChanged) {
-    const view=workflowRecordView;
-    if(view?.runId===workflowRecordChanged&&view.chatId===messageChatId&&view.root.isConnected) view.root.querySelector('[data-run-updated]').hidden=false;
-    return;
-  }
+  const view=workflowRecordView;
+  if (view?.chatId===messageChatId&&view.runId===(workflowRecordChanged||message?.workflowRunId)) view.refresh();
+  if (workflowRecordChanged) return;
+  if (message.kind==='assistant' && message.roleId && message.status!=='running') usageCenter?.update();
   if (activityRuns?.id === messageChatId && message.kind === 'assistant') {
     const index = activityRuns.list.findIndex(run => run.id === message.id);
     const {id, roleId, roleName, at, status, errorCode, workflowAttemptId, workflowRunId, goalTask, kind} = message;

@@ -816,7 +816,7 @@ function groupWorkflowRun(id, runId) {
   return {chat,flow};
 }
 
-handle('workflow-group-records',(id,runId,{offset=0,messageId,backgroundId}={})=>{
+handle('workflow-group-records',(id,runId,{offset=0,messageId,backgroundId,timeline=false,before}={})=>{
   const chat=store.get('chats',id), flow=chat.workflowRuns?.find(run=>run.id===runId);
   if (!flow) throw new Error('找不到这次工作流运行，请重新选择。');
   if (backgroundId!==undefined) {
@@ -843,10 +843,22 @@ handle('workflow-group-records',(id,runId,{offset=0,messageId,backgroundId}={})=
   }
   if (!Number.isSafeInteger(offset)||offset<0||offset>rows.length) throw new Error('运行记录页码无效。');
   const {bounded}=require('./workflow-batches.cjs');
-  return {title:flow.title,status:flow.status,reason:flow.blocker?.question||flow.reason,goal:flow.goal,handoffNote:flow.handoffNote,
-    assignment:offset===0?groupWorkflows.brief(flow):undefined,
+  const metadata={title:flow.title,status:flow.status,reason:flow.blocker?.question||flow.reason,goal:flow.goal,handoffNote:flow.handoffNote,
+    assignment:!timeline&&offset===0?groupWorkflows.brief(flow):undefined,
     sources:(flow.activeSources||[]).map(source=>({id:source,name:flow.sourceSnapshots?.[source]?.name,at:flow.sourceSnapshots?.[source]?.at})),
-    total:rows.length,nextOffset:offset+30<rows.length?offset+30:null,
+    total:rows.length};
+  if (timeline) {
+    const end=before===undefined?rows.length:rows.findIndex(message=>message.id===before);
+    if (end<0) throw new Error('这页运行记录已变化，请重新打开。');
+    const start=Math.max(0,end-24);
+    const criteria=Array.isArray(flow.criteria)?flow.criteria.map(item=>item.text).join('\n'):flow.criteria;
+    return {...metadata,criteria,hasStartup:Boolean(flow.baseSnapshot),older:start?rows[start].id:null,records:rows.slice(start,end).map(message=>{
+      const record=messageView(message);
+      const text=bounded(record.text||'',12000,'…');
+      return {...record,text,truncated:text!==(record.text||'')};
+    })};
+  }
+  return {...metadata,nextOffset:offset+30<rows.length?offset+30:null,
     records:rows.slice(offset,offset+30).map(({id,at,kind,roleName,locationId,status,text,note,workflowPath,workflowBatchKeys,workflowAttemptId,workflowInstruction,workflowResult})=>
       ({id,at,kind,roleName,locationId,status,workflowPath,workflowBatchKeys,workflowAttemptId,workflowInstruction,workflowResult,
         preview:bounded(text||note||'',500,'…')}))};
