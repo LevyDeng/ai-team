@@ -459,12 +459,25 @@ async function batchSmoke({store,services,fixture,js,invoke,open}) {
   const counted=structuredClone(template);
   counted.title='Counted template';
   counted.itemPlan={total:3,batchSize:5,manifest:'effects.json',ids:['fx1','fx2','fx3']};
-  Object.assign(counted.nodes[0],{firstItem:1,lastItem:3,rounds:1});
+  Object.assign(counted.nodes[0],{firstItem:1,lastItem:3});
+  delete counted.nodes[0].rounds;
   const countedTemplate=await invoke('template-save',counted);
+  assert.equal(countedTemplate.nodes[0].rounds,1);
   await eventually(()=>js(`Array.from($('group-workflow-template').options).some(option=>option.value===${JSON.stringify(countedTemplate.id)})`));
   await js(`{const picker=$('group-workflow-template');picker.value=${JSON.stringify(countedTemplate.id)};
     picker.dispatchEvent(new Event('change'));$('group-workflow-load').click();}`);
   assert.match(await js(`document.querySelector('#group-workflow-board .graph-toolbar').textContent`),/3.*effects\.json/);
+  assert.match(await js(`document.querySelector('[data-item-range-summary]').textContent`),/1–3.*分 1 批/);
+  assert.equal(await js(`document.querySelector('[data-item-batch-size]').closest('details').open`),false);
+  assert.equal(await js(`document.querySelector('[data-field="rounds"]')===null`),true);
+  await js(`{
+    const batchSize=document.querySelector('[data-item-batch-size]');
+    batchSize.closest('details').open=true;
+    batchSize.value='2';batchSize.dispatchEvent(new Event('input'));
+  }`);
+  assert.match(await js(`document.querySelector('[data-item-range-summary]').textContent`),/分 2 批/);
+  assert.match(await js(`document.querySelector('#group-workflow-board .graph-toolbar').textContent`),/每批最多 2 项/);
+  await js(`{const batchSize=document.querySelector('[data-item-batch-size]');batchSize.value='5';batchSize.dispatchEvent(new Event('input'));}`);
   assert.equal(await js(`document.querySelector('[data-field="lastItem"]').valueAsNumber`),3);
   assert.equal(await js(`document.querySelector('[data-item-batch-size]').checkValidity()`),true);
   await js(`$('group-workflow-save').click()`);
@@ -492,6 +505,23 @@ async function batchSmoke({store,services,fixture,js,invoke,open}) {
   assert.equal(run.status,'complete');
   assert.equal(reviews,2);
   assert.deepEqual(run.attempts[0].itemAssignment,run.attempts[1].itemAssignment);
+
+  const split=structuredClone(counted);
+  delete split.id;
+  split.title='Split production fixture';
+  split.itemPlan={total:100,batchSize:3};
+  split.nodes=[
+    {...split.nodes[0],firstItem:1,lastItem:36,exits:[{label:'Next range',to:'n2'}]},
+    {...split.nodes[0],id:'n2',firstItem:37,lastItem:100},
+  ];
+  const splitTemplate=await invoke('template-save',split);
+  assert.deepEqual(splitTemplate.nodes.map(node=>node.rounds),[12,22]);
+  await eventually(()=>js(`Array.from($('group-workflow-template').options).some(option=>option.value===${JSON.stringify(splitTemplate.id)})`));
+  await js(`{const picker=$('group-workflow-template');picker.value=${JSON.stringify(splitTemplate.id)};
+    picker.dispatchEvent(new Event('change'));$('group-workflow-load').click();}`);
+  assert.match(await js(`document.querySelector('#group-workflow-board .graph-toolbar').textContent`),/100 项.*每批最多 3 项/);
+  assert.match(await js(`document.querySelector('[data-item-range-summary]').textContent`),/第 1–36 项，共 36 项，分 12 批/);
+  assert.match(await js(`document.querySelector('#group-workflow-board .graph-canvas').textContent`),/第 37–100 项 · 22 批/);
 }
 
 async function goalSmoke({store,services,fixture,js,window,invoke,open}) {

@@ -39,7 +39,15 @@ function validate(graph, {field, position, exitsFor}, depth = 0, inBatch = false
     switch (node.kind) {
       case 'loop': {
         if (depth >= 3) throw new Error('循环最多可嵌套三层。');
-        if (!Number.isInteger(node.rounds) || node.rounds < 1 || node.rounds > 50) {
+        const batchSize = graph.itemPlan?.batchSize;
+        if (counted && (!Number.isSafeInteger(batchSize) || batchSize < 1)) {
+          throw new Error('每批最多处理的数量须为正整数。');
+        }
+        const rounds = counted ? Math.ceil((node.lastItem - node.firstItem + 1) / batchSize) : node.rounds;
+        if (counted && rounds > 50) {
+          throw new Error(`清单第 ${node.firstItem} 至 ${node.lastItem} 项需要分 ${rounds} 批，超过单个循环的 50 批上限。请增大每批数量或拆分循环。`);
+        }
+        if (!Number.isInteger(rounds) || rounds < 1 || rounds > 50) {
           throw new Error('循环轮次必须在 1 到 50 之间。');
         }
         if (!['fixed', 'until'].includes(node.mode) || base.exits.length !== (node.mode === 'fixed' ? 1 : 2)) {
@@ -47,7 +55,7 @@ function validate(graph, {field, position, exitsFor}, depth = 0, inBatch = false
         }
         const batch = batches.marked(node);
         const body = validate({...node.body, title:base.title}, {field, position, exitsFor}, depth + 1, inBatch || batch);
-        return {...base, kind:'loop', rounds:node.rounds, mode:node.mode, body,
+        return {...base, kind:'loop', rounds, mode:node.mode, body,
           ...(counted&&{firstItem:node.firstItem,lastItem:node.lastItem}),
           ...(batch && {iterationContext:'batch',...(node.batchBrief?.trim() && {batchBrief:node.batchBrief.trim()})})};
       }

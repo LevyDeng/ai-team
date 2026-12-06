@@ -1,4 +1,11 @@
-const authoring = 'For independently acceptable outputs, mark fixed outer production loops with iterationContext:"batch". Choose one complex item, 3–5 medium items or 10–15 light items per batch, reducing the size for costly review. Keep coupled edits together and honor explicit user choices. For known finite coverage add root itemPlan:{total,batchSize,manifest?,ids?}; manifest is the user-supplied reference and ids are ordered distinct strings. When only a count is known use one-based ordinals. Give each sequential fixed production loop firstItem and lastItem (one-based inclusive), covering the entire range. Set rounds to ceil(range length / batchSize), maximum 50. Example: 253 at five per batch needs 1–250 for 50 rounds and 251–253 for one round. Keep inner repair loops unmarked. Use an unresolved exit for exhausted rework. For an unknown-size manifest specify the source and completion condition, with an explicit unresolved exit if the scope cannot be finished.';
+const authoring = [
+  'For independently acceptable outputs, mark fixed outer production loops with iterationContext:"batch".',
+  'Choose the batch size when the user leaves it open: one complex item, 3–5 medium items or 10–15 light items per batch, reducing the size for costly review. Keep coupled edits together and honor explicit user choices.',
+  'For known finite coverage add root itemPlan:{total,batchSize,manifest?,ids?}. Set total to the number of items requested for this workflow. The manifest is the user-supplied reference, and ids are the selected items as ordered distinct strings.',
+  'When the user requests part of a larger source, keep the original selection in the task instructions and include the selected identifiers in ids when known. When only a count is known, use one-based ordinals.',
+  'Give each sequential fixed production loop firstItem and lastItem (one-based positions in this workflow plan, inclusive), covering all requested items. The workflow calculates rounds from the range and batch size, with at most 50 batches per loop. For example, 253 at five per batch needs ranges 1–250 and 251–253.',
+  'Keep inner repair loops unmarked. Use an unresolved exit for exhausted rework. For an unknown-size manifest specify the source and completion condition, with an explicit unresolved exit if the scope cannot be finished.',
+].join(' ');
 
 function validatePlan(plan, nodes, entry) {
   const segments=nodes.filter(node=>node.firstItem!==undefined);
@@ -12,8 +19,8 @@ function validatePlan(plan, nodes, entry) {
   segments.sort((a,b)=>a.firstItem-b.firstItem);
   let next=1;
   for (const segment of segments) {
-    if (segment.firstItem!==next || segment.lastItem>total || segment.rounds!==Math.ceil((segment.lastItem-segment.firstItem+1)/batchSize)) {
-      throw new Error(`请检查从第 ${next} 项开始的连续范围、每批数量和循环轮次。`);
+    if (segment.firstItem!==next || segment.lastItem>total) {
+      throw new Error(`请检查从第 ${next} 项开始的范围，确保清单中的每项都只分配一次。`);
     }
     for (let round=1;round<=segment.rounds;round++) {
       const first=segment.firstItem+(round-1)*batchSize, last=Math.min(segment.lastItem,first+batchSize-1);
