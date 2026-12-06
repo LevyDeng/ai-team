@@ -179,11 +179,14 @@ async function run({store,services,fixture,js,window}) {
   assert.equal(await js(`${runMessage}.querySelector('.message-reasoning pre').textContent`),'Fixture reasoning summary');
   await js(`${runMessage}.querySelector('.message-tools').open=true;${runMessage}.querySelector('.message-cache-usage').open=true`);
   await eventually(()=>js(`${runMessage}.querySelector('.message-tools li')?.textContent.includes('Inspect fixture evidence')`));
+  const requestRow=`${runMessage}.querySelector('.message-cache-usage li').textContent`;
+  assert.match(await js(requestRow),/\u8f93\u51fa \u672a\u63d0\u4f9b/);
   const cachedReceipt=b.messages.find(message=>message.text.startsWith('Receiver evidence 1'));
-  cachedReceipt.cacheUsage.cachedInputTokens=75;
-  cachedReceipt.cacheRequests[0].cachedInputTokens=75;
+  Object.assign(cachedReceipt.cacheUsage,{cachedInputTokens:75,outputTokens:1234});
+  Object.assign(cachedReceipt.cacheRequests[0],{cachedInputTokens:75,outputTokens:1234});
   services.agents.emit({chatId:b.id,message:cachedReceipt});
   await eventually(()=>js(`${runMessage}.querySelector('.message-cache-usage[open] summary')?.textContent.includes('75%')`));
+  assert.match(await js(requestRow),/\u8f93\u5165 100.*\u8f93\u51fa 1,234/);
   assert.equal(await js(`$('workflow-records').querySelectorAll('.message.assistant').length >= 2 && !$('workflow-records').querySelectorAll('.message.assistant')[1].querySelector('.message-cache-usage')`),true);
   assert.equal(await js(`getComputedStyle($('chat-view')).display`),'none');
   assert.equal(await js(`$('dialog').open`),false);

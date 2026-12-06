@@ -2036,7 +2036,14 @@ function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
     : count ? count+' 次请求 · 缓存命中 '+cachePercent(usage) : '本轮汇总 · 缓存命中 '+cachePercent(usage)+' · 预计过期时间未知';
   const rows=(count ? requests : [usage]).map(entry=>{
     const row=document.createElement('li');
-    row.textContent=['缓存命中 '+cachePercent(entry),entry?.inputTokens && '命中 '+tokenCount.format(entry.cachedInputTokens)+' / 输入 '+tokenCount.format(entry.inputTokens),expiryText(entry)].filter(Boolean).join(' · ');
+    const output = Number.isSafeInteger(entry?.outputTokens) && entry.outputTokens >= 0
+      ? tokenCount.format(entry.outputTokens) : '未提供';
+    row.textContent=[
+      '缓存命中 '+cachePercent(entry),
+      entry?.inputTokens && '命中 '+tokenCount.format(entry.cachedInputTokens)+' / 输入 '+tokenCount.format(entry.inputTokens),
+      '输出 '+output,
+      expiryText(entry),
+    ].filter(Boolean).join(' · ');
     return row;
   });
   badge.querySelector('ol').replaceChildren(...rows);
