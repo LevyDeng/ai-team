@@ -43,6 +43,27 @@ test('Blank chat selections inherit role defaults while explicit selections rema
   assert.equal(effectiveRole(chat,updated).model,'explicit-model');assert.equal(effectiveRole(chat,updated).effort,'low');
 });
 
+test('Codex speed defaults to the role and can be overridden or cleared independently in each chat', t=>{
+  const {store,project,roles,directory}=fixture(t);
+  const role=store.saveRole({...roles[0],engine:'codex',provider:'native',codexSpeed:'fast'});
+  const a=store.createChat({projectId:project.id,roleIds:[role.id]});
+  const b=store.createChat({projectId:project.id,roleIds:[role.id]});
+  const settings={model:'',effort:''};
+  store.saveChatRole(a.id,role.id,{...settings,codexSpeed:'default'});
+  store.saveChatRole(a.id,role.id,{...settings,effort:'high'});
+  const reopened=new Store(directory,directory);
+  const savedRole=reopened.get('roles',role.id);
+  assert.equal(savedRole.codexSpeed,'fast');
+  assert.equal(effectiveRole(reopened.get('chats',a.id),savedRole).codexSpeed,'default');
+  assert.equal(effectiveRole(reopened.get('chats',b.id),savedRole).codexSpeed,'fast');
+  const restored=reopened.saveChatRole(a.id,role.id,{...settings,codexSpeed:''});
+  assert.equal(effectiveRole(restored,savedRole).codexSpeed,'fast');
+  const cleared=reopened.saveRole({...savedRole,codexSpeed:''});
+  assert.equal(effectiveRole(restored,cleared).codexSpeed,'');
+  assert.throws(()=>reopened.saveRole({...cleared,provider:'deepseek',codexSpeed:'fast'}));
+  reopened.close();
+});
+
 test('Whitespace defaults resolve consistently and chat settings cannot override account or permissions',()=>{
   const role={id:'fixture',model:'role-model',effort:'high',codexLoginSource:'desktop',permission:'read-only'};
   const selected=effectiveRole({roleSettings:{fixture:{model:'  ',effort:' ',codexLoginSource:'isolated',permission:'danger-full-access'}}},role);

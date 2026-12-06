@@ -220,6 +220,7 @@ class InteractiveAgents {
     const entry=[...this.entries.values()].find(e=>e.info.chatId===chatId&&e.info.roleId===roleId&&e.info.state==='ready');
     if(!entry)throw new Error('The interactive terminal is not connected.');
     if(settings&&((settings.model||'')!==(entry.role.model||'')||(settings.effort||'')!==(entry.role.effort||'')))throw new Error('模型或推理设置已改变。请重新建立交互连接以应用新设置，或直接在终端使用原生命令修改；当前输入已保留。');
+    if (settings && (settings.codexSpeed || '') !== (entry.role.codexSpeed || '')) throw new Error('Codex 速度设置已改变。请重新建立交互连接以应用新设置。当前输入已保留。');
     if (!steer && settings && ['persona', 'examples'].some(key => Object.hasOwn(settings, key) && (settings[key] || '') !== (entry.role[key] || ''))) {
       throw new Error('本对话人设已更改。请重新建立交互连接以应用新设定，当前输入已保留。');
     }

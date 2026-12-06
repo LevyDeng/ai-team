@@ -9,6 +9,7 @@ const { startBridge } = require('./api/bridge.cjs');
 const { createTools } = require('./mcp-tools.cjs');
 const {createWorkflowEditTools,instruction:workflowEditInstruction} = require('./workflow-edit-tools.cjs');
 const { historyFor } = require('./conversations.cjs');
+const { supportsCodexSpeed } = require('./chat-settings.js');
 const { formatMissingProjectDirectories, describeProjectDirectories, fileReferenceInstruction } = require('./project-directories.cjs');
 const { parseActivity, terminal } = require('./activity.cjs');
 const { requireCodexLogin, fileAuthArgs } = require('./native-auth.cjs');
@@ -79,6 +80,9 @@ function argumentsFor(role,session,openCodeFlags) {
     if(role.provider==='native'&&(session?.disableRequestCompression||session?.record?.disableRequestCompression))args.unshift('-c','features.enable_request_compression=false');
     if (role.model) args.push('-m', role.model);
     if (role.effort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(role.effort));
+    if (supportsCodexSpeed(role) && ['default', 'fast'].includes(role.codexSpeed)) {
+      args.push('-c', 'service_tier=' + JSON.stringify(role.codexSpeed));
+    }
     if (role.workflowRouting) {
       for (const feature of ['shell_tool', 'multi_agent', 'multi_agent_v2', 'hooks', 'plugins', 'remote_plugin', 'skill_mcp_dependency_install']) {
         args.push('-c', `features.${feature}=false`);
@@ -194,6 +198,9 @@ class Agents {
       if (env.NO_PROXY === '*') env.NO_PROXY = env.no_proxy = 'localhost,127.0.0.1,::1';
       const settings = { ...defaults[role.provider], ...(role.baseUrl ? { baseUrl: role.baseUrl } : {}),
         model: role.model, effort: role.effort, id: role.provider };
+      if (supportsCodexSpeed(role) && ['default', 'fast'].includes(role.codexSpeed)) {
+        settings.serviceTier = role.codexSpeed === 'fast' ? 'priority' : 'default';
+      }
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
       const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key) throw new Error('Save an API key for this role first.');
       if(nativeSession)fs.mkdirSync(nativeSession.runtime,{recursive:true});

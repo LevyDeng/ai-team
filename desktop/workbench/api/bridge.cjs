@@ -161,7 +161,10 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       const body = chat ? {
         ...translate(request, cache, { imageToolResults: settings.id === 'gemini' }),
         ...chatEffort(settings.id, request.model || '', settings.effort),
-      } : request;
+      } : {
+        ...request,
+        ...(request.service_tier == null && settings.serviceTier && {service_tier:settings.serviceTier}),
+      };
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
       const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       if (!upstream.ok) {

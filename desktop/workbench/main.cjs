@@ -1336,7 +1336,8 @@ function queueInput(prepared, value) {
   const {chat,roleIds,files,text,requestedRounds,autoStop}=prepared;
   const roleSettings=Object.fromEntries(roleIds.map(id=>{
     const role=effectiveRole(chat.roleIds.includes(id)?chat:null,store.get('roles',id));
-    return [id,{model:role.model||'',effort:role.effort||'',persona:role.persona||'',examples:role.examples||''}];
+    return [id,{model:role.model||'',effort:role.effort||'',persona:role.persona||'',examples:role.examples||'',
+      ...(role.codexSpeed !== undefined && {codexSpeed:role.codexSpeed})}];
   }));
   const slack = prepared.slackTargets.length ? {slackTargets:prepared.slackTargets, slackText:prepared.slackText} : {};
   return {chatId:chat.id,text,files,roleIds,rounds:requestedRounds,autoStop,summary:Boolean(value.summary),roleSettings,...slack,plain:value.plain===true};

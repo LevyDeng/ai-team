@@ -1005,6 +1005,14 @@ function quickSettings() {
 function bindChatRoleAvatars() {
   document.querySelectorAll('[data-chat-role]').forEach(button => { button.onclick = () => openChatRole(button.dataset.chatRole); });
 }
+const codexSpeedLabels = {default:'标准速度',fast:'快速模式'};
+function codexSpeedField(id, value, inherited) {
+  const defaultLabel = inherited === undefined ? '跟随 Codex 配置' : '跟随角色（'+(codexSpeedLabels[inherited]||'Codex 配置')+'）';
+  return `<label id="${id}-field">Codex 快速模式
+    <select id="${id}">${options([['',defaultLabel],...Object.entries(codexSpeedLabels)],value||'')}</select>
+    <small class="hint">需当前模型和账号支持，快速模式可能消耗更多额度。</small>
+  </label>`;
+}
 function openChatRole(id) {
   const c = chat(), r = chatRole(id); if (!c || c.disbandedAt || !r || !c.roleIds.includes(id)) return;
   const selection = c.roleSettings?.[id] || {};
@@ -1052,13 +1060,18 @@ function openChatRole(id) {
   const zcode = r.engine === 'zcode';
   const defaultModel = cursor ? parseCursorModel(role(id)?.model).id : role(id)?.model;
   const defaultEffort = cursor ? '' : ' · ' + esc(role(id)?.effort || '未指定强度');
+  const codexSpeed = window.deskChatSettings.supportsCodexSpeed(r);
   dialog(`<h2>${esc(r.name)} · 本对话设置</h2><p class="hint">${zcode ? "使用 ZCode 中选定的模型和推理设置。" : "对话模型与推理强度可留空跟随角色，保存后下次发言生效。"}</p><label ${zcode?"hidden":""}>对话模型<div id="chat-model-picker"></div></label><label ${zcode?"hidden":""}>推理强度<select id="chat-effort">${options([['','跟随角色'],['low','低'],['medium','中'],['high','高'],['xhigh','很高'],...(r.effort && !['low','medium','high','xhigh'].includes(r.effort) ? [[r.effort,r.effort]] : [])],selection.effort || '')}</select></label><p class="hint" ${zcode?"hidden":""}>角色默认：${esc(defaultModel || '未设置模型')}${defaultEffort}。${esc(engineLabel(r.engine))} · ${esc(locationOf(r.locationId)?.name)}。</p>${roleFields}<button type="button" id="chat-role-output" class="quiet">查看任务输出</button>`, async () => {
     const model=chatModelPicker.value().trim();
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
-    await api['chat-role-settings'](c.id, id, {model,effort,...readRole()});
+    await api['chat-role-settings'](c.id, id, {model,effort,...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),...readRole()});
     quickSettings(); toast('已保存本对话的角色设置');
   });
+  if (codexSpeed) {
+    $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',
+      codexSpeedField('chat-codex-speed',selection.codexSpeed,role(id)?.codexSpeed||''));
+  }
   readRole = bindRoleFields();
   const syncEfforts=(selected,promote=false)=>{
     if (cursor) return;
@@ -2146,6 +2159,7 @@ function editRole(r) {
   const readDefaultDuty = window.deskCollaborationUI.dutyEditor($('r-default-duty'), {scope:'global', role:value, value:value.defaultDuty});
   $('role-try').type='button';
   $('r-provider').closest('label').insertAdjacentHTML('afterend', `<label id="r-login-source-field">Codex 登录来源<select id="r-login-source">${options([['isolated','独立登录（此角色专用）'],['desktop','复用桌面版 Codex 登录']],value.codexLoginSource || 'isolated')}</select><small class="hint" id="r-login-source-hint"></small></label>`);
+  $('role-model-picker').closest('label').insertAdjacentHTML('afterend',codexSpeedField('r-codex-speed',value.codexSpeed));
   $('r-login-source-field').insertAdjacentHTML('afterend','<div id="r-desktop-tools-field" class="wide"><div class="desktop-tool-inheritance"><strong id="r-desktop-tools-status"></strong><button type="button" id="r-desktop-tools-toggle" aria-describedby="r-desktop-tools-status"></button></div><input type="checkbox" id="r-desktop-tools" '+(value.codexDesktopTools===false?'':'checked')+' hidden><small class="hint">继承桌面版已启用的 MCP 和插件，适用于发言和主持人。关闭后仅使用本工具提供的工具。</small></div>');
   const remoteAntigravity = () => $('r-engine').value === 'antigravity' && $('r-location').value !== 'local';
   const customAcp = () => $('r-engine').value === 'custom-acp';
@@ -2261,6 +2275,7 @@ function editRole(r) {
       if($('role-connection').open)action(detectRuntime);
     } else if(vendor){$('agent-runtime-title').textContent=vendorKinds[engine]+(remote ? ' · ' + locationOf($('r-location').value).name : ' · 官方账号优先');$('agent-runtime-help').textContent=engine==='antigravity'?(remote ? '一键检测和安装官方 agy，然后在本机浏览器授权。登录归这个 VPS 的 SSH 用户使用。' : '使用 Google 账号登录；模型以列表为准，额度可用 /usage 查看。'):engine==='workbuddy'?'桌面引擎登录尚未兼容，请改用官方 CLI，以 WorkBuddy 同站点、同账号登录。':engine==='kimi'?'使用 Kimi Code 账号登录，首次需浏览器授权。':engine==='cursor'?'使用 Cursor 账号登录，可能需单独完成浏览器授权。':'使用 WorkBuddy 同站点、同账号登录 CLI；各角色共用登录，额度按站点和套餐计算。';if(!remote&&$('role-connection').open)action(detectRuntime);}
     refreshLoginSource();
+    $('r-codex-speed-field').hidden = !window.deskChatSettings.supportsCodexSpeed({engine,provider:$('r-provider').value});
   }
   $('r-engine').addEventListener('change',refreshAgentKind);$('r-provider').addEventListener('change',refreshAgentKind);$('r-location').addEventListener('change',refreshAgentKind);refreshAgentKind();
   $('agent-runtime-account').onclick=()=>{ $('r-executable').value='';$('r-url').value='';$('r-effort').value='';$('r-model').value='';$('r-engine').value='codebuddy';$('r-engine').dispatchEvent(new Event('change'));toast('已切换到官方 CLI。保存后用 WorkBuddy 同站点、同账号登录。'); };
@@ -2363,7 +2378,8 @@ function editRole(r) {
     const effort = useSlack() || isCursor() ? '' : $('r-effort').value;
     assertEffort(editorOffering(),effort);
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
-    const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked });
+    const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked,
+      ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}) });
     $('r-slack-token').value='';
     savedRoleId = next.id;
     roleId = next.id;

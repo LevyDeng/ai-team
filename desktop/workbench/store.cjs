@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { settings: proxySettings } = require('./proxy.cjs');
 const conversations = require('./conversations.cjs');
+const {supportsCodexSpeed} = require('./chat-settings.js');
 const {isVendor,supportsRemote,customSettings}=require('./vendor-agents.cjs');
 const {engine:geminiWebEngine}=require('./gemini-web.cjs');
 const {engine:slackChatEngine, conversationId:slackConversationId}=require('./slack-chat.cjs');
@@ -305,6 +306,11 @@ class Store {
     const desktopTools=value.codexDesktopTools??previous.codexDesktopTools??true;
     if(typeof desktopTools!=='boolean')throw new Error('Choose whether to inherit desktop MCP servers and plugins.');
     next.codexDesktopTools=desktopTools;
+    const codexSpeed = value.codexSpeed ?? previous.codexSpeed;
+    if (value.codexSpeed !== undefined && (!['', 'default', 'fast'].includes(value.codexSpeed) ||
+        value.codexSpeed && !supportsCodexSpeed(next))) throw new Error('请选择有效的 Codex 速度。');
+    if (supportsCodexSpeed(next) && codexSpeed) next.codexSpeed = codexSpeed;
+    else delete next.codexSpeed;
     if (next.baseUrl) { const u = new URL(next.baseUrl); if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('Use an HTTPS API base URL without credentials.'); }
     const index = this.state.roles.findIndex(r => r.id === next.id);
     if (index < 0) this.state.roles.push(next); else this.state.roles[index] = next;
@@ -441,8 +447,12 @@ class Store {
     if (!chat.roleIds.includes(roleId)) throw new Error('Choose a participant in this chat.');
     if (typeof value.model !== 'string' || value.model.length > 200 || /[\0\r\n]/.test(value.model) || typeof value.effort !== 'string' || !/^(?:[a-z][a-z0-9_-]{0,31})?$/.test(value.effort)) throw new Error('Enter a valid model and effort.');
     const roleDuty = value.roleDuty == null ? value.roleDuty : collaboration.normalizeDuty(value.roleDuty);
+    if (value.codexSpeed !== undefined && (!['', 'default', 'fast'].includes(value.codexSpeed) ||
+        value.codexSpeed && !supportsCodexSpeed(this.get('roles',roleId)))) throw new Error('请选择有效的 Codex 速度。');
     conversations.initialize(chat, this.state.roles);
+    const codexSpeed = value.codexSpeed ?? chat.roleSettings[roleId].codexSpeed;
     chat.roleSettings[roleId] = { model: value.model.trim(), effort: value.effort };
+    if (codexSpeed) chat.roleSettings[roleId].codexSpeed = codexSpeed;
     if (value.persona !== undefined) chat.rolePersonas[roleId] = conversations.copyPersona({
       persona: text(value.persona, 30000), examples: text(value.examples, 30000)
     });

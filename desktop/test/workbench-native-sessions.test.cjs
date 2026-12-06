@@ -34,6 +34,39 @@ test('Real Codex CLI resumes a persistent API role across adapter restarts witho
   const {directory,store,project,chat,roles}=fixture(t),role=store.saveRole({...roles[0],provider:'gemini',model:'fixture-model',baseUrl:'https://fixture.invalid',permission:'read-only',allowLocationTools:false});chat.roleIds=[role.id];let requests=0;const upstream=async()=>{requests++;return new Response('data: '+JSON.stringify({choices:[{delta:{content:'FIXTURE_PERSISTENT_REPLY_'+requests},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');};
   let agents=new Agents(store,{get:()=> 'fixture-only-key'},{},()=>{},{fetch:upstream});t.after(()=>agents.close());store.message(chat.id,{kind:'user',text:'FIRST_TASK_PERSISTENT',status:'accepted'});const first=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(first.status,'complete',first.note);assert(first.agentSessionId);const id=first.agentSessionId;agents.close();agents=new Agents(store,{get:()=> 'fixture-only-key'},{},()=>{},{fetch:upstream});store.message(chat.id,{kind:'user',text:'SECOND_TASK_PERSISTENT',status:'accepted'});const second=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(second.status,'complete',second.note);assert.equal(second.agentSessionId,id);assert.equal(second.nativeSession.mode,'resumed');assert(second.text.startsWith('FIXTURE_PERSISTENT_REPLY_'));assert(!fs.readFileSync(store.file,'utf8').includes('fixture-only-key'));assert(fs.existsSync(path.join(directory,'native-sessions')));
 });
+test('Codex sends fast then standard speed to OpenAI on the same native session', {timeout:45000}, async t => {
+  const { store, project, chat, roles } = fixture(t);
+  const role = store.saveRole({
+    ...roles[0], provider:'openai', model:'fixture-model', baseUrl:'https://fixture.invalid',
+    permission:'read-only', allowLocationTools:false,
+  });
+  const tiers = [];
+  const upstream = async (_url, init) => {
+    const index = tiers.push(JSON.parse(init.body).service_tier);
+    const item = {id:'msg_'+index,type:'message',role:'assistant',status:'completed',
+      content:[{type:'output_text',text:'Fixture response',annotations:[]}]};
+    const response = {id:'resp_'+index,object:'response',status:'completed',output:[item],
+      usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
+    const events = [{type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];
+    return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''),
+      {headers:{'content-type':'text/event-stream'}});
+  };
+  const agents = new Agents(store, {get:()=> 'fixture-key'}, {}, () => {}, {fetch:upstream});
+  t.after(() => agents.close());
+  const { effectiveRole } = require('../workbench/chat-settings.js');
+  let session;
+  for (const speed of ['fast', 'default']) {
+    store.saveChatRole(chat.id, role.id, {model:role.model, effort:'', codexSpeed:speed});
+    store.saveChatRole(chat.id, role.id, {model:role.model, effort:'low'});
+    store.message(chat.id, {kind:'user',text:'Fixture request '+speed,status:'accepted'});
+    const result = await agents.run(chat.id, effectiveRole(chat, role), project, AbortSignal.timeout(20000));
+    assert.equal(result.status, 'complete', result.note);
+    assert.ok(result.agentSessionId);
+    if (session) assert.equal(result.agentSessionId, session);
+    session = result.agentSessionId;
+  }
+  assert.deepEqual(tiers, ['priority', 'default']);
+});
 test('ACP role resumes after Store reload, applies the new model, transfers peer deltas and safely rebuilds a missing session',async t=>{
   const f=fixture(t),backend=path.join(f.directory,'fixture-backend'),role=f.store.saveRole({...f.roles[0],engine:'codebuddy',provider:'native',model:'fixture-model',permission:'read-only',allowLocationTools:false,executable:path.join(__dirname,'fixtures/acp-session-agent.cjs')});
   const create=store=>{const agents=new Agents(store,{get:()=>''},{},()=>{}),prepare=agents.prepareLocal.bind(agents);agents.prepareLocal=async(...args)=>{const prepared=await prepare(...args);prepared.env.RELAY_NATIVE_SESSION_FIXTURE_DIR=backend;return prepared;};t.after(()=>agents.close());return agents;};

@@ -1,8 +1,10 @@
 const assert = require('node:assert/strict');
+const { argumentsFor } = require('./agents.cjs');
 
 async function run({app, store, fixture, services, js, errors}) {
   const [first, second] = fixture.roles;
   const runs=[];
+  const speedArgs=[];
   let refreshed=false;
   services.modelCatalogs.request=async (_role,{force}={})=>{
     if(force)refreshed=true;
@@ -13,6 +15,7 @@ async function run({app, store, fixture, services, js, errors}) {
   };
   services.agents.run=async (chatId,profile)=>{
     runs.push([profile.model,profile.effort]);
+    speedArgs.push(argumentsFor(profile, runs.length === 1 ? undefined : {resumed:true,id:'fixture-thread'}));
     return store.message(chatId,{kind:'assistant',roleId:profile.id,roleName:profile.name,status:'complete',text:'Fixture answer'});
   };
   const chat=store.createChat({projectId:fixture.project.id,roleIds:[first.id,second.id],defaultReplyRoleIds:[first.id],name:'Dissolve Fixture'});
@@ -23,22 +26,40 @@ async function run({app, store, fixture, services, js, errors}) {
   await js(`$('chat-model-picker').querySelector('.model-picker-refresh').click()`);
   await until(()=>js(`Boolean($('chat-effort').querySelector('[value="ultra"]'))`));
   assert.equal(await js(`Boolean($('quick-effort').querySelector('[value="ultra"]'))`),true);
-  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('dialog-form').requestSubmit()`);
+  assert.equal(await js(`$('chat-codex-speed').value`),'');
+  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('chat-codex-speed').value='fast';$('dialog-form').requestSubmit()`);
   await until(()=>chat.roleSettings[first.id].effort==='ultra');
   await js(`api.send({chatId,text:'Fixture request',roleIds:[${JSON.stringify(first.id)}]})`);
   await until(()=>chat.lastDiscussion?.state==='answered');
   assert.deepEqual(runs,[['deep-fixture','ultra']]);
+  assert(speedArgs[0].includes('service_tier="fast"'));
+  assert.equal(chat.roleSettings[first.id].codexSpeed, 'fast');
   await js(`openChatRole(${JSON.stringify(first.id)});const effortTestInput=$('chat-model-picker').querySelector('input');effortTestInput.value='fast-fixture';effortTestInput.dispatchEvent(new Event('change'));`);
   assert.equal(await js(`$('chat-effort').value`),'model-default');
   assert.equal(await js(`Boolean($('chat-effort').querySelector('[value="ultra"]'))`),false);
-  await js(`$('dialog-form').requestSubmit()`);
+  assert.equal(await js(`$('chat-codex-speed').value`),'fast');
+  await js(`$('chat-codex-speed').value='default';$('dialog-form').requestSubmit()`);
   await until(()=>chat.roleSettings[first.id].effort==='model-default');
   await js(`api.send({chatId,text:'Fixture next request',roleIds:[${JSON.stringify(first.id)}]})`);
   await until(()=>runs.length===2&&!services.running.has(chat.id));
   assert.deepEqual(runs[1],['fast-fixture','']);
+  assert(speedArgs[1].includes('service_tier="default"'));
+  assert(speedArgs[1].includes('resume'));
   await js(`showPage('roles');editRole(role(${JSON.stringify(first.id)}));`);
   await until(()=>js(`Boolean($('r-effort').querySelector('[value="ultra"]'))`));
+  assert.equal(await js(`$('r-codex-speed-field').hidden`),false);
+  await js(`$('r-model').value='deep-fixture';$('r-effort').value='ultra';$('r-codex-speed').value='fast';$('role-form').requestSubmit()`);
+  await until(()=>store.get('roles',first.id).codexSpeed==='fast');
+  await until(()=>js(`role(${JSON.stringify(first.id)}).codexSpeed==='fast'`));
   await js(`showPage('projects')`);
+  await js(`openChatRole(${JSON.stringify(first.id)})`);
+  assert.equal(await js(`$('chat-codex-speed').value`),'default');
+  assert.match(await js(`$('chat-codex-speed').options[0].textContent`),/\u8ddf\u968f\u89d2\u8272.*\u5feb\u901f\u6a21\u5f0f/);
+  await js(`$('chat-codex-speed').value='';$('dialog-form').requestSubmit()`);
+  await until(()=>!chat.roleSettings[first.id].codexSpeed);
+  await js(`api.send({chatId,text:'Fixture request at role speed',roleIds:[${JSON.stringify(first.id)}]})`);
+  await until(()=>runs.length===3&&!services.running.has(chat.id));
+  assert(speedArgs[2].includes('service_tier="fast"'));
 
   const remote = store.saveLocation({name:'Review VPS',host:'example.invalid',username:'fixture',port:22,os:'linux',control:'ssh'});
   const reviewer = store.saveRole({...first,id:undefined,name:'Remote reviewer',locationId:remote.id});
@@ -66,11 +87,11 @@ async function run({app, store, fixture, services, js, errors}) {
   await js(`window.confirm=()=>true; void 0;`);
   await js(`$('chat-disband').click()`);
   await until(()=>chat.disbandedAt&&js(`$('composer').hidden && $('chat-subtitle').textContent.includes('群聊已解散')`));
-  assert.equal(chat.messages.filter(message=>message.kind==='assistant').length,2);
+  assert.equal(chat.messages.filter(message=>message.kind==='assistant').length,3);
   await assert.rejects(js(`api.send({chatId,text:'Do not reopen',roleIds:[${JSON.stringify(first.id)}]})`),/群聊已解散/);
   await js(`api['role-delete'](${JSON.stringify(extra.id)})`);
   assert(!store.state.roles.some(profile=>profile.id===extra.id));
-  assert.equal(chat.messages.filter(message=>message.kind==='assistant').length,2);
+  assert.equal(chat.messages.filter(message=>message.kind==='assistant').length,3);
   const guest=fixture.roles[2];
   const group=store.createChat({projectId:fixture.project.id,roleIds:[first.id,second.id],defaultReplyRoleIds:[first.id],name:'Guest mention fixture'});
   const outsider=store.saveRole({...first,id:undefined,name:'Not assigned to the project'});
