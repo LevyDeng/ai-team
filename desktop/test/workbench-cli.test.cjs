@@ -6,8 +6,9 @@ const {Store}=require('../workbench/store.cjs');
 const {Agents}=require('../workbench/agents.cjs');
 const {startBridge}=require('../workbench/api/bridge.cjs');
 const {environment}=require('../workbench/proxy.cjs');
+const {createRuntimeDirectory}=require('./fixtures/runtime-directory.cjs');
 test('Real Codex CLI reaches the local role adapter in direct mode and completes a tool round trip', {timeout:60000},async()=>{
-  const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/workbench-cli-test-'));
+  const directory=createRuntimeDirectory('workbench-cli-test-');
   const store=new Store(directory,directory);const project=store.state.projects[0];project.directories=[{locationId:'local',path:directory},{locationId:'fixture-ssh',path:'/tmp/fixture'}];
   store.state.locations.push({id:'fixture-ssh',name:'Fixture SSH',type:'ssh',control:'ssh',os:'linux'});
   const role=store.saveRole({...store.state.roles[0],provider:'gemini',model:'fixture-model',baseUrl:'https://fixture.invalid',permission:'read-only'});
@@ -39,7 +40,7 @@ test('Real Codex CLI reaches the local role adapter in direct mode and completes
   finally {clearTimeout(timer);agents.close();try{fs.rmSync(directory,{recursive:true,force:true});}catch{}}
 });
 test('Native Codex uses HTTP streaming without a WebSocket connection', {timeout:60000},async()=>{
-  const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/native-http-test-'));
+  const directory=createRuntimeDirectory('native-http-test-');
   const store=new Store(directory,directory);const project=store.state.projects[0];
   const role=store.saveRole({...store.state.roles[0],provider:'native',model:'fixture-model',permission:'read-only',allowLocationTools:false});
   const chat=store.createChat({projectId:project.id,roleIds:[role.id]});store.message(chat.id,{kind:'user',text:'Run the local HTTP transport fixture.',status:'accepted'});
@@ -62,7 +63,7 @@ test('Native Codex uses HTTP streaming without a WebSocket connection', {timeout
 });
 
 test('An unsigned native role is stopped before inference and retains the submitted task', {timeout:20000}, async()=>{
-  const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/native-login-test-'));
+  const directory=createRuntimeDirectory('native-login-test-');
   const store=new Store(directory,directory),project=store.state.projects[0];
   const role=store.saveRole({...store.state.roles[0],provider:'native',model:'fixture-model',permission:'read-only',allowLocationTools:false});
   const chat=store.createChat({projectId:project.id,roleIds:[role.id]});

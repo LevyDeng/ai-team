@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 const { ProxyRouter, policy, environment, settings } = require('../workbench/proxy.cjs');
 const { Store } = require('../workbench/store.cjs');
+const { createRuntimeDirectory } = require('./fixtures/runtime-directory.cjs');
 test('Role override takes priority over its own location without using another location proxy', () => {
   const local={id:'local',type:'local',proxy:{mode:'custom',url:'http://127.0.0.1:7890'}};
   const remote={id:'remote',type:'ssh',proxy:{mode:'custom',url:'http://127.0.0.1:8888'}};
@@ -30,7 +30,7 @@ test('Each proxy policy uses an independent Chromium session; native agents reso
   location.proxy={mode:'system'};const env=await router.environmentFor(role,{});assert.equal(env.HTTPS_PROXY,'http://127.0.0.1:7890');
 });
 test('Built-in local connection stays immutable while its proxy and per-role overrides persist', () => {
-  const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/proxy-store-'));
+  const directory=createRuntimeDirectory('proxy-store-');
   try {
     const store=new Store(directory,directory);const role=store.state.roles[0];
     store.saveLocationProxy('local',{mode:'custom',url:'http://localhost:7890'});store.saveRole({...role,proxyMode:'direct'});

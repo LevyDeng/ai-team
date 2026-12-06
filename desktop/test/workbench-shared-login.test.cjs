@@ -7,9 +7,10 @@ const {Agents}=require('../workbench/agents.cjs');
 const {startBridge}=require('../workbench/api/bridge.cjs');
 const {usesDesktopLogin,usesDesktopTools,sharedTaskArgs}=require('../workbench/desktop-login.cjs');
 const {effectiveRole}=require('../workbench/conversations.cjs');
+const {createRuntimeDirectory}=require('./fixtures/runtime-directory.cjs');
 
 function fixture(t) {
-  const directory=fs.mkdtempSync(path.resolve(__dirname,'../../.runtime/shared-login-test-'));
+  const directory=createRuntimeDirectory('shared-login-test-');
   t.after(()=>{try{fs.rmSync(directory,{recursive:true,force:true});}catch{}});
   const store=new Store(path.join(directory,'workbench'),directory);
   const desktop=path.join(directory,'desktop');fs.mkdirSync(desktop);
