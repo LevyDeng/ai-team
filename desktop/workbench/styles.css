@@ -254,6 +254,11 @@ dialog { background:var(--canvas); }
 :root { accent-color:var(--green); }
 .avatar.custom { background-image:none;overflow:hidden; }
 .avatar.custom>img { display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit; }
+.avatar.avatar-fast { position:relative;overflow:visible;--fast-badge-size:16px; }
+.avatar.large.avatar-fast { --fast-badge-size:22px; }
+.avatar-fast::before,.avatar-fast::after { content:"";position:absolute;top:-2px;left:-2px;width:var(--fast-badge-size);height:var(--fast-badge-size);pointer-events:none; }
+.avatar-fast::before { border-radius:50%;background:#ffdc73;box-shadow:0 0 0 1.5px var(--canvas); }
+.avatar-fast::after { background:#714000;clip-path:polygon(54% 15%, 30% 54%, 46% 54%, 40% 86%, 72% 41%, 54% 41%, 61% 15%); }
 .avatar-choice-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:12px;margin:12px 0; }
 .avatar-choice { flex-direction:column;gap:8px;padding:12px 8px;font-size:12px;background:var(--surface); }
 .avatar-choice .avatar { width:64px;height:64px; }

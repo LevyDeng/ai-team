@@ -14,7 +14,8 @@ function isWorkflowStepTimeout(chat, message) {
     Boolean(message.workflowAttemptId && chat.workflow?.attempts?.some(attempt =>
       attempt.id === message.workflowAttemptId && attempt.reason === workflowStepTimedOut)));
 }
-const avatar = (role, extra = '') => `<div class="avatar a${role?.avatar || 0} ${role?.avatarUrl ? 'custom' : ''} ${extra}" title="${esc(role?.name || '')}">${role?.avatarUrl ? `<img src="${esc(role.avatarUrl)}" alt="">` : ''}</div>`;
+const hasFastMode = role => role?.codexSpeed === 'fast' && window.deskChatSettings.supportsCodexSpeed(role);
+const avatar = (role, extra = '', fast = hasFastMode(role)) => `<div class="avatar a${role?.avatar || 0} ${role?.avatarUrl ? 'custom' : ''} ${extra}${fast ? ' avatar-fast' : ''}" title="${esc(role?.name || '')}${fast ? ' · 快速模式' : ''}">${role?.avatarUrl ? `<img src="${esc(role.avatarUrl)}" alt="">` : ''}</div>`;
 const group = () => `<div class="group-avatar">${icon('users')}</div>`;
 let state, page = 'projects', projectId, chatId, roleId, locationId, filter = 'all', query = '', autoBottom = true, draftTimer, toastTimer, dialogSubmit, toolMode = 'terminal', terminals = [], terminalId;
 let refreshPriorityView;
@@ -71,7 +72,7 @@ const roleEnabled = id => {
   return participant != null && participant.enabled !== false;
 };
 const chatRole = id => { const value = role(id); return value ? window.deskChatSettings.effectiveRole(chat(), value) : undefined; };
-const roleButton = (id, extra = '') => `<button type="button" class="chat-role-avatar ${extra}" data-chat-role="${esc(id)}" title="${esc(role(id)?.name)} · 本对话角色设置">${avatar(role(id))}</button>`;
+const roleButton = (id, extra = '') => `<button type="button" class="chat-role-avatar ${extra}" data-chat-role="${esc(id)}">${avatar(role(id), '', false)}</button>`;
 const locationOf = id => state.locations.find(l => l.id === id);
 const chats = () => state.chats.filter(c => c.projectId === projectId).sort((a, b) => b.updatedAt - a.updatedAt);
 const projectOrders = [['recent', '最近使用'], ['name', '项目名称'], ['created', '创建时间'], ['manual', '手动排序']];
@@ -305,7 +306,9 @@ function renderList() {
       const waiting = busy?.phase==='web-reply'&&!busy.stopping;
       const unreadTitle = c.workflow ? '工作流有新结果' : '有新回复';
       const indicator=waiting?'<span role="img" aria-label="待录入回复" title="待录入回复">…</span>':busy?'<img class="spinner" src="icons/refresh.svg" alt="运行中">':hasUnreadIndicator(c)?`<span class="badge" title="${unreadTitle}"></span>`:'';
-      return `<button class="list-row ${c.id === chatId ? 'active' : ''}" data-chat="${c.id}">${c.roleIds.length > 1 ? group() : avatar(role(c.roleIds[0]))}<div class="row-text"><div class="row-title">${indicator}<span class="conversation-title" title="${esc(c.name)}">${esc(c.name)}</span><time>${new Date(c.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div><p>${esc((waiting?'待录入 Gemini 回复':preview) || last?.text?.replace(/[#*`\n]/g, '').slice(0, 55) || (c.roleIds.length + ' 人 · 等待开始对话'))}</p></div></button>`;
+      const participant = c.roleIds.length === 1 ? role(c.roleIds[0]) : null;
+      const portrait = participant ? avatar(window.deskChatSettings.effectiveRole(c, participant)) : group();
+      return `<button class="list-row ${c.id === chatId ? 'active' : ''}" data-chat="${c.id}">${portrait}<div class="row-text"><div class="row-title">${indicator}<span class="conversation-title" title="${esc(c.name)}">${esc(c.name)}</span><time>${new Date(c.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div><p>${esc((waiting?'待录入 Gemini 回复':preview) || last?.text?.replace(/[#*`\n]/g, '').slice(0, 55) || (c.roleIds.length + ' 人 · 等待开始对话'))}</p></div></button>`;
     }).join('') || `<p class="hint" style="padding:18px 9px">${q ? '没有匹配的会话。' : '还没有对话，点击上方加号开始。'}</p>`;
     document.querySelectorAll('[data-chat]').forEach(b => { b.onclick = () => { saveDraftNow(); chatId = b.dataset.chat; autoBottom = true; renderList(); activateChat(); }; });
   } else if (page === 'roles') {
@@ -447,7 +450,6 @@ function activateChat({ targetMessageId } = {}) {
   mentions.close(); composerTargetKey = undefined;
   $('rounds').value=c?.maxRounds||1;$('auto-stop').checked=c?.autoStop!==false;
   $('group-flow').hidden = !has || c.roleIds.length < 2; if (has) $('reply-flow').value = c.relayReplies === false ? 'independent' : 'relay';
-  bindChatRoleAvatars();
   rememberProject();
   $('chat-find').hidden = !has;
   if (historyView?.id !== c?.id) {
@@ -527,7 +529,7 @@ function renderMessages() {
         element.querySelector('.message-footer').append(reset);
         const diagnostic=document.createElement('button');diagnostic.type='button';diagnostic.className='quiet diagnostic-copy';diagnostic.textContent='复制诊断';diagnostic.hidden=true;diagnostic.onclick=()=>action(async()=>{const current=visibleMessage(c.id,m.id);if(current?.diagnostics){await api.copy(JSON.stringify(current.diagnostics,null,2));toast('已复制诊断元数据，不包含提示词、图片或密钥');}});element.querySelector('.message-footer').append(diagnostic);
       }
-      list.append(element); bindChatRoleAvatars();
+      list.append(element);
     }
     if (m.kind==='user')element.querySelector('.restore').hidden=Boolean(c.disbandedAt);
     if(m.branchContext){
@@ -596,6 +598,7 @@ function renderMessages() {
     if (current !== child) list.insertBefore(current, child);
     child = current.nextElementSibling;
   }
+  bindChatRoleAvatars();
   const busy = state.running[c.id], forceStop = state.forceStops?.[c.id];
   const workflowRun=c.workflowRuns?.find(run=>run.id===busy?.workflowRunId||run.status==='queued')||(!busy&&c.workflowRuns?.findLast(run=>
     run.groupDelivery==='summary'&&!run.publishedAt&&['paused','needs_check','unavailable'].includes(run.status)));
@@ -1003,7 +1006,14 @@ function quickSettings() {
   }
 }
 function bindChatRoleAvatars() {
-  document.querySelectorAll('[data-chat-role]').forEach(button => { button.onclick = () => openChatRole(button.dataset.chatRole); });
+  document.querySelectorAll('[data-chat-role]').forEach(button => {
+    const id = button.dataset.chatRole;
+    const profile = chatRole(id);
+    const fast = hasFastMode(profile);
+    button.querySelector('.avatar').classList.toggle('avatar-fast', fast);
+    button.title = (profile?.name || '') + (fast ? ' · 本对话已启用快速模式' : '') + ' · 本对话角色设置';
+    button.onclick = () => openChatRole(id);
+  });
 }
 const codexSpeedLabels = {default:'标准速度',fast:'快速模式'};
 function codexSpeedField(id, value, inherited) {
@@ -2372,7 +2382,8 @@ function editRole(r) {
   }
   $('avatar-picker').onclick = () => action(() => openAvatarPicker({ avatar: selectedAvatar, avatarId: selectedAvatarId, avatarUrl: selectedAvatarUrl }, chosen => {
     selectedAvatar = chosen.avatar; selectedAvatarId = chosen.avatarId; selectedAvatarUrl = chosen.avatarUrl;
-    $('avatar-picker').querySelector('.avatar').outerHTML = avatar(chosen, 'large'); $('preview-avatar').innerHTML = avatar(chosen);
+    const portrait = {...value, ...chosen};
+    $('avatar-picker').querySelector('.avatar').outerHTML = avatar(portrait, 'large'); $('preview-avatar').innerHTML = avatar(portrait);
   }));
   const save = async () => {
     const effort = useSlack() || isCursor() ? '' : $('r-effort').value;
@@ -2927,7 +2938,7 @@ function renderWorkflowChatMessage(view, message) {
   const speaker=message.workflowResult?'交付报告':message.roleName||role(message.callerRoleId)?.name||
     (message.kind==='skill'?message.skillName||'技能':'工作流');
   const avatarMarkup=user?'<img class="user-icon" src="icons/user.svg" alt="我">':
-    message.roleId?avatar(role(message.roleId)):group();
+    message.roleId?avatar(role(message.roleId),'',false):group();
   const timedOut=isWorkflowStepTimeout(c,message);
   const note=timedOut?workflowStepTimeoutText+(message.stopConfirmed===false?' 尚未确认相关进程已停止。':''):message.note;
   article.innerHTML=avatarMarkup+'<div class="message-content">'+
