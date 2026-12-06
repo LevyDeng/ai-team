@@ -14,6 +14,26 @@ const {queryCli}=require('../workbench/model-catalogs.cjs');
 const generatedWorkflow=require('../workbench/generated-workflow.cjs');
 const entry=path.join(__dirname,'fixtures/acp-agent.cjs');
 function fixture(t){const directory=fs.mkdtempSync(path.join(os.tmpdir(),'relay-vendor-'));t.after(()=>fs.promises.rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:100}));return directory;}
+test('A normal ACP chat turn can create its first editable workflow through MCP',async t=>{
+  const directory=fixture(t);
+  const store=new Store(directory,directory), project=store.state.projects[0];
+  project.directories=[{locationId:'local',path:directory}];
+  const role=store.saveRole({...store.state.roles[0],engine:'custom-acp',executable:entry,allowLocationTools:false});
+  const chat=store.createChat({projectId:project.id,roleIds:[role.id]});
+  const request=store.message(chat.id,{kind:'user',text:'CREATE_WORKFLOW_FIXTURE',status:'accepted'});
+  const agents=new Agents(store,{get:()=>''},{},()=>{});
+  t.after(()=>agents.close());
+
+  const reply=await agents.run(chat.id,role,project,new AbortController().signal,false,{taskId:request.id});
+  assert.equal(reply.status,'complete',reply.note);
+  const proposal=chat.messages.find(message=>message.workflowProposal?.operation==='create');
+  assert.ok(proposal);
+  assert.ok(reply.text.includes(proposal.id));
+  assert.equal(proposal.workflowProposal.draft.nodes[0].kind,'loop');
+  assert.equal(chat.workflowDefinitions,undefined);
+  assert.equal(chat.workflowRuns,undefined);
+});
+
 function client(t,permission='workspace-write'){
   const child=spawn(process.execPath,[entry],{windowsHide:true,stdio:['pipe','pipe','pipe']});const state={text:''};const acp=new AcpClient(child,state,()=>{},{permission});t.after(()=>{acp.close();child.kill();});return {acp,state};
 }

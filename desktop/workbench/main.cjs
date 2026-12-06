@@ -888,9 +888,17 @@ function configureGroupWorkflow(chat, value, goal, saving=false) {
     workflowProjectRoles(project,store.state.roles),{optionalGoal:true});
 }
 
-handle('workflow-group-save',(id,definitionId,value,expectedRevision)=>{
+handle('workflow-group-save',(id,definitionId,value,expectedRevision,creationProposalId)=>{
   const chat=groupWorkflowChat(id);
   const previous=chat.workflowDefinitions||[];
+  if (creationProposalId!==undefined) {
+    const proposal=chat.messages.find(message=>message.id===creationProposalId)?.workflowProposal;
+    if (definitionId||expectedRevision!==undefined||proposal?.operation!=='create'||value?.structured!==true) {
+      throw new Error('找不到本群的工作流创建稿。请从原消息打开。');
+    }
+    const alreadySaved=previous.find(item=>item.id===creationProposalId);
+    if (alreadySaved) return alreadySaved;
+  }
   const current=previous.find(item=>item.id===definitionId);
   if (definitionId && !current) throw new Error('找不到要保存的工作流。');
   if (expectedRevision!==undefined && (!current || !require('./workflow-edit-tools.cjs').matchesRevision(current,expectedRevision))) {
@@ -901,7 +909,7 @@ handle('workflow-group-save',(id,definitionId,value,expectedRevision)=>{
   const configured=configureGroupWorkflow(chat,{...value,...delivery},'',true);
   const title=typeof configured.title==='string'&&configured.title.trim();
   if (!title||title.length>100) throw new Error('请填写工作流名称（最多 100 字）。');
-  const idValue=definitionId||randomUUID();
+  const idValue=definitionId||creationProposalId||randomUUID();
   let definition={...configured,id:idValue,title};
   const sessionOptions=require('./native-sessions.cjs').workflowReuse(configured);
   if (configured.type==='generated') {

@@ -271,7 +271,7 @@ class Agents {
         else nativeSession=binding;
       }
     }
-    const workflowEditTools = !moderation&&!summary&&!context.workflowContextRunId&&!context.workflowBatchKey&&!context.invitationTask
+    const workflowEditTools = role.engine!=='zcode'&&!moderation&&!summary&&!context.workflowContextRunId&&!context.workflowBatchKey&&!context.invitationTask
       ? createWorkflowEditTools({store:this.store,chatId,roleId:role.id,taskId:context.taskId,signal,emit:this.emit}) : undefined;
     let historyUnavailable=false;
     const makeTransfer = () => {

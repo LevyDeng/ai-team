@@ -85,6 +85,25 @@ input.on('line',line=>{
         notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PAGED_CONTEXT_COMPLETE '+messages.length}});send({id:message.id,result:{stopReason:'end_turn'}});
       })().catch(error=>send({id:message.id,error:{code:-32603,message:error.message}}));return;
     }
+    if(text.includes('CREATE_WORKFLOW_FIXTURE')){
+      (async()=>{
+        if(!text.includes('workflow_propose_create')) throw new Error('Missing workflow creation instructions');
+        const server=servers.find(item=>item.env?.some(variable=>variable.name==='RELAY_TOOLS_URL'));
+        const env=Object.fromEntries(server.env.map(variable=>[variable.name,variable.value]));
+        async function call(name,args){
+          const response=await fetch(env.RELAY_TOOLS_URL,{method:'POST',headers:{Authorization:'Bearer '+env.RELAY_TOOLS_TOKEN},
+            body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+          const {result}=await response.json();
+          if(result.isError) throw new Error(result.content[0].text);
+          return JSON.parse(result.content[0].text);
+        }
+        const listing=await call('workflow_list',{});
+        if(listing.workflows.length) throw new Error('Expected a conversation with no saved workflows');
+        const proposal=await call('workflow_propose_create',{draft:listing.example,summary:'Create the fixture review cycle.'});
+        notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:`Created workflow draft ${proposal.messageId}`}});
+        send({id:message.id,result:{stopReason:'end_turn'}});
+      })().catch(error=>send({id:message.id,error:{code:-32603,message:error.message}}));return;
+    }
     if(text.includes('discussion-fixture')){
       const token=text.match(/<relay_discussion_([a-f0-9]{32})>/)?.[1];
       notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Discussion fixture answer\n'+(token?'<relay_discussion_'+token+'>{"decision":"complete","reason":"Fixture assessment"}</relay_discussion_'+token+'>':'')}});

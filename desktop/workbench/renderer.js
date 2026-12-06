@@ -488,9 +488,10 @@ function renderMessages() {
         if (m.workflowProposal && !c.disbandedAt) {
           element.classList.add('workflow-proposal');
           const review=document.createElement('button');
-          review.type='button';review.className='quiet';review.textContent='查看工作流修改稿';
+          review.type='button';review.className='quiet';
+          review.textContent=m.workflowProposal.operation==='create'?'查看工作流创建稿':'查看工作流修改稿';
           review.dataset.workflowProposal='';
-          review.onclick=()=>action(()=>openWorkflowProposal(c,m.workflowProposal));
+          review.onclick=()=>action(()=>openWorkflowProposal(c,m));
           element.append(' ',review);
         }
         list.append(element);
@@ -2693,12 +2694,13 @@ function renderToolDirectory() { const select = $('tool-directory'); const previ
 let groupWorkflowEditor;
 const groupWorkflowSelection = new Map();
 
-async function saveGroupWorkflow(c,id,value,expectedRevision) {
-  const saved=await invokeWorkflow('group-save',c.id,id,value,...(expectedRevision===undefined?[]:[expectedRevision]));
+async function saveGroupWorkflow(c,id,value,expectedRevision,creationProposalId) {
+  const draftArgs=creationProposalId?[undefined,creationProposalId]:expectedRevision===undefined?[]:[expectedRevision];
+  const saved=await invokeWorkflow('group-save',c.id,id,value,...draftArgs);
   groupWorkflowSelection.set(c.id,saved.id);
   state=await api.snapshot();
   if (chat()?.id===c.id) {
-    if (expectedRevision!==undefined) groupWorkflowEditor=undefined;
+    if (expectedRevision!==undefined||creationProposalId) groupWorkflowEditor=undefined;
     renderGroupWorkflows();
   }
   toast('已保存工作流「'+saved.title+'」。');
@@ -2833,15 +2835,29 @@ async function openWorkflowRecords(c,run) {
   }
 }
 
-async function openWorkflowProposal(c,proposal) {
+async function openWorkflowProposal(c,message) {
+  const proposal=message.workflowProposal;
   const current=chat();
-  if (current?.id!==c.id || !current.workflowDefinitions?.some(item=>item.id===proposal.definitionId&&item.structured)) {
+  if (current?.id!==c.id || current.disbandedAt) throw new Error('请在收到这份草稿的群聊打开。');
+  if (proposal.operation==='create') {
+    const saved=current.workflowDefinitions?.find(item=>item.id===message.id);
+    if (saved) return openTools('workflow',saved.id);
+    groupWorkflowSelection.set(c.id,'');
+    await openTools('workflow');
+    if (chat()?.id!==c.id) return;
+    mountGroupWorkflow(current,groupWorkflowEditor.key,proposal.draft,false);
+    groupWorkflowEditor.creationProposalId=message.id;
+    renderGroupWorkflows();
+    return;
+  }
+  if (!current.workflowDefinitions?.some(item=>item.id===proposal.definitionId&&item.structured)) {
     throw new Error('找不到本群的工作流。');
   }
   if (current.workflowRuns?.some(run=>run.definitionId===proposal.definitionId&&['queued','running'].includes(run.status))) {
     throw new Error('请停止工作流后再查看修改稿。');
   }
   await openTools('workflow',proposal.definitionId);
+  if (chat()?.id!==c.id) return;
   mountGroupWorkflow(current,groupWorkflowEditor.key,proposal.draft,false);
   groupWorkflowEditor.expectedRevision=proposal.revision;
   renderGroupWorkflows();
@@ -3192,6 +3208,8 @@ function renderGroupWorkflows() {
   plan.hidden=isGraph;
   if (isGraph&&groupWorkflowEditor?.key!==key) mountGroupWorkflow(c,key,readOnly?run:definition||{structured:true},readOnly);
   const expectedRevision=isGraph?groupWorkflowEditor.expectedRevision:undefined;
+  const creationProposalId=isGraph?groupWorkflowEditor.creationProposalId:undefined;
+  const reviewingProposal=Boolean(expectedRevision||creationProposalId);
   const progress=readOnly&&run.frames?.length?run.frames:readOnly&&run.nodes?.[run.nodeIndex]?[{nodeId:run.nodes[run.nodeIndex].id}]:[];
   if (isGraph) groupWorkflowEditor.read.setProgress(progress);
   else {
@@ -3218,8 +3236,9 @@ function renderGroupWorkflows() {
     run.reason&&(workflowMessages.get(run.reason)||uiError(run.reason)),
     run.stopUnconfirmed?'进程停止尚未确认。请先检查任务输出和相关进程。':''].filter(Boolean).join('\n'):
     definition?'已保存，等待启动。':'填写节点和连线后保存，启动时再填写任务目标。';
-  $('group-workflow-state').textContent=[expectedRevision?'AI 修改稿 · 保存后应用':status,
-    !expectedRevision&&definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':''].filter(Boolean).join('\n');
+  const proposalStatus=creationProposalId?'AI 创建稿 · 保存后可启动':expectedRevision?'AI 修改稿 · 保存后应用':status;
+  $('group-workflow-state').textContent=[proposalStatus,
+    !reviewingProposal&&definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':''].filter(Boolean).join('\n');
   $('group-workflow-title').disabled=readOnly||!isGraph;
   $('group-workflow-reuse-field').hidden=!isGraph;
   $('group-workflow-reuse').disabled=readOnly;
@@ -3227,16 +3246,16 @@ function renderGroupWorkflows() {
   $('group-workflow-reuse').onchange=showSharedHint;
   showSharedHint();
   $('group-workflow-save').hidden=!isGraph;
-  $('group-workflow-independent').hidden=!definition||definition.groupDelivery==='summary'||Boolean(expectedRevision);
+  $('group-workflow-independent').hidden=!definition||definition.groupDelivery==='summary'||reviewingProposal;
   $('group-workflow-independent').disabled=readOnly;
   $('group-workflow-independent').onclick=()=>action(async()=>{
     groupWorkflowEditor=undefined;
     await saveGroupWorkflow(c,definition.id,{...definition,roleSessionMode:'run',groupDelivery:'summary'});
   });
-  $('group-workflow-template-save').hidden=!isGraph||Boolean(expectedRevision);
+  $('group-workflow-template-save').hidden=!isGraph||reviewingProposal;
   $('group-workflow-save').disabled=readOnly;
   $('group-workflow-template-save').disabled=readOnly;
-  $('group-workflow-start').hidden=readOnly||Boolean(resumable||expectedRevision);
+  $('group-workflow-start').hidden=readOnly||Boolean(resumable)||reviewingProposal;
   $('group-workflow-start').disabled=!definition||Boolean(active||state.inputBusy[c.id]);
   $('group-workflow-stop').hidden=!readOnly;
   $('group-workflow-stop').disabled=Boolean(state.running[c.id]?.stopping);
@@ -3259,8 +3278,9 @@ function renderGroupWorkflows() {
   };
   const value=()=>({...groupWorkflowEditor.read(),title:$('group-workflow-title').value,roleSessionMode:$('group-workflow-reuse').value,
     moderatorRoleId:$('group-workflow-moderator').value});
-  $('group-workflow-save').onclick=()=>action(()=>saveGroupWorkflow(c,definition?.id,value(),expectedRevision));
-  $('group-workflow-discard-proposal').hidden=!expectedRevision;
+  $('group-workflow-save').onclick=()=>action(()=>saveGroupWorkflow(c,definition?.id,value(),expectedRevision,creationProposalId));
+  $('group-workflow-discard-proposal').hidden=!reviewingProposal;
+  $('group-workflow-discard-proposal').textContent=creationProposalId?'关闭创建稿':'关闭修改稿';
   $('group-workflow-discard-proposal').onclick=()=>select(definition?.id);
   $('group-workflow-template-save').onclick=()=>action(async()=>{
     const saved=await invokeWorkflow('template-save',value());
