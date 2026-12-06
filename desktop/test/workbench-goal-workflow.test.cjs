@@ -53,6 +53,27 @@ function findings(decision, {state='met',gain='gap',kind='verification',excerpt,
   };
 }
 
+test('Stopping after a completed goal task saves its receipt before starting evaluation',async()=>{
+  const fixtureRun=fixture([work(),findings(submit)],{turn:(_attempt,chat)=>{
+    chat.workflow.stopAfterNode=true;
+    return {text:measured};
+  }});
+  await fixtureRun.run();
+  const {flow,controller,calls,attempts}=fixtureRun;
+  assert.equal(flow.status,'paused');
+  assert.equal(flow.phase,'evaluate');
+  assert.equal(controller.signal.aborted,false);
+  assert.equal(calls.length,1);
+  assert.equal(flow.attempts[0].status,'complete');
+  assert.ok(flow.receiptId);
+
+  goal.resume(flow,'');
+  await fixtureRun.run();
+  assert.equal(flow.status,'complete');
+  assert.equal(attempts.length,1);
+  assert.equal(calls.length,2);
+});
+
 test('validates confirmations and token-bound brief with defaults',()=>{
   const value=goal.normalizeInput(input({goal:'  Measure startup.  '}));
   assert.equal(value.goal,'Measure startup.');

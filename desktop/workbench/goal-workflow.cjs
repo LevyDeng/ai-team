@@ -4,6 +4,7 @@ const { inspect } = require('./codex-diagnostics.cjs');
 const { responseObject } = require('./moderator.cjs');
 const { catalog, findRule, label, weightedOrder } = require('./workflow-ratings.js');
 const { unavailable } = require('./workflow.cjs');
+const { pauseAfterNode } = require('./workflow-pause.cjs');
 
 const policies = ['requirements', 'polish'];
 const maxGoalRounds = 99;
@@ -762,7 +763,7 @@ function recover(chat) {
 }
 
 function resume(flow, guidance, resolution) {
-  if (flow.phase==='handoff') {flow.status='queued';return;}
+  if (flow.phase==='handoff') {flow.status='queued';delete flow.stopAfterNode;return;}
   if (flow.phase==='inspect') {
     if (flow.stopUnconfirmed) throw new Error('请先确认上一次任务的进程已停止。');
     if (!['retry','findings'].includes(resolution)) throw new Error('请选择重试本轮或补充检查结果。');
@@ -777,6 +778,7 @@ function resume(flow, guidance, resolution) {
   if (guidance) flow.guidance=guidance;
   flow.status='queued';
   flow.reason='';
+  delete flow.stopAfterNode;
   delete flow.stopReason;
 }
 
@@ -841,11 +843,12 @@ async function run(chat, callbacks) {
   }
   flow.status='running';flow.reason='';save();
   while (flow.status==='running' && !signal.aborted) {
+    if (pauseAfterNode(flow)) break;
     if (applyEdit(flow)) save();
     if ((flow.phase==='plan' && flow.round>=flow.maxRounds) || (flow.phase==='work' && flow.round>flow.maxRounds)) {
       handoff(flow,'budget',`已执行 ${flow.round} / ${flow.maxRounds} 轮。`);save();break;
     }
-    if (flow.phase==='work') {await work(chat,callbacks);save();continue;}
+    if (flow.phase==='work') {await work(chat,callbacks);if(!signal.aborted)pauseAfterNode(flow);save();continue;}
     const roster=roles();
     if (!roster.some(role=>role.id===flow.moderatorRoleId)) {
       flow.status='unavailable';flow.reason='负责人当前无法运行。请选择当前群聊里已启用且有工作目录的角色。';break;

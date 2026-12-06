@@ -429,7 +429,7 @@
     'quota-action', 'quota-screen', 'quota-resize', 'quota-stop',
     'gemini-web-open', 'gemini-web-link', 'gemini-web-open-turn', 'gemini-web-clipboard-reply', 'gemini-web-reply',
     'chat-session-reset', 'chat-disband',
-    'workflow-create', 'workflow-resume', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
+    'workflow-create', 'workflow-resume', 'workflow-stop-after-node', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
     'workflow-generated-update', 'workflow-priority-save', 'workflow-template-save',
     'workflow-group-save', 'workflow-group-start', 'workflow-group-stop', 'workflow-group-resume',
     'workflow-group-finish', 'workflow-group-confirm-stop', 'workflow-group-goal-start', 'workflow-group-goal-edit', 'workflow-group-goal-accept', 'workflow-group-records', 'workflow-group-session-reset',

@@ -4,6 +4,7 @@ const { responseObject } = require('./moderator.cjs');
 const { engine: geminiWebEngine } = require('./gemini-web.cjs');
 const { engine: slackChatEngine } = require('./slack-chat.cjs');
 const { workflowReuse } = require('./native-sessions.cjs');
+const { pauseAfterNode, allowBackup } = require('./workflow-pause.cjs');
 
 const stages = ['implement', 'review'];
 const routingTimeoutMs = 90_000;
@@ -142,7 +143,7 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt=flow.attempts.at(-1);
   const receipt=chat.messages.find(m=>m.kind==='assistant'&&m.workflowAttemptId===flow.pending);
-  settle(flow,attempt,receipt || {status:'interrupted',note:'Interrupted with no confirmed result. Inspect the workspace before retrying.'});
+  settle(flow,attempt,receipt || {status:'interrupted',note:'Interrupted with no confirmed result. Inspect the workspace before retrying.'},allowBackup(flow,receipt));
 }
 
 async function run(chat,{turn,save,signal,route,describe = () => ({}),roleEnabled = () => true}) {
@@ -173,6 +174,7 @@ async function run(chat,{turn,save,signal,route,describe = () => ({}),roleEnable
   const graph=new StateGraph(Annotation.Root({status:Annotation()}))
     .addNode('step',async()=>{
       if(signal.aborted){flow.status='paused';save();return {status:flow.status};}
+      if(pauseAfterNode(flow)){save();return {status:flow.status};}
       const candidates=flow.teams[flow.stage];
       if(flow.moderatorRoleId && roleEnabled(flow.moderatorRoleId) && flow.index===0 && !flow.candidateOrder) {
         const eligible = candidates.filter(roleEnabled);
@@ -180,6 +182,7 @@ async function run(chat,{turn,save,signal,route,describe = () => ({}),roleEnable
         if(flow.status!=='running')return {status:flow.status};
       }
       if(signal.aborted){flow.status='paused';save();return {status:flow.status};}
+      if(pauseAfterNode(flow)){save();return {status:flow.status};}
       const roleId=(flow.candidateOrder || candidates)[flow.index];
       const attempt={id:randomUUID(),stage:flow.stage,round:flow.round,roleId,status:'running'};
       flow.attempts.push(attempt);flow.pending=attempt.id;save();
@@ -195,8 +198,9 @@ async function run(chat,{turn,save,signal,route,describe = () => ({}),roleEnable
         attempt.status = 'cancelled';
         flow.pending = null;
         flow.status = 'paused';
-      } else settle(flow,attempt,message,!signal.aborted);
+      } else settle(flow,attempt,message,!signal.aborted&&allowBackup(flow,message));
       if(signal.aborted && flow.status==='running')flow.status='paused';
+      else pauseAfterNode(flow);
       save();
       return {status:flow.status};
     })

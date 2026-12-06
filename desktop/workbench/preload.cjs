@@ -18,6 +18,7 @@ for(const name of ['gemini-web-open','gemini-web-link','gemini-web-open-turn','g
 api['chat-session-reset']=(...args)=>ipcRenderer.invoke('desk:chat-session-reset',...args);
 api['chat-disband']=(...args)=>ipcRenderer.invoke('desk:chat-disband',...args);
 for(const name of ['workflow-create','workflow-resume','workflow-teams','workflow-plan','workflow-plan-cancel','workflow-generated-update'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
+api['workflow-stop-after-node']=id=>ipcRenderer.invoke('desk:workflow-stop-after-node',id);
 for(const command of ['save','start','stop','resume','finish','confirm-stop','goal-start','goal-edit','goal-accept','records','session-reset']){
   const name='workflow-group-'+command;
   api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);

@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { responseObject } = require('./moderator.cjs');
 const { label, findRule, weightedOrder } = require('./workflow-ratings.js');
 const { unavailable, backupHandover, routingTimeoutMs } = require('./workflow.cjs');
+const { pauseAfterNode, allowBackup } = require('./workflow-pause.cjs');
 
 const maxNodes = 12;
 const maxCandidates = 100;
@@ -175,7 +176,7 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt = flow.attempts.find(item => item.id === flow.pending);
   const receipt = chat.messages.find(message => message.kind === 'assistant' && message.workflowAttemptId === flow.pending);
-  if (attempt && flow.selection) settle(flow, attempt, receipt || {status:'interrupted', note:interrupted});
+  if (attempt && flow.selection) settle(flow, attempt, receipt || {status:'interrupted', note:interrupted},allowBackup(flow,receipt));
   else { flow.pending = null; flow.status = 'needs_check'; flow.reason = interrupted; }
 }
 
@@ -192,6 +193,7 @@ async function run(chat, {signal, save, turn, roles, priorityRoles = roles, prio
   const maxDispatches = flow.nodes.length * maxCandidates * (1 + limit - used);
   for (let dispatches = 0; flow.status === 'running' && dispatches < maxDispatches; dispatches++) {
     if (signal.aborted) { flow.status = 'paused'; break; }
+    if (pauseAfterNode(flow)) break;
     const node = flow.nodes[flow.nodeIndex];
     if (!flow.selection) flow.selection = await choose(chat, node, { roles, priorityRoles, priorities, route, signal });
     if (signal.aborted) { flow.status = 'paused'; break; }
@@ -203,6 +205,7 @@ async function run(chat, {signal, save, turn, roles, priorityRoles = roles, prio
         : '当前步骤没有匹配的角色优先级规则，主持人也未选出角色。请添加规则、选择主持人或为本步骤指定名单。';
       break;
     }
+    if (pauseAfterNode(flow)) break;
     const attempt = {id:randomUUID(), nodeIndex:flow.nodeIndex, roleId:selected.roleId, status:'running',
       via:flow.index ? 'backup' : flow.selection.via, score:selected.score, selectionReason:flow.index ? '' : flow.selection.reason,
       ...(flow.selection.rule ? { priority:{ ...flow.selection.rule, tier:selected.tier, weight:selected.weight } } : {})};
@@ -220,8 +223,9 @@ async function run(chat, {signal, save, turn, roles, priorityRoles = roles, prio
     catch (error) { receipt = {status:'failed', note:error.message, errorCode:error.code}; }
     if (signal.aborted && receipt.status === 'cancelled' && receipt.stopConfirmed === true) {
       attempt.status = 'cancelled'; flow.pending = null; flow.status = 'paused';
-    } else settle(flow, attempt, receipt, !signal.aborted);
+    } else settle(flow, attempt, receipt, !signal.aborted&&allowBackup(flow,receipt));
     if (signal.aborted && flow.status === 'running') flow.status = 'paused';
+    else pauseAfterNode(flow);
     save();
   }
   if (flow.status === 'running') { flow.status = 'needs_check'; flow.reason = 'The workflow reached its execution limit.'; }

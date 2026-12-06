@@ -3,6 +3,7 @@ const structured = require('./structured-workflow.cjs');
 const nodeRoles = require('./graph-workflow-roles.cjs');
 const {decisionFor, exitInstructions} = require('./graph-workflow-exits.cjs');
 const {workflowReuse} = require('./native-sessions.cjs');
+const {pauseAfterNode, allowBackup} = require('./workflow-pause.cjs');
 
 const terminals = new Set(['complete', 'unresolved']);
 function field(value, max, error) {
@@ -101,7 +102,7 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt = flow.attempts.find(a=>a.id===flow.pending);
   const receipt = chat.messages.find(m=>m.kind==='assistant' && m.workflowAttemptId===flow.pending);
-  if (attempt) nodeRoles.settleAttempt(flow,flow.nodes[attempt.nodeIndex],attempt,receipt,(item,result)=>settle(flow,item,result));
+  if (attempt) nodeRoles.settleAttempt(flow,flow.nodes[attempt.nodeIndex],attempt,receipt,(item,result)=>settle(flow,item,result),allowBackup(flow,receipt));
   else { flow.pending=null; delete flow.nodeCandidateIndex; flow.status='needs_check'; flow.reason='缺少节点执行记录，请核对后重试。'; }
 }
 
@@ -151,6 +152,7 @@ async function run(chat, options) {
   for (const node of flow.nodes) {
     builder.addNode(node.id, async () => {
       if (signal.aborted) { flow.status='paused'; save(); return {next:END}; }
+      if (pauseAfterNode(flow)) { save(); return {next:END}; }
       await nodeRoles.runAttempt(flow,node,{nodeIndex:flow.nodeIndex},promptFor(chat,node),{turn,save,signal},
         (attempt,receipt)=>settle(flow,attempt,receipt));
       return {next:destination()};

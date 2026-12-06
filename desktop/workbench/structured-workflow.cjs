@@ -3,6 +3,7 @@ const {decisionFor, exitInstructions} = require('./graph-workflow-exits.cjs');
 const {choose} = require('./generated-workflow.cjs');
 const batches = require('./workflow-batches.cjs');
 const items = require('./workflow-items.cjs');
+const {pauseAfterNode, allowBackup} = require('./workflow-pause.cjs');
 
 const publishedStatuses = new Set(['complete', 'unresolved', 'round_limit']);
 const loopEnds = ['iteration_end', 'loop_break'];
@@ -196,6 +197,7 @@ async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles,
   flow.reason = '';
   save();
   while (flow.status === 'running' && !signal.aborted) {
+    if (pauseAfterNode(flow)) break;
     const path = current(flow), {node} = path.at(-1);
     if (node.kind === 'loop') {
       flow.frames.push({nodeId:node.body.entry, round:1});
@@ -230,6 +232,7 @@ async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles,
           return;
         }
         flow.nodeSelection = candidates;
+        if (pauseAfterNode(flow)) break;
       }
       const fields = {path:path.map(({node, round}) => ({id:node.id, title:node.title, round})),
         ...(itemAssignment&&{itemAssignment}),
@@ -276,7 +279,7 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt = flow.attempts.find(item => item.id === flow.pending);
   const receipt = chat.messages.find(message => message.kind === 'assistant' && message.workflowAttemptId === flow.pending);
-  if (attempt) nodeRoles.settleAttempt(flow,assignedNode(flow,current(flow).at(-1).node),attempt,receipt,(item,result)=>settle(chat,item,result));
+  if (attempt) nodeRoles.settleAttempt(flow,assignedNode(flow,current(flow).at(-1).node),attempt,receipt,(item,result)=>settle(chat,item,result),allowBackup(flow,receipt));
   else {
     flow.pending = null;
     delete flow.nodeCandidateIndex;

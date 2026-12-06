@@ -38,6 +38,8 @@ const slackChatEngine = 'slack-chat';
 const slackChatLabel = 'Slack 私信（Dot / Grok Bot，试验）';
 const engineChoices = [['codex','Codex CLI'],['claude','Claude Code CLI'],...Object.entries(vendorKinds),['opencode','OpenCode'],[geminiWebEngine,'Gemini 网页版'],[slackChatEngine,slackChatLabel]];
 const workflowStages = { implement: '执行阶段', review: '验收阶段' };
+const stopAfterNodeLabel = '当前节点运行结束后停止';
+const waitingForNode = '等待当前节点结束后暂停…';
 const workflowStatuses = {
   scheduled: '等待定时启动', queued: '排队中', running: '运行中', paused: '已暂停', complete: '已完成',
   unavailable: '候选角色不可用', needs_check: '待人工确认', round_limit: '已达轮数上限',
@@ -622,14 +624,18 @@ function renderMessages() {
     const goal=workflowRun.type==='goal';
     const scoped=workflowRun.groupDelivery==='summary';
     const waiting=['paused','needs_check','unavailable'].includes(workflowRun.status);
-    const stage=goal?goalRunStatus(workflowRun,busy):busy?.stopping?'正在停止…':workflowStatuses[workflowRun.status];
+    const stage=goal?goalRunStatus(workflowRun,busy):busy?.stopping?'正在停止…':
+      busy?.stopAfterNode&&!waiting?waitingForNode:workflowStatuses[workflowRun.status];
     const question=waiting&&(workflowRun.blocker?.question||workflowRun.reason);
     $('chat-banner').innerHTML=`<span class="workflow-banner-status">${goal?'目标模式':'工作流'} · ${esc(workflowRun.title)} · ${stage}</span>
       <div class="workflow-banner-actions">
         <button type="button" id="view-running-workflow">${scoped?'查看运行记录':goal?'查看进展':'查看画板'}</button>
-        <button type="button" id="stop-running-workflow" ${busy?.stopping?'disabled':''}>${waiting?'处理待确认事项':goal?'暂停':'停止'}</button>${forceButton}
+        ${workflowRun.status==='running'&&busy?`<button type="button" id="stop-after-workflow-node" ${busy.stopping||busy.stopAfterNode?'disabled':''}>${stopAfterNodeLabel}</button>`:''}
+        <button type="button" id="stop-running-workflow" ${busy?.stopping?'disabled':''}>${waiting?(workflowRun.stopAfterNode?'继续':'处理待确认事项'):goal?'暂停':'停止'}</button>${forceButton}
       </div>${scoped&&question?`<p class="workflow-banner-status">${esc(question)}</p>`:''}`;
     $('view-running-workflow').onclick=()=>action(()=>scoped?openWorkflowRecords(c,workflowRun):openTools('workflow',goal?workflowRun.id:workflowRun.definitionId));
+    const stopAfter=$('stop-after-workflow-node');
+    if (stopAfter) stopAfter.onclick=()=>action(()=>invokeWorkflow('group-stop',c.id,workflowRun.id,'after-node'));
     $('stop-running-workflow').onclick=()=>action(()=>waiting?answerWorkflowRun(c,workflowRun):invokeWorkflow('group-stop',c.id,workflowRun.id));
   } else if (busy) {
     const current=messages.findLast(m=>m.kind==='assistant'&&m.roleId===busy.roleId&&m.status==='running');
@@ -638,7 +644,11 @@ function renderMessages() {
     const activity=forceStop?.stopping?'正在强制结束…':busy.stopping?'正在结束…':busy.phase==='workflow-route'?'正在选择下一位角色…':busy.phase==='compact'?'主持人正在压缩历史…':busy.phase==='review'?'主持人正在判断是否继续…':waiting?'待录入回复':finishing?'已完成，正在收尾…':backgroundActivityLabels[current?.activity]||'正在发言';
     const indicator=waiting?'':'<img class="spinner" src="icons/refresh.svg" alt="">';
     const progress=c.workflow?.nodes?`步骤 ${busy.round} / ${busy.rounds}`:`第 ${busy.round} 轮 / 上限 ${busy.rounds} 轮`;
-    $('chat-banner').innerHTML=`${indicator}${progress} · ${esc(role(busy.roleId)?.name)} ${activity}${forceButton}`;
+    if (c.workflow) {
+      $('chat-banner').innerHTML=`<span class="workflow-banner-status">${indicator}${progress} · ${esc(role(busy.roleId)?.name)} ${busy.stopAfterNode&&!busy.stopping?waitingForNode:activity}</span>
+        <div class="workflow-banner-actions"><button type="button" id="stop-after-workflow-node" ${busy.stopping||busy.stopAfterNode?'disabled':''}>${stopAfterNodeLabel}</button>${forceButton}</div>`;
+      $('stop-after-workflow-node').onclick=()=>action(()=>invokeWorkflow('stop-after-node',c.id));
+    } else $('chat-banner').innerHTML=`${indicator}${progress} · ${esc(role(busy.roleId)?.name)} ${activity}${forceButton}`;
   } else if (terminalBusy || forceStop) {
     const activity=forceStop?.stopping?'正在强制结束…':forceStop?.unconfirmed?'后台任务尚未确认结束，可重试强制结束。':terminalBusy?'交互终端正在运行':'正在连接交互终端…';
     $('chat-banner').innerHTML=`${activity}${forceButton}`;
@@ -1888,7 +1898,7 @@ function renderGraphWorkflow(panel, c) {
     const guidance=document.createElement('textarea');
     guidance.rows=2;guidance.maxLength=16000;guidance.placeholder='为当前节点补充说明（可选）';
     guidance.setAttribute('aria-label','补充说明');panel.append(guidance);
-    button('重试当前节点',()=>action(()=>invokeWorkflow('resume',c.id,'retry',guidance.value)));
+    button(flow.stopAfterNode?'继续工作流':'重试当前节点',()=>action(()=>invokeWorkflow('resume',c.id,'retry',guidance.value)));
   }
 }
 
@@ -1909,7 +1919,7 @@ function renderGeneratedWorkflow(panel,c) {
   if (!['paused','unavailable','needs_check'].includes(flow.status)) return;
   const guidance=document.createElement('textarea');guidance.rows=2;guidance.maxLength=16000;guidance.placeholder='为当前步骤补充说明（可选）';guidance.setAttribute('aria-label','补充说明');panel.append(guidance);
   button('编辑步骤设置',()=>openGeneratedWorkflow(project(),{existing:c}));
-  button('重试当前步骤',()=>action(()=>invokeWorkflow('resume',c.id,'retry',guidance.value)));
+  button(flow.stopAfterNode?'继续工作流':'重试当前步骤',()=>action(()=>invokeWorkflow('resume',c.id,'retry',guidance.value)));
 }
 
 function renderWorkflowStatus(c){
@@ -1934,7 +1944,7 @@ function renderWorkflowStatus(c){
     }
     for(const [mode,label] of [['retry','重试当前阶段'],['review','进入验收阶段']]){
       if(mode==='review'&&flow.stage==='review')continue;
-      const button=document.createElement('button');button.textContent=label;
+      const button=document.createElement('button');button.textContent=mode==='retry'&&flow.stopAfterNode?'继续工作流':label;
       button.onclick=()=>action(()=>invokeWorkflow('resume',c.id,mode,guidance?.value||''));panel.append(button);
     }
   }
@@ -3022,6 +3032,7 @@ function goalFeedbackHtml(run) {
 
 function goalRunStatus(run,busy) {
   if (busy?.workflowRunId===run.id && busy.stopping) return '正在暂停…';
+  if (busy?.workflowRunId===run.id && busy.stopAfterNode && run.status==='running') return waitingForNode;
   if (run.status==='running') {
     const planning=run.round===0?'负责人正在安排首项任务':'负责人正在规划';
     return {plan:planning,work:'执行任务',evaluate:'负责人正在检查结果',inspect:'等待检查上次任务'}[run.phase]||'运行中';
@@ -3085,6 +3096,7 @@ function renderGoalRun(c, run, active) {
     <div class="workflow-tools-actions">
       ${run.status!=='queued'?'<button type="button" data-goal-action="output">查看任务输出</button>':''}
       ${!run.publishedAt&&run.phase!=='handoff'?'<button type="button" data-goal-action="edit">编辑目标</button>':''}
+      ${run.status==='running'?`<button type="button" data-goal-action="stop-after" ${busy?.stopAfterNode||busy?.stopping?'disabled':''}>${stopAfterNodeLabel}</button>`:''}
       ${running?`<button type="button" data-goal-action="stop" ${busy?.stopping?'disabled':''}>暂停</button>`:''}
       ${resumable?`<button type="button" data-goal-action="resume" ${disabled?'disabled':''}>${run.phase==='inspect'?'处理上一次任务':run.stopReason==='decision'?'补充后继续':'继续'}</button>
         ${run.phase==='handoff'?'':`<button type="button" data-goal-action="finish" ${disabled?'disabled':''}>结束并提交</button>`}`:''}
@@ -3106,6 +3118,7 @@ function renderGoalRun(c, run, active) {
     },
     edit:()=>openGoalMode(c,run,true),
     stop:()=>invokeWorkflow('group-stop',c.id,run.id), resume:()=>continueGoal(c,run),
+    'stop-after':()=>invokeWorkflow('group-stop',c.id,run.id,'after-node'),
     finish:()=>{if(confirm('结束目标运行并提交当前成果？')) return invokeWorkflow('group-finish',c.id,run.id);},
     'confirm-stop':()=>{if(confirm('已检查任务输出并确认相关进程结束？')) return invokeWorkflow('group-confirm-stop',c.id,run.id);},
     accept:()=>invokeWorkflow('group-goal-accept',c.id,run.id), follow:()=>openGoalMode(c,run),
@@ -3198,9 +3211,10 @@ function renderGroupWorkflows() {
   }
   const labels={queued:'排队中',running:'运行中',paused:'已暂停',needs_check:'待检查',unavailable:'角色不可用',
     complete:'已完成',unresolved:'未解决',round_limit:'已达轮次上限'};
+  const runningJob=readOnly?state.running[c.id]:undefined;
   const step=run?.attempts?.at(-1);
   const path=step?.path?.map(node=>node.title+(node.round?' · 第 '+node.round+' 轮':'')).join(' / ');
-  const status=run?[state.running[c.id]?.stopping&&readOnly?'正在停止…':labels[run.status],path,
+  const status=run?[runningJob?.stopping?'正在停止…':runningJob?.stopAfterNode?waitingForNode:labels[run.status],path,
     run.reason&&(workflowMessages.get(run.reason)||uiError(run.reason)),
     run.stopUnconfirmed?'进程停止尚未确认。请先检查任务输出和相关进程。':''].filter(Boolean).join('\n'):
     definition?'已保存，等待启动。':'填写节点和连线后保存，启动时再填写任务目标。';
@@ -3226,6 +3240,8 @@ function renderGroupWorkflows() {
   $('group-workflow-start').disabled=!definition||Boolean(active||state.inputBusy[c.id]);
   $('group-workflow-stop').hidden=!readOnly;
   $('group-workflow-stop').disabled=Boolean(state.running[c.id]?.stopping);
+  $('group-workflow-stop-after-node').hidden=!runningJob||run.status!=='running';
+  $('group-workflow-stop-after-node').disabled=Boolean(runningJob?.stopping||runningJob?.stopAfterNode);
   $('group-workflow-resume').hidden=!resumable;
   $('group-workflow-resume').disabled=Boolean(active||state.inputBusy[c.id]||run?.stopUnconfirmed);
   $('group-workflow-finish').hidden=!resumable;
@@ -3263,6 +3279,7 @@ function renderGroupWorkflows() {
     const readSchedule=workflowScheduleOptions($('dialog-body'));
   };
   $('group-workflow-stop').onclick=()=>action(()=>invokeWorkflow('group-stop',c.id,run.id));
+  $('group-workflow-stop-after-node').onclick=()=>action(()=>invokeWorkflow('group-stop',c.id,run.id,'after-node'));
   $('group-workflow-resume').onclick=()=>dialog(`<h2>继续工作流</h2><p class="hint">沿用启动时的定义和群聊上文。已有可用结果时会沿唯一出口继续。</p>
     <label>补充说明（可选）<textarea id="group-workflow-guidance" rows="4" maxlength="16000"></textarea></label>`,
     ()=>invokeWorkflow('group-resume',c.id,run.id,$('group-workflow-guidance').value),'继续');

@@ -12,6 +12,26 @@ const rejected={status:'failed',note:'HTTP 429 insufficient_quota'};
 const signal=new AbortController().signal;
 const selection=(task,roleId,extra={})=>JSON.stringify({token:task.token,roleId,...extra});
 
+test('Stopping after a failed attempt waits before the next candidate and saves the backup cursor',async()=>{
+  const chat=fixture(), calls=[];
+  const options={signal,save(){},turn:async attempt=>{
+    calls.push(attempt.roleId);
+    if (attempt.roleId==='developer') {
+      chat.workflow.stopAfterNode=true;
+      return rejected;
+    }
+    return complete(attempt.stage==='review'?'Tests pass.\nVERDICT: PASS':'Patch applied.');
+  }};
+  await run(chat,options);
+  assert.equal(chat.workflow.status,'paused');
+  assert.equal(chat.workflow.index,1);
+  assert.deepEqual(calls,['developer']);
+  delete chat.workflow.stopAfterNode;
+  await run(chat,options);
+  assert.equal(chat.workflow.status,'complete');
+  assert.deepEqual(calls,['developer','backup','reviewer']);
+});
+
 test('Independent ordered backup teams implement, review, request changes and pass',async()=>{
   const chat=fixture(),calls=[];
   const results=[rejected,complete('Patch 1'),{status:'failed',workflowSubmitted:false,note:'ECONNREFUSED'},complete('Fix the width.\nVERDICT: REWORK'),complete('Patch 2'),complete('Tests pass.\nVERDICT: PASS')];

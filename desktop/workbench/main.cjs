@@ -211,7 +211,12 @@ function forceStopTarget(chat, terminals) {
 }
 function interruptChat(id) {
   const job = running.get(id);
-  if (job) { job.controller.abort(); if (job.taskId) skills.closeTask(job.taskId); return true; }
+  if (job) {
+    if (job.flow) delete job.flow.stopAfterNode;
+    job.controller.abort();
+    if (job.taskId) skills.closeTask(job.taskId);
+    return true;
+  }
   if (interactiveAgents.interrupt(id)) return true;
   const activeSkills = [...skills.jobs].filter(([, job]) => job.chatId === id);
   for (const [skillId] of activeSkills) skills.cancel(id, skillId);
@@ -234,7 +239,7 @@ function snapshot() {
     if (!virtual) executables.set(r.id, localExecutable(r));
     return { ...r, avatarId: r.avatarId || avatars.defaultId(r.engine), avatarUrl: avatars.get(r.avatarId || avatars.defaultId(r.engine)), hasKey: vault.has('api:' + r.id), hasSlackKey: vault.has(slackTokenKey(r.id)), available: virtual || Boolean(executables.get(r.id)) };
   });
-  value.connectionStatus = locations.status(); value.running = Object.fromEntries([...running].map(([id, job]) => [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId }]));
+  value.connectionStatus = locations.status(); value.running = Object.fromEntries([...running].map(([id, job]) => [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId, stopAfterNode:Boolean(job.flow?.stopAfterNode) }]));
   value.inputBusy=Object.fromEntries(value.chats.map(chat=>[chat.id,inputBusy(chat.id)]));
   const terminals=interactiveAgents.list();
   value.forceStops=Object.fromEntries(value.chats.map(chat=>[chat.id,forceStopTarget(chat,terminals)]));
@@ -666,7 +671,7 @@ function pumpWorkflows(){
   const executionChat=embedded?{...chat,workflow:flow,
     get messages(){return chat.messages.filter(message=>message.workflowRunId===flow.id);}}:chat;
   const generated = Array.isArray(flow.nodes), goal = flow.type==='goal';
-  const job={workflow:true,workflowRunId:embedded?flow.id:undefined,controller,forceStopId:randomUUID(),
+  const job={workflow:true,workflowRunId:embedded?flow.id:undefined,flow,controller,forceStopId:randomUUID(),
     roleIds:embedded?workflowRoleIds(flow):chat.roleIds,round:generated?(flow.nodeIndex ?? 0)+1:flow.round,rounds:goal?flow.maxRounds:generated?flow.nodes.length:flow.limit};
   running.set(chat.id,job);
   setImmediate(pumpWorkflows);
@@ -767,7 +772,7 @@ function pumpWorkflows(){
           Object.assign(attempt,{artifacts,receiptId,receiptLocation});
         }
         if (embedded&&receipt.stopConfirmed===false&&receipt.status!=='complete'&&
-            (signal.aborted||goal||!workflowEngine.unavailable(receipt))) flow.stopUnconfirmed=true;
+            (signal.aborted||flow.stopAfterNode||goal||!workflowEngine.unavailable(receipt))) flow.stopUnconfirmed=true;
         return receipt;
       } finally {
         signal.removeEventListener('abort', closeSkills);
@@ -783,6 +788,7 @@ function pumpWorkflows(){
     }
   }).finally(()=>{
     running.delete(chat.id);
+    if (flow.status!=='paused') delete flow.stopAfterNode;
     try {
       if (!embedded||!groupWorkflows.publish(store,chat,flow))store.save();
     } catch (error) {
@@ -1004,14 +1010,31 @@ handle('schedule-workflow',(id,definitionId,goal,at,note)=>{
   return addSchedule(chat, scheduledTasks.entry('workflow',at,{definition:structuredClone(definition),goal:goal.trim(),handoffNote:groupWorkflows.handoffNote(note)}));
 });
 
-handle('workflow-group-stop',(id,runId)=>{
+function requestWorkflowStop(id, flow, mode) {
+  if (!['immediate','after-node'].includes(mode)) throw new Error('无法识别工作流停止方式。');
+  const job=running.get(id);
+  if (job?.flow!==flow||job.controller.signal.aborted) return;
+  if (mode==='immediate') interruptChat(id);
+  else if (!flow.stopAfterNode) {
+    flow.stopAfterNode=true;
+    try {store.save();} catch (error) {delete flow.stopAfterNode;throw error;}
+  }
+  emit();
+}
+
+handle('workflow-stop-after-node',id=>{
+  const {workflow}=activeChat(id);
+  if (workflow?.status==='running') requestWorkflowStop(id,workflow,'after-node');
+});
+
+handle('workflow-group-stop',(id,runId,mode='immediate')=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
   if (flow.status==='queued') {
     flow.status='paused';
     if (flow.type==='goal') flow.reason='排队中的目标已暂停，可继续排队。';
     store.save();inputQueue.kick(chat.id);emit();
-  } else if (flow.status==='running'&&running.get(id)?.workflowRunId===flow.id) {
-    interruptChat(id);emit();
+  } else if (flow.status==='running') {
+    requestWorkflowStop(id,flow,mode);
   }
 });
 
@@ -1040,13 +1063,14 @@ handle('workflow-group-resume',(id,runId,guidance='',resolution)=>{
     emit();setImmediate(pumpWorkflows);return;
   }
   if (guidance.trim()) store.message(id,{kind:'user',text:guidance.trim(),status:'accepted',workflowRunId:flow.id,workflowTitle:flow.title});
-  if (flow.type==='generated'||flow.type==='teams') {
+  if (!flow.stopAfterNode&&(flow.type==='generated'||flow.type==='teams')) {
     delete flow.candidateOrder;
     if (flow.selection?.via!=='priority'||flow.status==='unavailable'||!flow.selection.items.length) {
       delete flow.selection;
       flow.index=0;
     }
   }
+  delete flow.stopAfterNode;
   flow.pending=null;flow.status='queued';flow.reason='';chat.unread=false;
   store.save();emit();setImmediate(pumpWorkflows);
 });
@@ -1123,11 +1147,14 @@ handle('workflow-resume',(id,mode,guidance='')=>{
   if(typeof guidance!=='string'||guidance.length>16000)throw new Error('Enter up to 16,000 characters of additional guidance.');
   if(guidance.trim())store.message(id,{kind:'user',text:guidance.trim(),status:'accepted'});
   if(mode==='review')flow.stage='review';
-  delete flow.candidateOrder;
-  if (flow.selection?.via !== 'priority' || flow.status === 'unavailable' || !flow.selection.items.length) {
-    delete flow.selection;
-    flow.index = 0;
+  if (!flow.stopAfterNode||mode==='review') {
+    delete flow.candidateOrder;
+    if (flow.selection?.via !== 'priority' || flow.status === 'unavailable' || !flow.selection.items.length) {
+      delete flow.selection;
+      flow.index = 0;
+    }
   }
+  delete flow.stopAfterNode;
   flow.pending=null;flow.status='queued';flow.reason='';
   chat.unread=false;
   store.save();emit();updateBadges();setImmediate(pumpWorkflows);
@@ -2147,15 +2174,22 @@ async function requestQuit(restart = false, applyUpdate = false) {
         { label: '重置缩放', role: 'resetZoom' }, { label: '放大', role: 'zoomIn' }, { label: '缩小', role: 'zoomOut' },
       ] },
     ]));
+    const {pauseAfterNode, allowBackup}=require('./workflow-pause.cjs');
     for(const chat of store.state.chats) {
-      if(chat.workflow)engineForWorkflow(chat.workflow).recover(chat);
+      if(chat.workflow) {
+        engineForWorkflow(chat.workflow).recover(chat);
+        pauseAfterNode(chat.workflow);
+        if(chat.workflow.status!=='paused') delete chat.workflow.stopAfterNode;
+      }
       for(const flow of chat.workflowRuns||[]) {
         const pending = flow.type!=='goal' && flow.pending && chat.messages.find(message=>message.kind==='assistant'&&message.workflowAttemptId===flow.pending);
         engineForWorkflow(flow).recover({...chat,workflow:flow});
-        if (pending?.workflowSubmitted && pending.status==='interrupted') {
+        if ((pending?.workflowSubmitted && pending.status==='interrupted') || !allowBackup(flow,pending)) {
           flow.stopUnconfirmed=true;
           flow.status='needs_check';
         }
+        pauseAfterNode(flow);
+        if (flow.status!=='paused') delete flow.stopAfterNode;
         groupWorkflows.publish(store,chat,flow);
       }
     }

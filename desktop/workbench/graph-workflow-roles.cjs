@@ -1,6 +1,7 @@
 const {randomUUID} = require('node:crypto');
 const {backupHandover, unavailable} = require('./workflow.cjs');
 const {label} = require('./workflow-ratings.js');
+const {pauseAfterNode, allowBackup} = require('./workflow-pause.cjs');
 
 const roleIds = node => [node.roleId, ...(node.backupRoleIds || [])].filter(Boolean);
 
@@ -60,8 +61,9 @@ async function runAttempt(flow, node, fields, prompt, {turn, save, signal}, sett
     attempt.status = 'cancelled';
     flow.pending = null;
     flow.status = 'paused';
-  } else settleAttempt(flow, node, attempt, receipt, settle, !signal.aborted);
+  } else settleAttempt(flow, node, attempt, receipt, settle, !signal.aborted&&allowBackup(flow,receipt));
   if (signal.aborted && flow.status === 'running') flow.status = 'paused';
+  else pauseAfterNode(flow);
   save();
 }
 

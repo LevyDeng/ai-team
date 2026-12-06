@@ -168,13 +168,14 @@ async function run({store,services,fixture,js,window}) {
   await eventually(()=>js(`Boolean($('force-stop'))`));
   const bannerButtons=await js(`(() => {
     const banner=$('chat-banner');
-    const buttons=['view-running-workflow','stop-running-workflow','force-stop'].map(id=>$(id).getBoundingClientRect());
+    const buttons=['view-running-workflow','stop-after-workflow-node','stop-running-workflow','force-stop'].map(id=>$(id).getBoundingClientRect());
     return {right:banner.getBoundingClientRect().right-parseFloat(getComputedStyle(banner).paddingRight),
       gap:parseFloat(getComputedStyle(banner).columnGap),buttons:buttons.map(({left,right,top})=>({left,right,top}))};
   })()`);
-  const [boardButton,stopButton,forceButton]=bannerButtons.buttons;
+  const [boardButton,stopAfterButton,stopButton,forceButton]=bannerButtons.buttons;
   assert.ok(Math.abs(forceButton.right-bannerButtons.right)<1);
-  assert.ok(Math.abs(stopButton.left-boardButton.right-bannerButtons.gap)<1);
+  assert.ok(Math.abs(stopAfterButton.left-boardButton.right-bannerButtons.gap)<1);
+  assert.ok(Math.abs(stopButton.left-stopAfterButton.right-bannerButtons.gap)<1);
   assert.ok(Math.abs(forceButton.left-stopButton.right-bannerButtons.gap)<1);
   assert.ok(Math.abs(boardButton.top-forceButton.top)<1);
   await invoke('group-stop',b.id,runId);
@@ -353,6 +354,49 @@ async function run({store,services,fixture,js,window}) {
   } finally {bridge.close();}
   await goalSmoke({store,services,fixture,js,window,invoke,open});
   await batchSmoke({store,services,fixture,js,invoke,open});
+  await pauseAfterNodeSmoke({store,services,fixture,js,invoke,open});
+}
+
+async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
+  const [role]=fixture.roles;
+  const chat=store.createChat({name:'Pause at node boundary',projectId:fixture.project.id,roleIds:[role.id]});
+  const definition=await invoke('group-save',chat.id,null,{title:'Pause fixture',structured:true,entry:'n1',nodes:[
+    {id:'n1',kind:'loop',title:'Production',rounds:2,mode:'fixed',exits:[{label:'Done',to:'complete'}],
+      body:{entry:'n1',nodes:[{id:'n1',kind:'role',roleId:role.id,title:'Review',instruction:'Review this batch.',
+        exits:[{label:'Reviewed',to:'iteration_end'}]}]}},
+  ]});
+  const calls=[];
+  services.agents.run=async(id,participant,_project,signal,_summary,context)=>{
+    const {promise,resolve}=Promise.withResolvers();
+    calls.push({round:context.workflowPath.at(-1).round, signal, release:resolve});
+    await promise;
+    return store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,status:'complete',
+      text:'Reviewed batch.',workflowAttemptId:context.workflowAttemptId,workflowRunId:context.workflowContextRunId});
+  };
+  await open({id:chat.id,projectId:chat.projectId});
+  await invoke('group-start',chat.id,definition.id,'Verify both batches');
+  await eventually(()=>calls.length===1);
+  await eventually(()=>js(`Boolean($('stop-after-workflow-node'))`));
+  await js(`$('stop-after-workflow-node').click()`);
+  const [flow]=chat.workflowRuns;
+  await eventually(()=>store.persisted().chats.find(item=>item.id===chat.id).workflowRuns[0].stopAfterNode);
+  await eventually(()=>js(`$('stop-after-workflow-node')?.disabled && !$('group-workflow-stop').disabled`));
+  assert.equal(calls[0].signal.aborted,false);
+  assert.equal(flow.status,'running');
+  calls[0].release();
+  await eventually(()=>flow.status==='paused');
+  assert.equal(flow.attempts[0].status,'complete');
+  assert.equal(calls.length,1);
+  assert.equal(flow.publishedAt,undefined);
+  await invoke('group-resume',chat.id,flow.id);
+  await eventually(()=>calls.length===2);
+  assert.deepEqual(calls.map(call=>call.round),[1,2]);
+  await invoke('group-stop',chat.id,flow.id,'after-node');
+  calls[1].release();
+  await eventually(()=>flow.publishedAt);
+  assert.equal(flow.status,'complete');
+  assert.equal(flow.stopAfterNode,undefined);
+  assert.equal(chat.messages.filter(message=>message.workflowResult).length,1);
 }
 
 async function batchSmoke({store,services,fixture,js,invoke,open}) {
