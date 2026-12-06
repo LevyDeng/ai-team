@@ -537,10 +537,7 @@ function renderMessages() {
       element.querySelector('.chat-role-avatar')?.remove();
     }
     if (m.geminiWeb) renderGeminiWebTurn(element, c, m);
-    const reasoning = element.querySelector('.message-reasoning'); reasoning.hidden = !m.thinking; if (reasoning.querySelector('pre').textContent !== (m.thinking || '')) reasoning.querySelector('pre').textContent = m.thinking || '';
-    renderMessageTools(element.querySelector('.message-tools'), c.id, m);
-    if (m.kind === 'assistant'&&!m.workflowResult) element.querySelector('.message-meta>span').textContent = engineLabel(role(m.roleId)?.engine) + ' · ' + (locationOf(m.locationId)?.name || '') + (m.model ? ' · ' + m.model : '');
-    if(m.kind==='assistant'&&m.nativeSession){const meta=element.querySelector('.message-meta');let badge=meta.querySelector('.native-session-label');if(!badge){badge=document.createElement('span');badge.className='native-session-label';meta.append(badge);}badge.textContent=m.nativeSession.mode==='resumed'?'沿用原生会话':m.nativeSession.mode==='compatibility'?'历史衔接（CLI 不支持恢复）':'新原生会话';badge.title=m.nativeSession.id||'等待 CLI 返回会话 ID';}
+    renderMessageSupplement(element,c.id,m);
     const login = element.querySelector('.native-login'); if (login) { login.hidden = !['CODEX_LOGIN_REQUIRED','CODEX_LOGIN_CHECK_FAILED','CODEX_DESKTOP_LOGIN_REQUIRED','CODEX_DESKTOP_LOGIN_CHECK_FAILED','VENDOR_LOGIN_REQUIRED'].includes(m.errorCode); login.textContent = m.errorCode?.startsWith('CODEX_DESKTOP_') ? '检查桌面版登录' : '登录此角色'; }
     const modelChoice = element.querySelector('.select-task-model'); if (modelChoice) modelChoice.hidden = m.errorCode !== 'CODEX_MODEL_REQUIRED';
     const reset = element.querySelector('.reset-failed-session');
@@ -562,10 +559,7 @@ function renderMessages() {
       if (m.kind === 'user') {body.replaceChildren();if(m.text){const text=document.createElement('div');text.className='user-message-text';text.textContent=m.text;body.append(text);}if(m.attachments?.length){const files=document.createElement('div');files.className='message-attachments';attachmentCards(files,m.attachments,{projectId:c.projectId});body.append(files);}}
       else if (m.text) renderChatMarkdown(body,m.text,c,m.id);
       else body.textContent = m.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE' ? '尚未接通 WorkBuddy 桌面账号，本次未收到回复。' : m.errorCode === 'CODEX_MODEL_REQUIRED' ? '请先选择本对话使用的模型。' : m.errorCode === 'CODEX_DESKTOP_LOGIN_REQUIRED' ? '请先在桌面版 Codex 中登录，再重新发送。' : m.errorCode === 'CODEX_LOGIN_REQUIRED' ? '需要登录此角色后才能开始任务。' : m.status === 'running' ? '正在思考…' : '没有收到回复内容。';
-      const statusLabels={running:m.geminiWeb?'待录入回复':'生成中',complete:'',failed:'失败',interrupted:'已中断',cancelled:'已暂停',submitting:'等待 CLI 接收',unconfirmed:'提交未确认'};
-      element.querySelector('.message-state').textContent = m.status==='running'
-        ? (backgroundActivityLabels[m.activity] || (['Finishing agent','Closing the finished agent process'].includes(m.activity)?'正在收尾':statusLabels.running))
-        : statusLabels[m.status] || '';
+      element.querySelector('.message-state').textContent = messageStatus(m,timedOut);
       const note = element.querySelector('.message-note'); note.hidden = !m.note; note.textContent = m.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE' ? '桌面版已登录不代表独立子进程能获得加密凭据。当前桌面账号兼容接入仍未完成；不会自动改用 API Key 或另一种计费方式。原提问已保留，无需重复输入。' : m.errorCode === 'CODEX_MODEL_REQUIRED' ? '对话模型留空时会跟随角色默认。两处均未设置，请点击“选择本对话模型”；复用登录不会自动采用桌面版的默认模型，原提问已保留。' : m.errorCode?.startsWith('CODEX_DESKTOP_LOGIN_') ? '此角色复用桌面版 Codex 的登录。请在桌面版完成登录后重试；无需在这里重复授权，原提问已保留。' : m.errorCode === 'CODEX_LOGIN_REQUIRED' ? '此角色尚未登录 Codex。点击“登录此角色”完成授权后，再发送消息。也可在角色设置中选择复用桌面版登录；原提问已保留在聊天记录中。' : m.errorCode === 'CODEX_LOGIN_CHECK_FAILED' ? '无法确认此角色的 Codex 登录状态。请点击“登录此角色”重新授权；原提问已保留在聊天记录中。' : m.note ? uiError(m.note) : '';
       if(m.warningCode==='CLAUDE_PERMISSION_DENIED'||m.note==='Some tools require approval. Use the project terminal or classic interface to approve them.')note.textContent=m.permission==='danger-full-access'?'本次已使用 Claude 完全权限，仍有工具被拒绝。请检查 Claude 管理策略、工具自身限制或 MCP 服务授权；容器和 Linux 用户权限不会自动提升。':'本次有工具需要审批。可在角色 → 连接配置 → Agent 运行权限中选择完全权限，保存后重新发送任务。已结束的请求无法在另一个终端补批；原提问和回复已保留。';
       if(m.note==='CLI submission was not confirmed. Restore this message to retry.')note.textContent='连接结束前尚未确认 CLI 收到消息。文字和附件已保留，可点击“恢复输入”重试。';
@@ -590,7 +584,6 @@ function renderMessages() {
       if(m.warningCode==='CODEX_SHUTDOWN_WARNING'){note.hidden=false;const shutdown=m.cliShutdown;if(shutdown?.reason==='cleanup_timeout')note.textContent='回复已完成。CLI 在 '+Math.ceil(shutdown.graceMs/1000)+' 秒收尾等待内未退出，已回收该进程；这不表示回答失败，任务没有重新执行。';else if(shutdown?.reason==='nonzero_exit')note.textContent='回复已完成；随后 CLI 以非零退出码 '+shutdown.exitCode+' 结束。回答已保留，任务没有重新执行。';else if(shutdown?.reason==='signal_exit')note.textContent='回复已完成；随后 CLI 收到 '+shutdown.exitSignal+' 信号而结束。回答已保留，任务没有重新执行。';else if(shutdown)note.textContent='回复已完成；CLI 已结束，但退出状态不足以判断原因。回答已保留，任务没有重新执行。';else note.textContent='回复已完成，CLI 已回收，任务没有重新执行。旧记录未区分超时回收与异常退出，不能仅凭此提示判断 CLI 崩溃。';}
       if(m.errorCode==='CLI_SHUTDOWN_STALLED'){note.hidden=false;note.textContent='模型已发出结束事件，但 CLI 进程未能正常关闭。已有回复保留，程序没有自动重跑任务，请检查本次进程状态。';}
       if (timedOut) {
-        element.querySelector('.message-state').textContent = '超时中断';
         note.hidden = false;
         note.textContent = workflowStepTimeoutText + (m.stopConfirmed === false ? ' 尚未确认相关进程已停止。' : '');
       }
@@ -677,6 +670,35 @@ function renderMessages() {
     if (historyView !== view || view?.newer) return;
     list.scrollTop = list.scrollHeight; autoBottom = false; markReadAtBottom();
   });
+}
+function messageStatus(message,timedOut) {
+  if (timedOut) return '超时中断';
+  if (message.status!=='running') return ({failed:'失败',interrupted:'已中断',cancelled:'已暂停',submitting:'等待 CLI 接收',unconfirmed:'提交未确认'})[message.status]||'';
+  return backgroundActivityLabels[message.activity]||(['Finishing agent','Closing the finished agent process'].includes(message.activity)
+    ? '正在收尾' : message.geminiWeb?'待录入回复':'生成中');
+}
+function renderMessageSupplement(element,chatId,message) {
+  const reasoning=element.querySelector('.message-reasoning');
+  const summary=reasoning.querySelector('pre');
+  reasoning.hidden=!message.thinking;
+  if (summary.textContent!==(message.thinking||'')) summary.textContent=message.thinking||'';
+  renderMessageTools(element.querySelector('.message-tools'),chatId,message);
+  if (message.kind!=='assistant') return;
+  const meta=element.querySelector('.message-meta');
+  if (!message.workflowResult) {
+    meta.querySelector(':scope > span').textContent=[engineLabel(role(message.roleId)?.engine),locationOf(message.locationId)?.name,message.model].filter(Boolean).join(' · ');
+  }
+  let badge=meta.querySelector('.native-session-label');
+  if (message.nativeSession) {
+    if (!badge) {
+      badge=document.createElement('span');
+      badge.className='native-session-label';
+      meta.append(badge);
+    }
+    badge.textContent=({resumed:'沿用原生会话',compatibility:'历史衔接（CLI 不支持恢复）'})[message.nativeSession.mode]||'新原生会话';
+    badge.title=message.nativeSession.id||'等待 CLI 返回会话 ID';
+  } else badge?.remove();
+  renderCacheBadge(meta,message);
 }
 function renderMessageTools(tools, id, message) {
   tools.hidden = !message.activityCount;
@@ -1963,6 +1985,40 @@ function openBranch(source) {
     await openConversationResult(result);
   },'创建分支');
 }
+const tokenCount = new Intl.NumberFormat('zh-CN');
+const cacheDate = new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function cachePercent(usage) {
+  return usage?.inputTokens ? Math.round(100*usage.cachedInputTokens/usage.inputTokens)+'%' : '未提供';
+}
+function expiryText(entry) {
+  if (!entry?.estimatedExpiresAt) return '预计过期时间未知';
+  const bound = {minimum:'不早于',maximum:'最晚至'}[entry.expiryBound] || '';
+  return (entry.expiryScope==='write'?'新写入部分':'')+'预计过期'+(bound?'（'+bound+'）':'')+' '+cacheDate.format(entry.estimatedExpiresAt);
+}
+function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
+  let badge=meta.querySelector('.message-cache-usage');
+  if (!usage?.inputTokens && !requests?.length) { badge?.remove(); return; }
+  if (!badge) {
+    badge=document.createElement('details');
+    badge.className='message-cache-usage';
+    badge.append(document.createElement('summary'),document.createElement('ol'));
+    meta.append(badge);
+  }
+  const key=JSON.stringify([usage,requests]);
+  if (badge._usage === key) return;
+  badge._usage = key;
+  const summary=badge.querySelector('summary');
+  const count=requests?.length;
+  summary.textContent = count === 1 ? '缓存命中 '+cachePercent(requests[0])+' · '+expiryText(requests[0])
+    : count ? count+' 次请求 · 缓存命中 '+cachePercent(usage) : '本轮汇总 · 缓存命中 '+cachePercent(usage)+' · 预计过期时间未知';
+  const rows=(count ? requests : [usage]).map(entry=>{
+    const row=document.createElement('li');
+    row.textContent=['缓存命中 '+cachePercent(entry),entry?.inputTokens && '命中 '+tokenCount.format(entry.cachedInputTokens)+' / 输入 '+tokenCount.format(entry.inputTokens),expiryText(entry)].filter(Boolean).join(' · ');
+    return row;
+  });
+  badge.querySelector('ol').replaceChildren(...rows);
+}
+
 function openHandoff(source, proposal, prompt) {
   const targets=state.chats.filter(c=>c.id!==source.id&&!c.disbandedAt&&c.roleIds.some(roleEnabled)).sort((a,b)=>Number(b.projectId===source.projectId)-Number(a.projectId===source.projectId)||b.updatedAt-a.updatedAt);
   const selectedTarget=proposal?.targetChatId||targets[0]?.id;
@@ -2856,15 +2912,20 @@ function renderWorkflowChatMessage(view, message) {
     (message.kind==='skill'?message.skillName||'技能':'工作流');
   const avatarMarkup=user?'<img class="user-icon" src="icons/user.svg" alt="我">':
     message.roleId?avatar(role(message.roleId)):group();
+  const timedOut=isWorkflowStepTimeout(c,message);
+  const note=timedOut?workflowStepTimeoutText+(message.stopConfirmed===false?' 尚未确认相关进程已停止。':''):message.note;
   article.innerHTML=avatarMarkup+'<div class="message-content">'+
-    (user?'':'<div class="message-meta"><b>'+esc(speaker)+'</b></div>')+
+    (user?'':'<div class="message-meta"><b>'+esc(speaker)+'</b><span></span></div>')+
     (path?'<p class="workflow-message-label hint">'+esc(path)+'</p>':'')+
     '<div class="message-bubble"></div><div class="message-images" hidden></div>'+
-    (message.note?'<div class="message-note">'+esc(uiError(message.note))+'</div>':'')+
+    '<details class="message-reasoning" hidden><summary>思考摘要（CLI 提供）</summary><pre></pre></details>'+
+    '<details class="message-tools" hidden><summary>工具活动</summary><ul></ul></details>'+
+    (note?'<div class="message-note">'+esc(uiError(note))+'</div>':'')+
     '<div class="message-footer"><time>'+new Date(message.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</time>'+
-    '<span class="message-state">'+esc(({running:'生成中',failed:'失败',cancelled:'已暂停',interrupted:'已中断'})[message.status]||'')+'</span>'+
+    '<span class="message-state">'+esc(messageStatus(message,timedOut))+'</span>'+
     '<button type="button" class="quiet" data-run-message-details>'+(message.truncated?'查看全文':'运行详情')+'</button>'+
     '<button type="button" class="quiet" data-run-copy>复制全文</button></div></div>';
+  renderMessageSupplement(article,c.id,message);
   const body=article.querySelector('.message-bubble');
   if (user) {
     const text=document.createElement('div');
@@ -2979,6 +3040,10 @@ function openWorkflowRecords(c,run) {
     const element=renderWorkflowChatMessage(view,message);
     if (old) {
       window.deskMessageImages.remove(old.element.querySelector('.message-images'));
+      for (const selector of ['.message-reasoning','.message-tools','.message-cache-usage']) {
+        const details=element.querySelector(selector);
+        if (details&&!details.hidden&&old.element.querySelector(selector)?.open) details.open=true;
+      }
       old.element.replaceWith(element);
     } else if (earlier) earlier.append(element);
     else rows.append(element);

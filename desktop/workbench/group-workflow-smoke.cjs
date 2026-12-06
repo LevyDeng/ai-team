@@ -144,6 +144,12 @@ async function run({store,services,fixture,js,window}) {
       } else {
         const exit=firstReceiverAttempts===1||firstReceiverAttempts===4?1:2;
         Object.assign(message,{status:'complete',text:'Receiver evidence '+firstReceiverAttempts+'\nWORKFLOW: EXIT '+exit});
+        if (firstReceiverAttempts===1) Object.assign(message,{
+          model:'fixture-model',locationId:participant.locationId,nativeSession:{mode:'resumed',id:'fixture-session'},
+          thinking:'Fixture reasoning summary',activities:[{status:'complete',title:'Inspect fixture evidence'}],
+          cacheUsage:{inputTokens:100,cachedInputTokens:60},
+          cacheRequests:[{inputTokens:100,cachedInputTokens:60,estimatedExpiresAt:Date.UTC(2026,11,6)}],
+        });
       }
     }
     services.agents.emit({chatId:id,message});
@@ -166,6 +172,19 @@ async function run({store,services,fixture,js,window}) {
   assert.equal(await js(`document.querySelector('#messages').textContent.includes('Receiver evidence 1')`),false);
   await js(`$('view-running-workflow').click()`);
   await eventually(()=>js(`Array.from(document.querySelectorAll('#workflow-records .message.assistant .message-bubble')).some(element=>element.textContent.includes('Receiver evidence 1'))`));
+  const runMessage=`$('workflow-records').querySelector('.message.assistant')`;
+  assert.match(await js(`${runMessage}.querySelector('.message-meta').textContent`),/fixture-model/);
+  assert.equal(await js(`${runMessage}.querySelector('.native-session-label').title`),'fixture-session');
+  assert.match(await js(`${runMessage}.querySelector('.message-cache-usage summary').textContent`),/60%/);
+  assert.equal(await js(`${runMessage}.querySelector('.message-reasoning pre').textContent`),'Fixture reasoning summary');
+  await js(`${runMessage}.querySelector('.message-tools').open=true;${runMessage}.querySelector('.message-cache-usage').open=true`);
+  await eventually(()=>js(`${runMessage}.querySelector('.message-tools li')?.textContent.includes('Inspect fixture evidence')`));
+  const cachedReceipt=b.messages.find(message=>message.text.startsWith('Receiver evidence 1'));
+  cachedReceipt.cacheUsage.cachedInputTokens=75;
+  cachedReceipt.cacheRequests[0].cachedInputTokens=75;
+  services.agents.emit({chatId:b.id,message:cachedReceipt});
+  await eventually(()=>js(`${runMessage}.querySelector('.message-cache-usage[open] summary')?.textContent.includes('75%')`));
+  assert.equal(await js(`$('workflow-records').querySelectorAll('.message.assistant').length >= 2 && !$('workflow-records').querySelectorAll('.message.assistant')[1].querySelector('.message-cache-usage')`),true);
   assert.equal(await js(`getComputedStyle($('chat-view')).display`),'none');
   assert.equal(await js(`$('dialog').open`),false);
   fs.writeFileSync(path.join(store.directory,'workflow-chat.png'),(await window.webContents.capturePage()).toPNG());

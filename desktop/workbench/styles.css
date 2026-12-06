@@ -63,6 +63,11 @@ body:not(.tools-wide):not(.mobile-web) #tools-panel {
 }
 #tools-resize { position:absolute;inset:0 auto 0 0;width:8px;z-index:2;cursor:col-resize;touch-action:none; }
 #tools-resize:hover, #tools-resize:focus-visible, body.tools-resizing #tools-resize { box-shadow:inset 3px 0 var(--green); }
+.message-meta:has(.message-cache-usage) { flex-wrap:wrap; }
+.message-cache-usage { color:var(--muted);font-size:12px; }
+.message-cache-usage summary { cursor:pointer; }
+.message-cache-usage[open] { flex-basis:100%; }
+.message-cache-usage ol { padding-inline-start:2em;margin:4px 0; }
 body.tools-resizing, body.tools-resizing * { cursor:col-resize!important;user-select:none!important; }
 body.tools-wide #tools-resize, body.mobile-web #tools-resize { display:none; }
 @media(max-width:1220px) { .chat-header>button { font-size:12px;padding:8px; } .chat-header .heading { flex:1; } .heading h1 { font-size:21px; } body:has(#tools-panel:not([hidden])) .composer-footer>span { display:none; } body:has(#tools-panel:not([hidden])) #summary { display:none; } .message-meta { flex-wrap:wrap; } }
