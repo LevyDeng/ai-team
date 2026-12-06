@@ -114,10 +114,19 @@ const emit = () => {
 const sendMessage = ({ chatId, message }) => {
   const chat = chatById(chatId);
   if (!chat || message.workflowInstruction) return;
+  const {privateRuns,publicMessage}=require('./conversations.cjs');
+  const hidden=privateRuns(chat);
+  if (hidden.has(message.workflowRunId)&&!message.workflowResult) {
+    const event={chatId,workflowRecordChanged:message.workflowRunId};
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:message',event);
+    phoneBridge?.broadcast('desk:message',event);
+    return;
+  }
+  if (!message.taskOutputOnly&&!publicMessage(message,hidden)) return;
   const value = message.taskOutputOnly ? {chatId, message:chatRunView(message)} : {
     chatId, message: messageView(message), updatedAt: chat.updatedAt,
-    atEnd: chat.messages.findLast(item=>!item.workflowInstruction&&!item.taskOutputOnly)?.id === message.id,
-    lastMessage: messagePreview(chat.messages.findLast(item => !item.moderatorTask&&!item.workflowInstruction)) };
+    atEnd: chat.messages.findLast(item=>publicMessage(item,hidden))?.id === message.id,
+    lastMessage: messagePreview(chat.messages.findLast(item => !item.moderatorTask&&publicMessage(item,hidden))) };
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:message', value);
   phoneBridge?.broadcast('desk:message', value);
 };
@@ -653,6 +662,7 @@ function pumpWorkflows(){
   if(!next)return;
   const {chat,flow}=next, controller=new AbortController();
   const embedded=Boolean(flow.id);
+  const batchEnabled=require('./workflow-batches.cjs').enabled(flow);
   const executionChat=embedded?{...chat,workflow:flow,
     get messages(){return chat.messages.filter(message=>message.workflowRunId===flow.id);}}:chat;
   const generated = Array.isArray(flow.nodes), goal = flow.type==='goal';
@@ -678,7 +688,7 @@ function pumpWorkflows(){
       const project=currentProject(), role=effectiveRole(chat,goalLeader(chat,project,flow.moderatorRoleId));
       Object.assign(job,{phase:task.kind,roleId:role.id,roleIds:workflowRoleIds(flow),round:flow.round,taskId:undefined});
       emit();
-      return agents.run(chat.id,role,project,signal,false,{moderatorTask:task});
+      return agents.run(chat.id,role,project,signal,false,{moderatorTask:task,workflowContextRunId:flow.id,workflowTitle:flow.title});
     }:undefined,
     describe(id) {
       const role = store.state.roles.find(item => item.id === id);
@@ -691,8 +701,9 @@ function pumpWorkflows(){
       const role = effectiveRole(chat, workflowModerationRole(project, flow.moderatorRoleId));
       job.phase = 'workflow-route'; job.roleId = role.id; job.round = flow.structured?flow.attempts.length+1:generated?flow.nodeIndex+1:flow.round; job.taskId = undefined;
       emit();
-      const context=embedded&&flow.structured?{workflowContextRunId:flow.id,workflowTitle:flow.title}:{};
-      const message = await agents.run(chat.id, role, project, signal, false, {...context,moderatorTask:task});
+      const context=embedded?{workflowContextRunId:flow.id,workflowTitle:flow.title}:{};
+      const message = await agents.run(chat.id, role, project, signal, false,
+        {...context,moderatorTask:task,workflowBatchKeys:task.workflowBatchKeys});
       if (message.status !== 'complete' || signal.aborted) return;
       if (message.warningCode === 'CLAUDE_PERMISSION_DENIED') {
         message.status = 'failed';
@@ -736,16 +747,25 @@ function pumpWorkflows(){
         [{title:attempt.stage==='review'?'验收':'执行',round:attempt.round}]);
       const step=embedded?{workflowRunId:flow.id,workflowTitle:flow.title,workflowPath:path}:{};
       store.message(chat.id,{kind:'user',text:prompt,status:'accepted',workflowAttemptId:attempt.id,
-        ...step,...(embedded?{workflowInstruction:true}:{})});
+        ...step,...((embedded||batchEnabled)?{workflowInstruction:true}:{}),
+        ...(attempt.batchKeys && {workflowBatchKeys:attempt.batchKeys})});
       emit();
       const closeSkills = () => skills.closeTask(attempt.id);
       signal.addEventListener('abort', closeSkills, {once:true});
       try {
         const context=embedded?{workflowContextRunId:flow.id,workflowTitle:flow.title,workflowPath:path,
-          messages:groupWorkflows.context(chat,flow,attempt.id),ignoreModeratorMemory:true,discussion:undefined}:{};
+          ignoreModeratorMemory:true,discussion:undefined}:{};
+        if (batchEnabled) Object.assign(context,groupWorkflows.batchContext(chat,flow,attempt,structuredWorkflows.current(flow)),
+          {ignoreModeratorMemory:true,workflowBatchKeys:attempt.batchKeys});
+        else if (flow.groupDelivery==='summary') Object.assign(context,groupWorkflows.deliveryContext(chat,flow,attempt));
+        else if (embedded) context.messages=groupWorkflows.context(chat,flow,attempt.id);
         const teamAssignments = invitations.context(chat, project, store.state.roles, role.id);
         const worker=effectiveRole(!goal||chat.roleIds.includes(role.id)?chat:null,role);
         const receipt=await agents.run(chat.id,worker,project,signal,false,{...context,teamAssignments,relayReplies:true,workflowAttemptId:attempt.id,taskId:attempt.id});
+        if (flow.groupDelivery==='summary'&&!flow.structured&&!goal&&receipt.status==='complete') {
+          const {artifacts,receiptId,receiptLocation}=require('./workflow-batches.cjs').evidenceFields(receipt.text||'',receipt);
+          Object.assign(attempt,{artifacts,receiptId,receiptLocation});
+        }
         if (embedded&&receipt.stopConfirmed===false&&receipt.status!=='complete'&&
             (signal.aborted||goal||!workflowEngine.unavailable(receipt))) flow.stopUnconfirmed=true;
         return receipt;
@@ -790,6 +810,59 @@ function groupWorkflowRun(id, runId) {
   return {chat,flow};
 }
 
+handle('workflow-group-records',(id,runId,{offset=0,messageId,backgroundId}={})=>{
+  const chat=store.get('chats',id), flow=chat.workflowRuns?.find(run=>run.id===runId);
+  if (!flow) throw new Error('找不到这次工作流运行，请重新选择。');
+  if (backgroundId!==undefined) {
+    const original=backgroundId==='startup'?flow.baseSnapshot:flow.activeSources?.includes(backgroundId)?flow.sourceSnapshots?.[backgroundId]:null;
+    if (!original) throw new Error('这次运行没有该背景记录。');
+    const messages=original.messages||flow.baseSnapshot?.messages||[];
+    if (!Number.isSafeInteger(offset)||offset<0||offset>messages.length) throw new Error('背景记录页码无效。');
+    if (messageId!==undefined) {
+      const message=messages.find(item=>item.id===messageId);
+      if (!message) throw new Error('找不到这条背景记录。');
+      return {message};
+    }
+    const {bounded}=require('./workflow-batches.cjs');
+    return {title:original.name,records:messages.slice(offset,offset+30).map(({id,kind,roleName,text})=>
+      ({id,kind,roleName,preview:bounded(text||'',500,'…')})),nextOffset:offset+30<messages.length?offset+30:null};
+  }
+  const rows=chat.messages.filter(message=>message.workflowRunId===runId);
+  if (messageId!==undefined) {
+    const message=rows.find(row=>row.id===messageId);
+    if (!message) throw new Error('找不到这次运行中的记录。');
+    const inputs=readMessageDetail(message,'workflowInputManifest')||[];
+    return {message:messageView(message),activities:readMessageDetail(message,'activities')||[],
+      terminal:readMessageDetail(message,'terminal')||'',inputs:inputs.map(input=>({...input,brief:flow.workflowInputBriefs?.[input.revision]??input.brief}))};
+  }
+  if (!Number.isSafeInteger(offset)||offset<0||offset>rows.length) throw new Error('运行记录页码无效。');
+  const {bounded}=require('./workflow-batches.cjs');
+  return {title:flow.title,status:flow.status,reason:flow.blocker?.question||flow.reason,goal:flow.goal,handoffNote:flow.handoffNote,
+    assignment:offset===0?groupWorkflows.brief(flow):undefined,
+    sources:(flow.activeSources||[]).map(source=>({id:source,name:flow.sourceSnapshots?.[source]?.name,at:flow.sourceSnapshots?.[source]?.at})),
+    total:rows.length,nextOffset:offset+30<rows.length?offset+30:null,
+    records:rows.slice(offset,offset+30).map(({id,at,kind,roleName,locationId,status,text,note,workflowPath,workflowBatchKeys,workflowAttemptId,workflowInstruction,workflowResult})=>
+      ({id,at,kind,roleName,locationId,status,workflowPath,workflowBatchKeys,workflowAttemptId,workflowInstruction,workflowResult,
+        preview:bounded(text||note||'',500,'…')}))};
+});
+
+handle('workflow-group-session-reset',(id,runId,messageId,expectedSessionId)=>{
+  const {chat,flow}=groupWorkflowRun(id,runId);
+  ensureWorkflowSlot(chat);
+  if (flow.stopUnconfirmed||!groupWorkflows.resumableStatuses.has(flow.status)) throw new Error('请确认任务停止后再重新建立会话。');
+  const receipt=chat.messages.find(message=>message.id===messageId&&message.workflowRunId===runId&&message.kind==='assistant');
+  if (!receipt||!['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(receipt.errorCode)||
+      !expectedSessionId||receipt.nativeSession?.id!==expectedSessionId) throw new Error('找不到需要重新建立的运行会话。');
+  const attempt=flow.attempts.find(item=>item.id===receipt.workflowAttemptId);
+  const key=attempt?.batchKeys?.at(-1);
+  const owner=key?flow.batchSessions?.[key]?.[attempt.inputContext==='handoff'?'handoff':'batch']:flow;
+  const record=owner?.nativeSessions?.[receipt.roleId];
+  if (!record||record.id!==expectedSessionId) throw new Error('本次运行的会话绑定已变更。');
+  delete owner.nativeSessions[receipt.roleId];
+  try {store.save();} catch(error){owner.nativeSessions[receipt.roleId]=record;throw error;}
+  emit();return true;
+});
+
 function ensureWorkflowSlot(chat) {
   if (groupWorkflows.activeRun(chat)||inputBusy(chat.id)||inputQueue.dispatching.has(chat.id)||interactiveAgents.active(chat.id)) {
     throw new Error('请先结束此群聊正在运行的任务或交互终端。');
@@ -809,23 +882,30 @@ function configureGroupWorkflow(chat, value, goal, saving=false) {
     workflowProjectRoles(project,store.state.roles),{optionalGoal:true});
 }
 
-handle('workflow-group-save',(id,definitionId,value)=>{
+handle('workflow-group-save',(id,definitionId,value,expectedRevision)=>{
   const chat=groupWorkflowChat(id);
   const previous=chat.workflowDefinitions||[];
-  if (definitionId && !previous.some(item=>item.id===definitionId)) throw new Error('找不到要保存的工作流。');
+  const current=previous.find(item=>item.id===definitionId);
+  if (definitionId && !current) throw new Error('找不到要保存的工作流。');
+  if (expectedRevision!==undefined && (!current || !require('./workflow-edit-tools.cjs').matchesRevision(current,expectedRevision))) {
+    throw new Error('工作流在修改稿生成后已更新。请重新读取当前版本并请 AI 生成新的修改稿。');
+  }
   if (definitionId && groupWorkflows.activeRun(chat)?.definitionId===definitionId) throw new Error('请停止工作流后再编辑。');
-  const configured=configureGroupWorkflow(chat,value,'',true);
+  const delivery=groupWorkflows.deliveryOptions(value,current);
+  const configured=configureGroupWorkflow(chat,{...value,...delivery},'',true);
   const title=typeof configured.title==='string'&&configured.title.trim();
   if (!title||title.length>100) throw new Error('请填写工作流名称（最多 100 字）。');
   const idValue=definitionId||randomUUID();
   let definition={...configured,id:idValue,title};
+  const sessionOptions=require('./native-sessions.cjs').workflowReuse(configured);
   if (configured.type==='generated') {
     const {nodes,reworkLimit,moderatorRoleId}=configured;
-    definition={id:idValue,type:'generated',title,nodes,reworkLimit,moderatorRoleId};
+    definition={id:idValue,type:'generated',title,nodes,reworkLimit,moderatorRoleId,...sessionOptions};
   } else if (configured.type==='teams') {
     const {teams,moderatorRoleId,criteria,limit}=configured;
-    definition={id:idValue,type:'teams',title,teams,moderatorRoleId,criteria,limit};
+    definition={id:idValue,type:'teams',title,teams,moderatorRoleId,criteria,limit,...sessionOptions};
   }
+  Object.assign(definition,delivery);
   if (groupWorkflows.sourceIds(definition).some(source=>!store.state.chats.some(item=>item.id===source))) {
     throw new Error('有来源群聊已删除，请重新选择。');
   }
@@ -835,7 +915,7 @@ handle('workflow-group-save',(id,definitionId,value)=>{
   return definition;
 });
 
-function startGroupWorkflow(id,definitionId,goal='',savedDefinition) {
+function startGroupWorkflow(id,definitionId,goal='',savedDefinition,note='') {
   const chat=groupWorkflowChat(id);
   ensureWorkflowSlot(chat);
   const definition=savedDefinition || chat.workflowDefinitions?.find(item=>item.id===definitionId);
@@ -852,7 +932,8 @@ function startGroupWorkflow(id,definitionId,goal='',savedDefinition) {
     return [source, source===id?{name:chat.name,at}:groupWorkflows.freeze(sourceChat,at)];
   }));
   const previous=chat.workflowRuns||[];
-  Object.assign(flow,{id:randomUUID(),definitionId,sourceSnapshots,baseSnapshot:groupWorkflows.freeze(chat,at)});
+  Object.assign(flow,{id:randomUUID(),definitionId,sourceSnapshots,baseSnapshot:groupWorkflows.freeze(chat,at),
+    ...(definition.groupDelivery&&{groupDelivery:definition.groupDelivery}),handoffNote:groupWorkflows.handoffNote(note)});
   chat.workflowRuns=[...previous,flow];
   if (goal.trim()) {
     const updatedAt=chat.updatedAt;
@@ -864,7 +945,7 @@ function startGroupWorkflow(id,definitionId,goal='',savedDefinition) {
   emit();setImmediate(pumpWorkflows);
   return flow.id;
 }
-handle('workflow-group-start',(id,definitionId,goal='')=>startGroupWorkflow(id,definitionId,goal));
+handle('workflow-group-start',(id,definitionId,goal='',note='')=>startGroupWorkflow(id,definitionId,goal,undefined,note));
 handle('workflow-group-goal-start',(id,value)=>{
   const chat=groupWorkflowChat(id), input=goalWorkflows.normalizeInput(value);
   const previous=chat.workflowRuns||[];
@@ -879,6 +960,7 @@ handle('workflow-group-goal-start',(id,value)=>{
   const project=store.get('projects',chat.projectId);
   goalLeader(chat,project,input.leaderId);
   const parent=goalParent(chat,input.parentRunId), flow=goalWorkflows.configure(input);
+  Object.assign(flow,groupWorkflows.deliveryOptions(input),{handoffNote:groupWorkflows.handoffNote(input.handoffNote)});
   if (parent) flow.parentContext={goal:parent.goal,criteria:parent.criteria,reason:parent.reason};
   flow.baseSnapshot=groupWorkflows.freeze(chat,flow.createdAt);
   const {updatedAt}=chat, count=chat.messages.length;
@@ -914,12 +996,12 @@ handle('workflow-group-goal-accept',(id,runId)=>{
   }
   return {runId,acceptedAt:flow.acceptedAt};
 });
-handle('schedule-workflow',(id,definitionId,goal,at)=>{
+handle('schedule-workflow',(id,definitionId,goal,at,note)=>{
   const chat=groupWorkflowChat(id), definition=chat.workflowDefinitions?.find(item=>item.id===definitionId);
   if (!definition) throw new Error('请先保存工作流。');
   if (typeof goal !== 'string' || goal.length > 16000) throw new Error('任务目标最多 16000 字。');
   configureGroupWorkflow(chat,definition,goal.trim());
-  return addSchedule(chat, scheduledTasks.entry('workflow',at,{definition:structuredClone(definition),goal:goal.trim()}));
+  return addSchedule(chat, scheduledTasks.entry('workflow',at,{definition:structuredClone(definition),goal:goal.trim(),handoffNote:groupWorkflows.handoffNote(note)}));
 });
 
 handle('workflow-group-stop',(id,runId)=>{
@@ -935,7 +1017,7 @@ handle('workflow-group-stop',(id,runId)=>{
 
 handle('workflow-group-resume',(id,runId,guidance='',resolution)=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
-  if (flow.type==='goal' && flow.stopUnconfirmed) throw new Error('请先确认上一次任务的进程已停止。');
+  if (flow.stopUnconfirmed) throw new Error('请先确认上一次任务的进程已停止。');
   ensureWorkflowSlot(chat);
   if (!groupWorkflows.resumableStatuses.has(flow.status)) throw new Error('这次运行当前无法继续。');
   if (typeof guidance!=='string'||guidance.length>16000) throw new Error('补充说明最多 16000 字。');
@@ -1006,6 +1088,13 @@ handle('workflow-create',value=>{
   const graphRoles = value.type === 'graph' ? workflowProjectRoles(project,store.state.roles) : null;
   const workflow = graphRoles ? graphWorkflows.configure(value,graphRoles) :
     generated ? generatedConfiguration(value,project) : workflowEngine.configure(value,store.state.roles.filter(role => role.enabled !== false));
+  if (require('./workflow-batches.cjs').enabled(workflow)) {
+    workflow.sourceSnapshots=Object.fromEntries(groupWorkflows.sourceIds(workflow).map(id=>{
+      const source=store.state.chats.find(item=>item.id===id);
+      if (!source) throw new Error('有来源群聊已删除，请修改上文节点后重试。');
+      return [id,groupWorkflows.freeze(source,workflow.createdAt)];
+    }));
+  }
   if (!generated && workflow.moderatorRoleId) workflowModerationRole(project,workflow.moderatorRoleId);
   const roleIds = workflowRoleIds(workflow).filter(id=>!graphRoles || graphRoles.some(role=>role.id===id));
   if (generated) {
@@ -1270,7 +1359,7 @@ function pumpScheduledTasks(now = Date.now()) {
         prepareInput(task.value,true);
         inputQueue.submit(chat.id,task.value,'queue',{scheduled:true});
       } else if (task.kind==='workflow') {
-        startGroupWorkflow(chat.id,task.value.definition.id,task.value.goal,task.value.definition);
+        startGroupWorkflow(chat.id,task.value.definition.id,task.value.goal,task.value.definition,task.value.handoffNote);
       } else {
         chat.workflow.status='queued';
         try { store.save(); } catch (error) { chat.workflow.status='scheduled'; throw error; }

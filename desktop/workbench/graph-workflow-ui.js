@@ -41,6 +41,13 @@
     editor.start();
     if (readOnly) editor.editor_mode = 'fixed';
     const tools = root.querySelector('.graph-toolbar');
+    if (initial.itemPlan) {
+      const plan=initial.itemPlan;
+      tools.insertAdjacentHTML('beforeend',`<span class="hint">清单共 ${esc(plan.total)} 项 · ${esc(plan.manifest||(plan.ids?'显式编号':'按顺序编号'))}</span>
+        <label>每批数量<input type="number" min="1" value="${esc(plan.batchSize)}" ${readOnly?'disabled':''} data-item-batch-size></label>`);
+      const batchSize=tools.querySelector('[data-item-batch-size]');
+      batchSize.oninput=()=>{plan.batchSize=batchSize.valueAsNumber;};
+    }
     const breadcrumb = document.createElement('div');
     breadcrumb.className='graph-breadcrumb';
     if (structured) tools.before(breadcrumb);
@@ -64,6 +71,14 @@
     function changeEntry(id) {
       entry=id;
       Object.assign(scopes.at(-1).graph,{entry});
+    }
+
+    function removeOrphanedHandoffs(graph) {
+      for (const child of graph.nodes) {
+        if (child.iterationContext === 'batch') continue;
+        delete child.inputContext;
+        if (child.body) removeOrphanedHandoffs(child.body);
+      }
     }
 
     function refreshNode(node) {
@@ -177,6 +192,7 @@
         (selected && !choices.some(role=>role.id===selected)?option(selected,'原角色当前不可用',selected):'')+
         choices.map(role=>option(role.id,role.name+' · '+role.location,selected)).join('');
       const nextBackup = eligible.find(role=>role.id!==primary && !backups.includes(role.id));
+      const inBatch = scopes.some(scope=>scope.node?.iterationContext==='batch');
       const backupFields = `<div class="graph-inspector-actions"><strong>替补角色</strong>
         <button type="button" data-add-backup ${!nextBackup||backups.length>=99?'disabled':''}>添加替补</button></div>
         ${backups.map((id,index)=>`<div class="graph-backup-row"><label>第 ${index+1} 顺位<select data-backup-role="${index}">
@@ -193,10 +209,15 @@
         `<label>执行角色<select data-field="roleId">${option('','请选择角色',node.roleId)}${roleOptions(node.roleId,eligible.filter(role=>!backups.includes(role.id)))}</select></label>`}
         ${backupFields}
         <label>任务提示词与验收标准<textarea data-field="instruction" rows="4" maxlength="4000">${esc(node.instruction)}</textarea></label>
+        ${inBatch?'<label class="graph-checkbox"><input data-field="inputContext" type="checkbox" '+(node.inputContext==='handoff'?'checked':'')+'>仅接收交接与本批复审记录</label>':''}
         ${structured?'':`<label>最多执行次数（含首次）<input data-field="limit" type="number" min="1" max="50" value="${esc(node.limit)}"></label>`}`;
       const loopFields = `
         <label>循环方式<select data-field="mode">${option('fixed','固定轮数',node.mode)}${option('until','满足条件时提前跳出',node.mode)}</select></label>
         <label>最多轮次<input data-field="rounds" type="number" min="1" max="50" value="${esc(node.rounds)}"></label>
+        <label class="graph-checkbox"><input data-field="iterationContext" type="checkbox" ${node.iterationContext==='batch'?'checked':''}>每轮开启新批次</label>
+        ${node.iterationContext==='batch'?'<label>批次说明<textarea data-field="batchBrief" rows="3" maxlength="4000">'+esc(node.batchBrief)+'</textarea></label><p class="hint">下一批接收进度摘要。允许复用时仅在批内续聊，每步隔离仍逐步开启会话，群聊保留自己的会话。</p>':''}
+        ${node.firstItem!==undefined?`<label>起始编号<input type="number" min="1" data-field="firstItem" value="${esc(node.firstItem)}"></label>
+        <label>结束编号<input type="number" min="1" data-field="lastItem" value="${esc(node.lastItem)}"></label>`:''}
         <p class="hint">连接到「本轮结束」后自动进入下一轮。「跳出循环」结束当前这一层。</p>`;
       const contextFields = `<label>来源群聊<select data-field="sourceChatId">${option('','请选择群聊',node.sourceChatId)}
         ${node.sourceChatId&&!chats.some(chat=>chat.id===node.sourceChatId)?option(node.sourceChatId,'来源群聊已删除',node.sourceChatId):''}
@@ -224,6 +245,21 @@
       inspector.querySelectorAll('[data-field]').forEach(field=>{
         field.oninput = () => {
           const name = field.dataset.field;
+          if (name==='iterationContext') {
+            if (field.checked) node.iterationContext='batch';
+            else {
+              delete node.iterationContext;
+              delete node.batchBrief;
+              if (!inBatch) removeOrphanedHandoffs(node.body);
+            }
+            showNode();
+            return;
+          }
+          if (name==='inputContext') {
+            if (field.checked) node.inputContext='handoff';
+            else delete node.inputContext;
+            return;
+          }
           node[name] = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
           if (name==='localOnly') {
             if (node.localOnly && !roles.some(role=>role.id===node.roleId && role.local)) node.roleId='';
@@ -344,7 +380,7 @@
     showNode();
     const read = () => {
       Object.assign(scopes.at(-1).graph,{nodes,entry});
-      return {entry:initial.entry,nodes:initial.nodes,...(structured?{structured:true}:{})};
+      return {entry:initial.entry,nodes:initial.nodes,...(structured?{structured:true}:{}),...(initial.itemPlan&&{itemPlan:initial.itemPlan})};
     };
     read.setProgress = frames => {progress=frames||[];refreshSelection();};
     read.fit = () => {

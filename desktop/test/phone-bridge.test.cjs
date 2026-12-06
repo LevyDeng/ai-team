@@ -136,6 +136,10 @@ function createTestBridge(t, extra = {}) {
     ['workflow-group-goal-accept', {withSender:false,fn:(chatId,runId)=>{
       calls.push({method:'workflow-group-goal-accept',chatId,runId});return {runId,acceptedAt:123};
     }}],
+    ['workflow-group-records', {withSender:false,fn:(chatId,runId,cursor)=>{
+      if(chatId!=='chat-1'||runId!=='goal-run')throw new Error('Run is outside the requested conversation.');
+      return {runId,cursor,records:[]};
+    }}],
     ['workbench-quit', {
       withSender: false,
       fn: () => ({ quit: true }),
@@ -269,6 +273,9 @@ test('PhoneBridge pairing, undefined RPC arg restoration, method guards, and Web
     {method:'workflow-group-goal-start',chatId:'chat-1',input:goalInput},
     {method:'workflow-group-goal-accept',chatId:'chat-1',runId:'goal-run'},
   ]);
+  assert.deepEqual((await goalRpc('workflow-group-records',['chat-1','goal-run',{offset:30}])).result,
+    {runId:'goal-run',cursor:{offset:30},records:[]});
+  assert.match((await goalRpc('workflow-group-records',['another-chat','goal-run',{}])).error,/outside/);
 
   // Blocked admin method & sensitive method guard
   const blocked = await drain(await fetch(`${base}/api/rpc`, {

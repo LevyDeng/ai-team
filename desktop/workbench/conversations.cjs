@@ -1,4 +1,9 @@
 const { effectiveRole } = require('./chat-settings.js');
+const {enabled:batchWorkflow} = require('./workflow-batches.cjs');
+const summaryDelivery = flow => flow?.groupDelivery==='summary';
+const privateRuns = chat => new Set(chat.workflowRuns?.filter(summaryDelivery).map(run=>run.id));
+const publicMessage = (message, hidden) => !message.workflowInstruction&&!message.taskOutputOnly&&
+  (!hidden.has(message.workflowRunId)||message.workflowResult===true);
 function copyPersona(role) {
   return { persona: role?.persona || '', examples: role?.examples || '' };
 }
@@ -22,9 +27,11 @@ function initialize(chat, roles) {
 function historyFor(chat, role, summary = false) {
   const published = new Map(chat.workflowRuns?.filter(run => run.publishedAt).map(run => [run.id,run.publishedAt]));
   const internal = chat.workflowContextRunId;
+  const compactRuns = new Set(chat.workflowRuns?.filter(run=>run.publishedAt&&(summaryDelivery(run)||batchWorkflow(run))).map(run=>run.id));
   const messages=chat.messages.filter(message => !message.moderatorTask&&
     (!message.workflowRunId || message.workflowRunId === internal ||
-      (published.has(message.workflowRunId) && !message.workflowInstruction)) &&
+      (published.has(message.workflowRunId) && !message.workflowInstruction &&
+        (chat.includeBatchReceipts || !compactRuns.has(message.workflowRunId) || message.workflowResult))) &&
     ['user', 'assistant','skill'].includes(message.kind) && (message.text||message.attachments?.length||message.note) && !['running','submitting','unconfirmed'].includes(message.status) &&
     (summary || chat.relayReplies !== false || message.workflowRunId || message.branchContext || message.kind === 'user' || message.kind==='skill'&&(!message.callerRoleId||message.callerRoleId===role.id)||message.roleId === role.id)).map(message=>message.kind==='skill'?{...message,kind:'assistant',roleName:'Skill /'+message.command,text:[message.text,message.note].filter(Boolean).join('\n')}:message);
   if (!internal && published.size) {
@@ -46,4 +53,4 @@ function replyRoleIds(chat, available = chat.roleIds) {
   const selected = defaultReplies(undefined, available, chat.defaultReplyRoleIds);
   return selected.length ? selected : [...available];
 }
-module.exports = { initialize, copyPersona, effectiveRole, historyFor, defaultReplies, replyRoleIds };
+module.exports = { initialize, copyPersona, effectiveRole, historyFor, defaultReplies, replyRoleIds, summaryDelivery,privateRuns,publicMessage };

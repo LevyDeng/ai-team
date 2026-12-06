@@ -24,6 +24,7 @@ async function run({store,services,fixture,js,window}) {
   store.message(a.id,{kind:'user',text:'Source before launch',status:'accepted'});
   store.message(c.id,{kind:'user',text:'Second source context',status:'accepted'});
   await open({id:a.id,projectId:a.projectId});
+  assert.equal(await js(`$('group-workflow-reuse').value`),'run');
   await js(`$('group-workflow-title').value='Source workflow';
     document.querySelector('[data-field="roleId"]').value=${JSON.stringify(role.id)};
     document.querySelector('[data-field="roleId"]').dispatchEvent(new Event('input'));
@@ -33,6 +34,8 @@ async function run({store,services,fixture,js,window}) {
   await eventually(()=>a.workflowDefinitions?.length===1);
   assert.equal(a.workflowRuns,undefined);
   const sourceDefinition=a.workflowDefinitions[0];
+  assert.equal(sourceDefinition.roleSessionMode,'run');
+  assert.equal(sourceDefinition.groupDelivery,'summary');
   await invoke('group-save',a.id,sourceDefinition.id,{...sourceDefinition,nodes:[
     {...sourceDefinition.nodes[0],exits:[{label:'Next',to:'n2'}]},
     roleNode('n3','Finish source',[{label:'Finished',to:'complete'}]),
@@ -148,15 +151,32 @@ async function run({store,services,fixture,js,window}) {
   await invoke('group-start',a.id,a.workflowDefinitions[0].id);
   await eventually(()=>sourceAttempts===2);
   assert.doesNotMatch(publicText(a),/Source still private/);
-  const runId=await invoke('group-start',b.id,bDefinition.id,'Receiver launch goal');
+  const runId=await invoke('group-start',b.id,bDefinition.id,'Receiver launch goal','Pinned acceptance budget');
   await eventually(()=>firstReceiverAttempts===2);
   await assert.rejects(invoke('group-start',b.id,other.id));
   assert.match(transfers[1],/Source before launch/);
+  assert.match(transfers[0],/Pinned acceptance budget/);
   assert.match(transfers[1],/Second source context/);
   assert.match(transfers[1],/Receiver evidence 1/);
   assert.doesNotMatch(transfers[1],/Source still private|Source finalized/);
   assert.doesNotMatch(publicText(b),/Receiver evidence 1|Receiver launch goal/);
-  await eventually(()=>js(`document.querySelector('#messages').textContent.includes('Receiver evidence 1')`));
+  await eventually(()=>js(`Boolean($('view-running-workflow'))`));
+  assert.equal(await js(`document.querySelector('#messages').textContent.includes('Receiver evidence 1')`),false);
+  await js(`$('view-running-workflow').click()`);
+  await eventually(()=>js(`$('workflow-records')?.textContent.includes('Receiver evidence 1')`));
+  await js(`$('dialog').close()`);
+  await eventually(()=>js(`Boolean($('force-stop'))`));
+  const bannerButtons=await js(`(() => {
+    const banner=$('chat-banner');
+    const buttons=['view-running-workflow','stop-running-workflow','force-stop'].map(id=>$(id).getBoundingClientRect());
+    return {right:banner.getBoundingClientRect().right-parseFloat(getComputedStyle(banner).paddingRight),
+      gap:parseFloat(getComputedStyle(banner).columnGap),buttons:buttons.map(({left,right,top})=>({left,right,top}))};
+  })()`);
+  const [boardButton,stopButton,forceButton]=bannerButtons.buttons;
+  assert.ok(Math.abs(forceButton.right-bannerButtons.right)<1);
+  assert.ok(Math.abs(stopButton.left-boardButton.right-bannerButtons.gap)<1);
+  assert.ok(Math.abs(forceButton.left-stopButton.right-bannerButtons.gap)<1);
+  assert.ok(Math.abs(boardButton.top-forceButton.top)<1);
   await invoke('group-stop',b.id,runId);
   await eventually(()=>b.workflowRuns[0].status==='paused');
   assert.doesNotMatch(publicText(b),/Interrupted intermediate evidence/);
@@ -167,7 +187,8 @@ async function run({store,services,fixture,js,window}) {
   changed.nodes[1].rounds=1;
   await invoke('group-save',b.id,bDefinition.id,changed);
   blockInitialReceiver=false;
-  await invoke('group-resume',b.id,runId,'Resume fixture guidance');
+  await eventually(()=>js(`$('stop-running-workflow')?.textContent.includes('待确认')`));
+  await js(`$('stop-running-workflow').click();$('workflow-record-guidance').value='Resume fixture guidance';$('dialog-form').requestSubmit()`);
   await eventually(()=>b.workflowRuns[0].publishedAt);
   assert.equal(b.workflowRuns[0].status,'complete');
   assert.equal(b.workflowRuns[0].nodes[1].rounds,2);
@@ -176,14 +197,28 @@ async function run({store,services,fixture,js,window}) {
   assert.match(transfers[2],/Interrupted intermediate evidence/);
   assert.doesNotMatch(transfers[2],/Source finalized/);
   assert.match(publicText(b),/Receiver launch goal/);
-  assert.match(publicText(b),/Receiver evidence 1/);
-  assert.match(publicText(b),/Interrupted intermediate evidence/);
+  assert.doesNotMatch(publicText(b),/Receiver evidence 1|Interrupted intermediate evidence/);
   assert.equal(b.messages.filter(message=>message.workflowResult).length,1);
   assert.equal(store.persisted().chats.find(chat=>chat.id===b.id).workflowRuns[0].status,'complete');
+
+  const historical=structuredClone(other);
+  delete historical.groupDelivery;
+  delete historical.roleSessionMode;
+  b.workflowDefinitions=b.workflowDefinitions.map(definition=>definition.id===historical.id?historical:definition);
+  store.save();
+  const editedHistorical=await invoke('group-save',b.id,historical.id,{...historical,title:'Historical shared workflow'});
+  assert.equal(editedHistorical.groupDelivery,undefined);
+  assert.equal(editedHistorical.roleSessionMode,undefined);
 
   await invoke('group-start',b.id,bDefinition.id);
   await eventually(()=>b.workflowRuns[1]?.publishedAt);
   assert.match(transfers.at(-1),/Source finalized/);
+  const priorRecords=await invoke('group-records',b.id,runId);
+  const resumedAnswer=priorRecords.records.find(record=>record.preview==='Resume fixture guidance');
+  assert.ok(resumedAnswer);
+  assert.equal((await invoke('group-records',b.id,runId,{messageId:resumedAnswer.id})).message.text,'Resume fixture guidance');
+  await assert.rejects(invoke('group-records',b.id,b.workflowRuns[1].id,{messageId:resumedAnswer.id}));
+  await assert.rejects(invoke('group-records',a.id,runId));
 
   await js(`$('group-workflow-teams').click();$('wf-title').value='Fixture teams';$('wf-criteria').value='Record the verifier outcome';$('dialog-form').requestSubmit();`);
   await eventually(()=>b.workflowDefinitions.some(item=>item.type==='teams'));
@@ -191,7 +226,8 @@ async function run({store,services,fixture,js,window}) {
   const teams=b.workflowDefinitions.find(item=>item.type==='teams');
   await invoke('group-start',b.id,teams.id);
   await eventually(()=>b.workflowRuns[2]?.publishedAt);
-  assert.match(publicText(b),/Implementation evidence.*Review evidence/s);
+  assert.match(publicText(b),/Review evidence/);
+  assert.doesNotMatch(publicText(b),/Implementation evidence/);
 
   const generated=await invoke('group-save',b.id,null,{type:'generated',title:'Fixture generated',reworkLimit:1,nodes:[
     {title:'Verify',instruction:'Collect test evidence',domain:'General',duty:'Review',mode:'ordered',roleIds:[role.id,backup.id]},
@@ -273,7 +309,145 @@ async function run({store,services,fixture,js,window}) {
   assert.equal(aiRun.stopUnconfirmed,undefined);
   assert.deepEqual(aiRun.attempts.map(attempt=>attempt.roleId),[role.id,backup.id,another.id,role.id,backup.id,another.id]);
   await eventually(()=>!services.running.has(b.id));
+  const editChat=store.createChat({name:'Workflow review fixture',projectId:fixture.project.id,roleIds:[role.id,backup.id]});
+  const saved=await invoke('group-save',editChat.id,null,fromAI);
+  await open({id:editChat.id,projectId:editChat.projectId});
+  const controller=new AbortController();
+  const workflow=require('./workflow-edit-tools.cjs').createWorkflowEditTools({store,chatId:editChat.id,roleId:role.id,
+    taskId:randomUUID(),signal:controller.signal,emit:services.agents.emit});
+  const bridge=await require('./mcp-tools.cjs').createTools({directories:[]},store,{},{workflow});
+  try {
+    const rpc=async (method,params)=>{
+      const reply=await fetch(bridge.url,{method:'POST',headers:{Authorization:'Bearer '+bridge.token},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+      return (await reply.json()).result;
+    };
+    const call=(name,args)=>rpc('tools/call',{name,arguments:args});
+    const value=reply=>{assert(!reply.isError,reply.content[0].text);return JSON.parse(reply.content[0].text);};
+    const tools=await rpc('tools/list');
+    assert.deepEqual(tools.tools.map(tool=>tool.name),['workflow_list','workflow_read','workflow_propose_update']);
+    assert.deepEqual(value(await call('workflow_list',{})).workflows,[{id:saved.id,title:saved.title}]);
+    assert.equal((await call('workflow_read',{workflowId:fromAI.id})).isError,true);
+    const {definition,revision}=value(await call('workflow_read',{workflowId:saved.id}));
+    const draft=structuredClone(definition);
+    draft.nodes[1].rounds=2;
+    draft.nodes[1].iterationContext='batch';
+    draft.nodes[1].batchBrief='Retain the approved fixture rules.';
+    const request={workflowId:saved.id,revision,draft,summary:'Increase the outer loop to two rounds.'};
+    const badDraft={...draft,entry:'n999'};
+    assert.equal((await call('workflow_propose_update',{...request,draft:badDraft})).isError,true);
+    const proposal=value(await call('workflow_propose_update',request));
+    assert.deepEqual(value(await call('workflow_propose_update',request)),proposal);
+    assert.equal(editChat.workflowDefinitions[0].nodes[1].rounds,1);
+    await eventually(()=>js(`Boolean(document.querySelector('[data-workflow-proposal]'))`));
+    await js(`document.querySelector('[data-workflow-proposal]').click()`);
+    await eventually(()=>js(`!$('group-workflow-discard-proposal').hidden&&groupWorkflowEditor.read().nodes[1].rounds===2`));
+    await js(`$('group-workflow-save').click()`);
+    await eventually(()=>editChat.workflowDefinitions[0].nodes[1].rounds===2);
+    assert.equal(editChat.workflowDefinitions[0].nodes[1].batchBrief,draft.nodes[1].batchBrief);
+    assert.equal(store.persisted().chats.find(chat=>chat.id===editChat.id).workflowDefinitions[0].nodes[1].rounds,2);
+    assert.equal(editChat.workflowRuns?.length||0,0);
+    await assert.rejects(invoke('group-save',editChat.id,saved.id,draft,revision),/工作流在修改稿生成后已更新/);
+    controller.abort();
+    assert.equal((await call('workflow_list',{})).isError,true);
+  } finally {bridge.close();}
   await goalSmoke({store,services,fixture,js,window,invoke,open});
+  await batchSmoke({store,services,fixture,js,invoke,open});
+}
+
+async function batchSmoke({store,services,fixture,js,invoke,open}) {
+  const role=fixture.roles[0];
+  const chat=store.createChat({name:'Batch UI fixture',projectId:fixture.project.id,roleIds:[role.id]});
+  const definition=await invoke('group-save',chat.id,null,{title:'Batch UI fixture',structured:true,entry:'n1',nodes:[
+    {id:'n1',kind:'loop',title:'Production',rounds:2,mode:'fixed',exits:[{label:'Done',to:'complete'}],
+      body:{entry:'n1',nodes:[{id:'n1',kind:'role',roleId:role.id,title:'Review',instruction:'Review current artifacts.',
+        exits:[{label:'Reviewed',to:'iteration_end'}]}]}},
+  ]});
+  await open({id:chat.id,projectId:chat.projectId});
+  await js(`$('group-workflow-select').value=${JSON.stringify(definition.id)};$('group-workflow-select').dispatchEvent(new Event('change'));
+    document.querySelector('[data-field="iterationContext"]').click();
+    const brief=document.querySelector('[data-field="batchBrief"]');
+    brief.value='Use the versioned fixture manifest.';brief.dispatchEvent(new Event('input'));
+    document.querySelector('[data-graph-body]').click();
+    document.querySelector('[data-field="inputContext"]').click();
+    $('group-workflow-save').click();`);
+  const saved=()=>chat.workflowDefinitions[0].nodes[0];
+  await eventually(()=>saved().body.nodes[0].inputContext==='handoff');
+  assert.equal(saved().batchBrief,'Use the versioned fixture manifest.');
+  const template=await invoke('template-save',chat.workflowDefinitions[0]);
+  assert.equal(template.nodes[0].body.nodes[0].inputContext,'handoff');
+  const at=Date.now()+60000;
+  await js(`api['schedule-workflow'](${JSON.stringify(chat.id)},${JSON.stringify(definition.id)},'Check scheduled batches',${at})`);
+  await js(`document.querySelector('#group-workflow-board .graph-back')?.click();
+    document.querySelector('[data-field="iterationContext"]').click();$('group-workflow-save').click();`);
+  await eventually(()=>saved().iterationContext===undefined);
+  assert.equal(saved().body.nodes[0].inputContext,undefined);
+
+  const calls=[];
+  services.agents.run=async(id,participant,project,_signal,_summary,context)=>{
+    const target=store.get('chats',id);
+    const transfer=prepare(participant,project,{...target,...context},false,buildPrompt);
+    calls.push({id,context,transfer});
+    return store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,
+      text:'Verified fixture artifacts.',status:'complete',workflowRunId:context.workflowContextRunId,
+      workflowAttemptId:context.workflowAttemptId,workflowBatchKeys:context.workflowBatchKeys});
+  };
+  services.pumpScheduledTasks(at);
+  await eventually(()=>chat.workflowRuns?.[0]?.publishedAt);
+  assert.equal(chat.workflowRuns[0].nodes[0].iterationContext,'batch');
+  assert.equal(chat.workflowRuns[0].nodes[0].body.nodes[0].inputContext,'handoff');
+  const standalone=await invoke('create',{...template,type:'graph',projectId:fixture.project.id,goal:'Run standalone batches',roleSessionMode:'step'});
+  await eventually(()=>store.get('chats',standalone.id).workflow.status==='complete');
+  assert.equal(calls.length,4);
+  assert.equal(new Set(calls.map(call=>call.context.workflowBatchKey)).size,4);
+  for (const call of calls) {
+    assert.equal(call.context.workflowInputContext,'handoff');
+    assert.match(call.transfer.prompt,/Use the versioned fixture manifest/);
+    assert(call.transfer.history);
+  }
+  await open({id:chat.id,projectId:chat.projectId});
+  await js(`const picker=$('group-workflow-template');picker.value=${JSON.stringify(template.id)};
+    picker.dispatchEvent(new Event('change'));$('group-workflow-load').click();`);
+  assert.equal(await js(`document.querySelector('[data-field="batchBrief"]').value`),template.nodes[0].batchBrief);
+  await js(`document.querySelector('[data-graph-body]').click()`);
+  assert.equal(await js(`document.querySelector('[data-field="inputContext"]').checked`),true);
+
+  const counted=structuredClone(template);
+  counted.title='Counted template';
+  counted.itemPlan={total:3,batchSize:5,manifest:'effects.json',ids:['fx1','fx2','fx3']};
+  Object.assign(counted.nodes[0],{firstItem:1,lastItem:3,rounds:1});
+  const countedTemplate=await invoke('template-save',counted);
+  await eventually(()=>js(`Array.from($('group-workflow-template').options).some(option=>option.value===${JSON.stringify(countedTemplate.id)})`));
+  await js(`{const picker=$('group-workflow-template');picker.value=${JSON.stringify(countedTemplate.id)};
+    picker.dispatchEvent(new Event('change'));$('group-workflow-load').click();}`);
+  assert.match(await js(`document.querySelector('#group-workflow-board .graph-toolbar').textContent`),/3.*effects\.json/);
+  assert.equal(await js(`document.querySelector('[data-field="lastItem"]').valueAsNumber`),3);
+  assert.equal(await js(`document.querySelector('[data-item-batch-size]').checkValidity()`),true);
+  await js(`$('group-workflow-save').click()`);
+  await eventually(()=>chat.workflowDefinitions.some(item=>item.title===counted.title&&item.itemPlan));
+  const countedDefinition=chat.workflowDefinitions.find(item=>item.title===counted.title);
+  assert.deepEqual(countedDefinition.itemPlan,counted.itemPlan);
+  const countedAt=at+60000;
+  await js(`api['schedule-workflow'](${JSON.stringify(chat.id)},${JSON.stringify(countedDefinition.id)},'Check counted batches',${countedAt})`);
+  const scheduled=chat.scheduledTasks.find(task=>task.at===countedAt);
+  assert.deepEqual(scheduled.value.definition.itemPlan,counted.itemPlan);
+  assert.equal(scheduled.value.definition.nodes[0].lastItem,3);
+
+  let reviews=0;
+  services.agents.run=async(id,participant,_project,_signal,_summary,context)=>{
+    const ids=++reviews===1?['outside-assignment']:counted.itemPlan.ids;
+    return store.message(id,{kind:'assistant',roleId:participant.id,status:'complete',
+      workflowRunId:context.workflowContextRunId,workflowAttemptId:context.workflowAttemptId,
+      text:'Checked current artifacts.\nWORKFLOW_ITEMS:\n'+JSON.stringify(ids.map(id=>({id,status:'accepted'})))});
+  };
+  const runId=await invoke('group-start',chat.id,countedDefinition.id,'Review the short list');
+  const run=chat.workflowRuns.find(flow=>flow.id===runId);
+  await eventually(()=>run.status==='needs_check');
+  await invoke('group-resume',chat.id,runId);
+  await eventually(()=>run.publishedAt);
+  assert.equal(run.status,'complete');
+  assert.equal(reviews,2);
+  assert.deepEqual(run.attempts[0].itemAssignment,run.attempts[1].itemAssignment);
 }
 
 async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
@@ -338,7 +512,9 @@ async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
       const output=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,moderatorTask:task.kind,
         goalTask:task.goalPhase,taskOutputOnly:true,workflowRunId:task.goalRunId,status:'complete',terminal:leaderLog,text:leaderLog});
       services.agents.emit({chatId:id,message:output});
-      const state=JSON.parse(task.prompt.split('\n\n').at(-1));
+      const sections=task.prompt.split('\n\n');
+      const background=sections.find(section=>section.startsWith('Goal background as JSON:\n'));
+      const state={...JSON.parse(background.slice('Goal background as JSON:\n'.length)),...JSON.parse(sections.at(-1))};
       const transcript=state.chatContext.messages.map(message=>message.text);
       if (id===chat.id) {
         assert.deepEqual(transcript.slice(0,3),[priorUser,priorReply,launchUpdate]);
@@ -375,8 +551,8 @@ async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
     if (!context.workflowContextRunId) {
       assert.equal(id,chat.id);
       const transcript=historyFor({...chat,...context},participant).map(message=>message.text);
-      assert(transcript.includes(revisedGoal)||transcript.includes('Benchmark the fixture'));
-      assert(transcript.includes(resultText));
+      assert(transcript.some(text=>text.includes(revisedGoal)||text.includes('Benchmark the fixture')));
+      assert(!transcript.includes(resultText));
       assert(!transcript.includes(leaderLog));
       assert(!transcript.some(text=>text.startsWith('Perform only')||text.includes('Perform only this assignment:')));
       followUps.push(transcript.at(-1));
@@ -386,9 +562,9 @@ async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
     assert.equal(participant.id,guest.id);
     const transcript=context.messages.map(message=>message.text);
     if (id===chat.id) {
-      assert.deepEqual(transcript.slice(0,3),[priorUser,priorReply,launchUpdate]);
-      assert(!transcript.includes(otherChatText));
-    } else assert.equal(transcript[0],otherChatText);
+      assert([priorUser,priorReply,launchUpdate].every(text=>transcript[0].includes(text)));
+      assert(!transcript[0].includes(otherChatText));
+    } else assert(transcript[0].includes(otherChatText));
     const message=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,locationId:'local',
       workflowRunId:context.workflowContextRunId,workflowTitle:context.workflowTitle,workflowPath:context.workflowPath,
       workflowAttemptId:context.workflowAttemptId,workflowSubmitted:true,status:'running',text:''});
@@ -443,7 +619,8 @@ async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
   assert.deepEqual(chat.inputQueue.map(entry=>entry.id),[firstQueued.queueId,secondQueued.queueId]);
   assert.equal(run.status,'running');
   assert(!historyFor(chat,{},true).some(message=>message.text===resultText||message.text===firstFollowUp));
-  const input={requestId:run.requestId,goal:run.goal,leaderId:leader.id,criteria:[edited],maxRounds:1,initialApproach};
+  const input={requestId:run.requestId,goal:run.goal,leaderId:leader.id,criteria:[edited],maxRounds:1,initialApproach,
+    roleSessionMode:run.roleSessionMode,handoffNote:run.handoffNote};
   assert.equal(await invoke('group-goal-start',chat.id,input),run.id);
   await assert.rejects(invoke('group-goal-start',chat.id,{...input,requestId:randomUUID()}));
   await assert.rejects(invoke('group-goal-start',chat.id,{...input,goal:'Different target'}));
@@ -517,15 +694,15 @@ async function goalSmoke({store,services,fixture,js,window,invoke,open}) {
   assert.equal(other.workflowRuns[0].round,0);
   await open({id:other.id,projectId:other.projectId});
   await js(`$('tools-close').click()`);
-  await eventually(()=>js(`!$('discussion-result').hidden&&$('discussion-result').textContent.includes(${JSON.stringify(blockedQuestion)})`));
-  await js(`$('goal-notice-action').click()`);
+  await eventually(()=>js(`!$('chat-banner').hidden&&$('chat-banner').textContent.includes(${JSON.stringify(blockedQuestion)})`));
+  await js(`$('stop-running-workflow').click()`);
   assert.match(await js(`$('dialog-body').textContent`),/Where is the fixture input stored/);
   assert.match(await js(`$('dialog-body').textContent`),/The benchmark needs the input location to run/);
   await js(`$('goal-guidance').value=${JSON.stringify(partialGuidance)};$('dialog-form').requestSubmit();`);
   await eventually(()=>other.workflowRuns[0].blocker?.question===remainingQuestion&&!services.running.has(other.id));
   assert.equal(other.workflowRuns[0].round,0);
-  await eventually(()=>js(`$('discussion-result').textContent.includes(${JSON.stringify(remainingExplanation)})`));
-  await js(`$('goal-notice-action').click()`);
+  await eventually(()=>js(`$('chat-banner').textContent.includes(${JSON.stringify(remainingQuestion)})`));
+  await js(`$('stop-running-workflow').click()`);
   const feedback=await js(`$('dialog-body').textContent`);
   assert(feedback.includes(remainingQuestion));
   assert(feedback.includes(remainingExplanation));

@@ -44,15 +44,17 @@ function cloneRoleName(roles, name, limit) {
   }
 }
 function searchChatMessages(chats, query, offset, includeChat = false) {
+  const {privateRuns,publicMessage}=require('./conversations.cjs');
   const needle = String(query).trim().slice(0, 300).toLowerCase();
   const start = Number.isInteger(offset) ? Math.max(0, offset) : 0;
   const matches = [];
   let total = 0;
   if (!needle) return { matches, total };
   for (const chat of chats) {
+    const hidden=privateRuns(chat);
     for (let position = chat.messages.length - 1; position >= 0; position--) {
       const message = chat.messages[position];
-      if (message.workflowInstruction || message.taskOutputOnly) continue;
+      if (!publicMessage(message,hidden)) continue;
       const value = messageText(message);
       const index = value.toLowerCase().indexOf(needle);
       if (index < 0) continue;
@@ -135,20 +137,26 @@ class Store {
   persisted() { return this.database.load({cache:false, eager:true}); }
   snapshot() { return structuredClone(this.state); }
   summary() {
+    const {privateRuns,publicMessage}=require('./conversations.cjs');
     const { chats, ...workspace } = this.state;
     return structuredClone({ ...workspace, chats: chats.map(chat => {
-      const { messages, nativeSessions, interactiveTerminals, moderatorMemory, voice, roleVoices, workflowRuns, scheduledTasks, ...metadata } = chat;
+      const hidden=privateRuns(chat);
+      const historyVersion = this.database.historyVersion(chat.id);
+      const { messages, nativeSessions, interactiveTerminals, moderatorMemory, voice, roleVoices, workflowRuns, workflow, scheduledTasks, ...metadata } = chat;
+      const {nativeSessions:workflowSessions,batchSessions:workflowBatchSessions,batchCheckpoints:workflowCheckpoints,sourceSnapshots:workflowSources,
+        batchLessons:workflowLessons,itemOutcomes:workflowOutcomes,assignedItems:workflowAssigned,...workflowOptions} = workflow || {};
       return {
         ...metadata,
+        ...(workflow?{workflow:{...workflowOptions}}:{}),
         ...(scheduledTasks?.length ? {scheduledTasks:scheduledTasks.map(require('./scheduled-tasks.cjs').view)} : {}),
         ...(workflowRuns?{workflowRuns:workflowRuns.map(flow=>{
           if (flow.type==='goal') return require('./goal-workflow.cjs').summary(flow);
-          const {baseSnapshot,sourceSnapshots,visits,activeSources,attempts,...run}=flow;
+          const {baseSnapshot,sourceSnapshots,visits,activeSources,attempts,nativeSessions,batchSessions,batchCheckpoints,batchLessons,itemOutcomes,assignedItems,workflowInputBriefs,...run}=flow;
           return {...run,attempts:attempts.slice(-1)};
         })}:{}),
-        historyVersion: this.database.historyVersion(chat.id),
+        historyVersion,
         nativeSessions: nativeSessions && Object.fromEntries(Object.entries(nativeSessions).map(([id, {seen, ...record}]) => [id, record])),
-        lastMessage: messagePreview(messages.findLast(message => !message.moderatorTask&&!message.workflowInstruction)),
+        lastMessage: messagePreview(messages.findLast(message => !message.moderatorTask&&publicMessage(message,hidden))),
       };
     }) });
   }
@@ -180,7 +188,9 @@ class Store {
     chat.draft = draft;
   }
   messagePage(chatId, { before, after, around } = {}) {
-    const messages = this.get('chats', chatId).messages.filter(message=>!message.workflowInstruction&&!message.taskOutputOnly);
+    const chat=this.get('chats',chatId), {privateRuns,publicMessage}=require('./conversations.cjs');
+    const hidden=privateRuns(chat);
+    const messages = chat.messages.filter(message=>publicMessage(message,hidden));
     const limit = 40;
     const last = Math.max(0, messages.length - limit);
     const anchor = before ?? after ?? around;
@@ -200,8 +210,12 @@ class Store {
   searchProject(projectId, query) {
     const needle = String(query).trim().slice(0, 300).toLowerCase();
     if (!needle) return [];
-    return this.state.chats.filter(chat => chat.projectId === projectId &&
-      chat.messages.some(message => !message.workflowInstruction&&!message.taskOutputOnly&&messageText(message).toLowerCase().includes(needle))).map(chat => chat.id);
+    const {privateRuns,publicMessage}=require('./conversations.cjs');
+    return this.state.chats.filter(chat => {
+      if (chat.projectId!==projectId) return false;
+      const hidden=privateRuns(chat);
+      return chat.messages.some(message=>publicMessage(message,hidden)&&messageText(message).toLowerCase().includes(needle));
+    }).map(chat => chat.id);
   }
   searchMessages(chatId, query, offset = 0) {
     return searchChatMessages([this.get('chats', chatId)], query, offset);

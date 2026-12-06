@@ -9,6 +9,13 @@
 #file-explorer { margin-left:auto; }
 #chat-banner #force-stop { flex:none;background:#b83232;border-color:#b83232;color:#fff; }
 #chat-banner #force-stop:hover:not(:disabled) { background:#a12626;border-color:#a12626; }
+#chat-banner:has(> .workflow-banner-actions) { flex-wrap:wrap; }
+#chat-banner .workflow-banner-status { min-width:0;overflow-wrap:anywhere; }
+#chat-banner > p.workflow-banner-status { flex-basis:100%; }
+.workflow-records { display:grid;gap:10px; }
+.workflow-records pre { white-space:pre-wrap;overflow-wrap:anywhere; }
+#chat-banner .workflow-banner-actions { display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:inherit;margin-inline-start:auto;max-width:100%; }
+#chat-banner .workflow-banner-actions > button { margin-left:0;white-space:nowrap; }
 .input-queue>summary { cursor:pointer;color:var(--accent-ink);font-size:13px; }
 .desktop-tool-inheritance { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:7px; }.desktop-tool-inheritance strong { font-size:14px;font-weight:500; } #r-desktop-tools-field>.hint { display:block; }
 .queue-top { display:flex;align-items:center;gap:8px;margin:4px 0; }.queue-top p { flex:1;min-width:0;overflow-wrap:anywhere; }
@@ -87,7 +94,7 @@ body.tools-wide #tools-resize, body.mobile-web #tools-resize { display:none; }
 .collaboration-fields select { width:100%; }
 .collaboration-effective { color:var(--green-dark);margin:8px 0 4px; }
 .project-guest-setting { border-top:1px solid var(--line);margin-top:20px;padding-top:8px; }
-.system-message.agent-invitation { color:var(--ink);background:var(--surface);border-left:3px solid var(--green);white-space:pre-wrap;overflow-wrap:anywhere; }
+.system-message.agent-invitation,.system-message.workflow-proposal { color:var(--ink);background:var(--surface);border-left:3px solid var(--green);white-space:pre-wrap;overflow-wrap:anywhere; }
 @media(max-width:580px) { .project-roles-layout,.collaboration-fields { grid-template-columns:1fr; } }
 .dialog-header { position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;background:var(--canvas);padding:8px 0 12px;margin:0 0 8px; }
 .dialog-header h2 { flex:1;min-width:0;margin:0;overflow-wrap:anywhere; }

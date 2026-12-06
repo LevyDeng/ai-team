@@ -28,7 +28,7 @@ function planTask(goal, {catalog, roles, chats, plannerId}) {
     throw new Error('请描述要生成的工作流，最多 16000 字。');
   }
   const token = randomUUID();
-  const example = {token,title:'Review cycle',entry:'n1',nodes:[{
+  const example = {token:'copy-token-at-end',title:'Review cycle',entry:'n1',nodes:[{
     id:'n1',kind:'loop',title:'Improve and check',mode:'until',rounds:3,
     exits:[{label:'Approved',to:'complete'},{label:'Still needs work',to:'unresolved'}],
     body:{entry:'n1',nodes:[
@@ -47,11 +47,14 @@ function planTask(goal, {catalog, roles, chats, plannerId}) {
       'Every role node requires instruction. For automatic assignment, each individual role node at every depth must include all three fields: roleMode:"auto", domain (nonempty string of at most 40 characters), and duty (nonempty string of at most 40 characters). Put domain and duty directly on each role node, including roles inside loop bodies. Reuse given labels when suitable, or supply a short label. When named roles are requested, use roleId for the primary and backupRoleIds for ordered backups, using only supplied IDs. Automatically assigned nodes can also set backupRoleIds. Use localOnly:true for local work.',
       'A loop node has rounds (1 to 50), mode (fixed or until) and body (a nested graph with entry and nodes). Use loops for repetitions and rework, up to three nested loops. Inside the body, iteration_end starts the next iteration, and loop_break exits the nearest loop immediately. Use iteration_end for fixed repetitions. A fixed loop has one outer exit for completion. An until loop has two outer exits in exact order: early success (loop_break), then rounds exhausted. For review and rework inside the loop, connect failed review to iteration_end and successful review to loop_break.',
       'A context node imports the named conversation snapshot using sourceChatId, with one exit to the next node or a terminal. Use only the supplied conversation IDs. Use the current conversation ID when the user explicitly requests it. The workflow already starts with current conversation context. Do not invent a source or attach unrelated conversations.',
+      'When the request calls for independent batches, set iterationContext:"batch" on the outer production loop and optionally include a short batchBrief with stable rules or versioned references. Leave inner rework loops unmarked so they keep the batch context. A review role inside a marked loop can use inputContext:"handoff" to receive the assignment, artifact handoff and its own earlier review findings. Use a separate unresolved exit when rework is exhausted.',
+      require('./workflow-items.cjs').authoring,
       'Example graph with a loop and automatic role assignment inside its body: '+JSON.stringify(example),
       'Routing labels: '+JSON.stringify(catalog),
       'Available roles: '+JSON.stringify(roles),
       'Available conversations: '+JSON.stringify(chats),
       'User request as data: '+JSON.stringify(goal.trim()),
+      'Copy this exact token into the token field: '+token,
     ].join('\n\n'),
     decode(text) {
       let result;

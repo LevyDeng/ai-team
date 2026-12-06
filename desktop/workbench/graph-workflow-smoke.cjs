@@ -38,11 +38,13 @@ async function run({window,store,directory,services,fixture,js}) {
       role.value=${JSON.stringify(role.id)};
       role.dispatchEvent(new Event('input'));
     }
+    $('graph-reuse').value='run';
     $('graph-template-save').click();
   })()`);
   await eventually(()=>store.state.workflowTemplates?.length===1);
   assert(await js(`$('graph-feedback').textContent.includes('修复与真机验收')`));
   const persisted=store.persisted().workflowTemplates[0];
+  assert.equal(persisted.roleSessionMode,'run');
   assert.equal(persisted.nodes[2].exits[1].to,'n2');
   assert.equal(persisted.nodes[3].localOnly,true);
   fs.writeFileSync(path.join(directory,'graph-workflow-editor.png'),(await window.webContents.capturePage()).toPNG());
@@ -52,6 +54,7 @@ async function run({window,store,directory,services,fixture,js}) {
     $('graph-template-select').value=${JSON.stringify(persisted.id)};
     $('graph-template-select').dispatchEvent(new Event('change'));$('graph-template-load').click()`);
   assert.equal(await js(`$('graph-goal').value`),'');
+  assert.equal(await js(`$('graph-reuse').value`),'run');
   assert.equal(await js(`document.querySelectorAll('.graph-canvas .connection').length`),8);
 
   const outcomes = [1,1,2,1,1,2,1,1,1,1,1,1,0,1];
@@ -77,6 +80,7 @@ async function run({window,store,directory,services,fixture,js}) {
   const flows=()=>store.state.chats.filter(chat=>chat.workflow?.type==='graph');
   await eventually(()=>attention.length===1);
   assert.equal(flows()[0]?.workflow.status,'complete');
+  assert.equal(flows()[0].workflow.roleSessionMode,'run');
   assert.deepEqual(flows()[0].workflow.attempts.map(a=>a.nodeIndex),[0,1,2,1,2,3,1,2,3]);
   await eventually(()=>js(`!$('dialog').open && $('workflow-status')?.textContent.includes('本地真机测试')`));
   await js(`[...$('workflow-status').querySelectorAll('button')].find(b=>b.textContent==='打开流程副本').click()`);

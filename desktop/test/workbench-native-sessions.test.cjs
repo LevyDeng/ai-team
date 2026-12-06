@@ -42,7 +42,196 @@ test('ACP role resumes after Store reload, applies the new model, transfers peer
   const second=await agents.run(chat.id,nextRole,f.project,AbortSignal.timeout(30000));assert.equal(second.status,'complete',second.note);assert.equal(second.agentSessionId,id);assert.equal(second.nativeSession.mode,'resumed');assert(second.text.includes('fixture-model-v2'));const saved=JSON.parse(fs.readFileSync(path.join(backend,id+'.json'),'utf8'));assert.equal(saved.inputs.length,2);assert(saved.inputs[1].includes('NEW_PEER_DELTA_MARKER'));assert(saved.inputs[1].includes('SECOND_NATIVE_TASK_MARKER'));assert(!saved.inputs[1].includes('FIRST_NATIVE_TASK_MARKER'));assert(!saved.inputs[1].includes('SESSION_REUSE_FIXTURE_REPLY 1'));
   fs.unlinkSync(path.join(backend,id+'.json'));store.message(chat.id,{kind:'user',text:'THIRD_NATIVE_TASK_MARKER',status:'accepted'});const third=await agents.run(chat.id,nextRole,f.project,AbortSignal.timeout(30000));assert.equal(third.status,'complete',third.note);assert.notEqual(third.agentSessionId,id);assert.equal(third.nativeSession.reason,'session_missing');const replacement=JSON.parse(fs.readFileSync(path.join(backend,third.agentSessionId+'.json'),'utf8'));assert.equal(replacement.inputs.length,1);assert(replacement.inputs[0].includes('THIRD_NATIVE_TASK_MARKER'));assert(replacement.inputs[0].includes('FIRST_NATIVE_TASK_MARKER'));
 });
-test('A project guest resumes the same goal after reload with scoped history and keeps its ordinary chat session',async t=>{
+test('Group workflows share the role session across runs and transfer only unseen in-scope messages',async t=>{
+  const workflows=require('../workbench/group-workflows.cjs');
+  const f=fixture(t),chatId=f.chat.id,backend=path.join(f.directory,'workflow-session-fixture');
+  const participant=f.store.saveRole({...f.roles[0],engine:'codebuddy',provider:'native',model:'fixture-model',
+    permission:'read-only',allowLocationTools:false,executable:path.join(__dirname,'fixtures/acp-session-agent.cjs')});
+  const peer=f.roles[1];
+  const adapter=store=>{
+    const agents=new Agents(store,{get:()=>''},{},()=>{}),prepare=agents.prepareLocal.bind(agents);
+    agents.prepareLocal=async(...args)=>{
+      const prepared=await prepare(...args);
+      prepared.env.RELAY_NATIVE_SESSION_FIXTURE_DIR=backend;
+      return prepared;
+    };
+    t.after(()=>agents.close());
+    return agents;
+  };
+  let store=f.store,chat=f.chat,agents=adapter(store);
+  const message=fields=>store.message(chatId,fields);
+  const run=async (context={})=>{
+    const receipt=await agents.run(chatId,participant,store.get('projects',chat.projectId),AbortSignal.timeout(30000),false,context);
+    assert.equal(receipt.status,'complete',receipt.note);
+    return receipt;
+  };
+  const reply=text=>message({kind:'assistant',roleId:peer.id,roleName:peer.name,text,status:'complete'});
+  reply('PEER_ALREADY_SEEN');
+  message({kind:'user',text:'BEFORE_WORKFLOW',status:'accepted'});
+  const ordinary=await run();
+  const graph={id:'graph-run',type:'graph',baseSnapshot:workflows.freeze(chat,Date.now()),attempts:[]};
+  for(const item of graph.baseSnapshot.messages) delete item.roleId;
+  chat.workflowRuns=[graph];
+  const step=async (flow,attemptId,text)=>{
+    message({kind:'user',text,status:'accepted',workflowRunId:flow.id,workflowAttemptId:attemptId,workflowInstruction:true});
+    return run({workflowContextRunId:flow.id,workflowAttemptId:attemptId,relayReplies:true,ignoreModeratorMemory:true,
+      messages:workflows.context(chat,flow,attemptId)});
+  };
+  const first=await step(graph,'graph-step-one','GRAPH_FIRST_STEP');
+  const peerStep=message({kind:'assistant',roleId:peer.id,roleName:peer.name,text:'PEER_WORKFLOW_RECEIPT',status:'complete',
+    workflowRunId:graph.id,workflowAttemptId:'graph-peer-step'});
+  reply('OUTSIDE_FROZEN_GRAPH_CONTEXT');
+  const second=await step(graph,'graph-step-two','GRAPH_SECOND_STEP');
+  assert.equal(graph.nativeSessions,undefined);
+  graph.publishedAt=Date.now();
+  store.save();
+  store=new Store(f.directory,f.directory);chat=store.get('chats',chatId);agents=adapter(store);
+  const goal={id:'goal-run',type:'goal',baseSnapshot:workflows.freeze(chat,Date.now()),attempts:[]};
+  chat.workflowRuns.push(goal);
+  const third=await step(goal,'goal-step-one','GOAL_FIRST_STEP');
+  goal.publishedAt=Date.now();
+  message({kind:'user',text:'RETURN_TO_CHAT',status:'accepted'});
+  const after=await run();
+  for(const receipt of [first,second,third,after]) {
+    assert.equal(receipt.agentSessionId,ordinary.agentSessionId);
+    assert.equal(receipt.nativeSession.mode,'resumed');
+  }
+  const {inputs}=JSON.parse(fs.readFileSync(path.join(backend,ordinary.agentSessionId+'.json'),'utf8'));
+  assert.equal(inputs.length,5);
+  assert.match(inputs[1],/GRAPH_FIRST_STEP/);
+  assert.doesNotMatch(inputs[1],/PEER_ALREADY_SEEN|BEFORE_WORKFLOW|SESSION_REUSE_FIXTURE_REPLY 1/);
+  assert.match(inputs[2],/PEER_WORKFLOW_RECEIPT.*GRAPH_SECOND_STEP/);
+  assert.doesNotMatch(inputs[2],/GRAPH_FIRST_STEP|OUTSIDE_FROZEN_GRAPH_CONTEXT/);
+  assert.match(inputs[3],/OUTSIDE_FROZEN_GRAPH_CONTEXT.*GOAL_FIRST_STEP/);
+  assert.doesNotMatch(inputs[3],/PEER_WORKFLOW_RECEIPT|GRAPH_SECOND_STEP/);
+  assert.match(inputs[4],/RETURN_TO_CHAT/);
+  assert.doesNotMatch(inputs[4],/GOAL_FIRST_STEP|OUTSIDE_FROZEN_GRAPH_CONTEXT|SESSION_REUSE_FIXTURE_REPLY 4/);
+  assert.equal(chat.nativeSessions[participant.id].seen[peerStep.id],sessions.messageHash(peerStep));
+});
+test('Workflow session scope preserves explicit modes and keeps context from other chats separate',()=>{
+  const chat={id:'group-chat',roleIds:['member'],relayReplies:true};
+  const scope=(workflow,roleId='member',embedded=true,current=chat)=>sessions.workflowSessionScope(current,workflow,roleId,embedded);
+  assert.equal(scope({}),'chat');
+  assert.equal(scope({roleSessionMode:'step'}),'step');
+  assert.equal(scope({roleSessionMode:'run'}),'run');
+  assert.equal(scope({reuseRoleSessions:true}),'run');
+  assert.equal(scope({roleSessionMode:'chat'},'member',false),'step');
+  assert.equal(scope({reuseRoleSessions:true},'member',false),'run');
+  assert.equal(scope({nativeSessions:{member:{id:'existing-run-session'}}}),'run');
+  assert.equal(scope({sourceSnapshots:{'group-chat':{}}}),'chat');
+  assert.equal(scope({sourceSnapshots:{'another-chat':{}}}),'run');
+  assert.equal(scope({},'guest'),'run');
+  assert.equal(scope({},'member',true,{...chat,relayReplies:false}),'run');
+  assert.deepEqual(sessions.workflowReuse({roleSessionMode:'step'}),{roleSessionMode:'step'});
+  assert.throws(()=>sessions.workflowReuse({roleSessionMode:'unknown'}));
+});
+test('New independent runs keep separate bindings and only resubmit changed observations',t=>{
+  const {make,roles,store,chat,directory}=fixture(t),role=roles[0];
+  const settings=require('../workbench/group-workflows.cjs').deliveryOptions;
+  assert.deepEqual(settings({}),{roleSessionMode:'run',groupDelivery:'summary'});
+  assert.deepEqual(settings({roleSessionMode:'chat'}),{roleSessionMode:'chat',groupDelivery:'summary'});
+  assert.deepEqual(settings({reuseRoleSessions:false}),{roleSessionMode:'run',groupDelivery:'summary'});
+  assert.deepEqual(settings({},{}),{});
+  assert.throws(()=>settings({groupDelivery:null}));
+  const group=make();group.identify('group-session');
+  const first={id:'run-one',...settings({})}, second={id:'run-two',...settings({})};
+  chat.workflowRuns=[first,second];
+  const reply={id:'receipt-1',kind:'assistant',text:'Checked',status:'complete'};
+  const independent=make(role,{sessionRun:first});
+  independent.identify('workflow-session-one');
+  assert.equal(independent.includeLessons('source receipt A'),true);
+  independent.submit();independent.finish(reply);
+  const resumed=make(role,{sessionRun:first});
+  assert.equal(resumed.id,'workflow-session-one');
+  assert.equal(resumed.includeLessons('source receipt A'),false);
+  assert.equal(resumed.includeLessons('source receipts A and B'),true);
+  resumed.submit();resumed.finish(reply,{contextCompacted:true});
+  assert.equal(make(role,{sessionRun:first}).includeLessons('source receipts A and B'),true);
+  const subsequent=make(role,{sessionRun:second});
+  assert.equal(subsequent.resumed,false);
+  subsequent.identify('workflow-session-two');
+  assert.equal(make().id,'group-session');
+  const reopened=new Store(directory,directory);
+  assert.equal(reopened.get('chats',chat.id).workflowRuns[1].nativeSessions[role.id].id,'workflow-session-two');
+});
+test('Native batch sessions keep corrections and reviewer findings while isolating the next batch and the group',async t=>{
+  const graph=require('../workbench/graph-workflow.cjs');
+  const structured=require('../workbench/structured-workflow.cjs');
+  const groups=require('../workbench/group-workflows.cjs');
+  const f=fixture(t),backend=path.join(f.directory,'batch-backend');
+  const role=f.store.saveRole({...f.roles[0],engine:'codebuddy',provider:'native',model:'fixture-model',permission:'read-only',
+    allowLocationTools:false,executable:path.join(__dirname,'fixtures/acp-session-agent.cjs')});
+  const agents=new Agents(f.store,{get:()=>''},{},()=>{});
+  t.after(()=>agents.close());
+  const prepare=agents.prepareLocal.bind(agents);
+  agents.prepareLocal=async(...args)=>{
+    const result=await prepare(...args);
+    result.env.RELAY_NATIVE_SESSION_FIXTURE_DIR=backend;
+    return result;
+  };
+  const send=(context={})=>agents.run(f.chat.id,role,f.project,AbortSignal.timeout(30000),false,context);
+  const message=fields=>f.store.message(f.chat.id,fields);
+  message({kind:'user',status:'accepted',text:'Start from the approved spec'});
+  const original=await send();
+  assert.equal(original.status,'complete',original.note);
+  const worker=(id,title,exits,more={})=>({id,kind:'role',title,roleId:role.id,instruction:title,exits,...more});
+  const flow=graph.configure({structured:true,title:'Production batches',goal:'Produce audited items',entry:'n1',
+    nodes:[{id:'n1',kind:'loop',title:'Batch',rounds:2,mode:'fixed',iterationContext:'batch',batchBrief:'Style guide v1',
+      exits:[{label:'Finished',to:'complete'}],body:{entry:'n1',nodes:[
+        {id:'n1',kind:'loop',title:'Corrections',rounds:2,mode:'until',
+          exits:[{label:'Accepted',to:'iteration_end'},{label:'Exhausted',to:'loop_break'}],
+          body:{entry:'n1',nodes:[
+            worker('n1','Make asset',[{label:'Report artifacts',to:'n2'}]),
+            worker('n2','Review asset',[{label:'Verified',to:'loop_break'},{label:'Revise',to:'iteration_end'}],{inputContext:'handoff'}),
+          ]}},
+      ]}},
+    ]},[role]);
+  Object.assign(flow,{id:'batch-run',...groups.deliveryOptions({}),handoffNote:'Keep the approved item dimensions',baseSnapshot:groups.freeze(f.chat,Date.now())});
+  f.chat.workflowRuns=[flow];
+  const calls=[];
+  await graph.run({...f.chat,workflow:flow},{signal:AbortSignal.timeout(90000),save:()=>f.store.save(),
+    async turn(attempt,prompt){
+      const metadata={workflowRunId:flow.id,workflowAttemptId:attempt.id,workflowBatchKeys:attempt.batchKeys};
+      message({...metadata,kind:'user',text:prompt,workflowInstruction:true,status:'accepted'});
+      const path=structured.current(flow);
+      const scope=groups.batchContext(f.chat,flow,attempt,path);
+      const reply=await send({...scope,workflowContextRunId:flow.id,workflowAttemptId:attempt.id,workflowBatchKeys:attempt.batchKeys,
+        ignoreModeratorMemory:true,relayReplies:true});
+      assert.equal(reply.status,'complete',reply.note);
+      const reviewing=attempt.inputContext==='handoff';
+      const reject=reviewing&&path[1].round===1&&path[2].round===1;
+      reply.text=reviewing
+        ? (reject?'FINDING_TRAIL needs repair\nWORKFLOW: EXIT 2':'Approved effects/test.asset\nWORKFLOW_LESSONS:\n- Verify the original dimensions\nWORKFLOW: EXIT 1')
+        : 'Produced effects/test.asset';
+      calls.push(reply);
+      return reply;
+    }});
+  assert.equal(flow.status,'complete');
+  const ids=calls.map(item=>item.agentSessionId);
+  assert.equal(ids.length,6);
+  assert.equal(ids[0],ids[2]);
+  assert.equal(ids[1],ids[3]);
+  assert.equal(new Set([original.agentSessionId,ids[0],ids[1],ids[4],ids[5]]).size,5);
+  assert.deepEqual(Object.keys(flow.batchSessions),[]);
+  const input=id=>JSON.parse(fs.readFileSync(path.join(backend,id+'.json'),'utf8')).inputs;
+  assert.match(input(ids[0])[1],/FINDING_TRAIL/);
+  assert.match(input(ids[1])[1],/Review asset/);
+  assert.match(input(ids[4])[0],/Style guide v1/);
+  assert.match(input(ids[4])[0],/Keep the approved item dimensions/);
+  assert.match(input(ids[4])[0],/Prior observations with receipt provenance/);
+  assert.equal(input(ids[4])[0].split('Verify the original dimensions').length-1,1);
+  assert.doesNotMatch(input(ids[4])[0],/FINDING_TRAIL/);
+  t.diagnostic(JSON.stringify({group:original.agentSessionId,run:flow.id,batch1:ids[0],batch2:ids[4],
+    batch1Bytes:Buffer.byteLength(input(ids[0])[0]),batch2Bytes:Buffer.byteLength(input(ids[4])[0])}));
+  assert(groups.publish(f.store,f.chat,flow));
+  message({kind:'user',status:'accepted',text:'Continue in the group'});
+  const after=await send();
+  assert.equal(after.status,'complete',after.note);
+  assert.equal(after.agentSessionId,original.agentSessionId);
+  assert.match(input(after.agentSessionId)[1],/Continue in the group/);
+  assert.doesNotMatch(input(after.agentSessionId)[1],/FINDING_TRAIL/);
+});
+for (const type of ['goal','graph']) test(`A project guest resumes the same ${type} run after reload and keeps its ordinary chat session`,async t=>{
   const workflows=require('../workbench/group-workflows.cjs');
   const f=fixture(t),backend=path.join(f.directory,'goal-session-fixture'),chatId=f.chat.id;
   const guest=f.store.saveRole({...f.roles[0],id:undefined,name:'Goal project guest',engine:'codebuddy',provider:'native',
@@ -62,7 +251,8 @@ test('A project guest resumes the same goal after reload with scoped history and
   f.store.message(chatId,{kind:'user',text:'PUBLIC_BEFORE_GOAL',status:'accepted'});
   const agents=create(f.store), ordinary=await run(agents,f.project);
   assert.equal(ordinary.status,'complete',ordinary.note);
-  const flow={id:'session-goal',type:'goal',baseSnapshot:workflows.freeze(f.chat,Date.now()),attempts:[]};
+  const flow={id:'session-run',type,baseSnapshot:workflows.freeze(f.chat,Date.now()),attempts:[],
+    ...(type==='graph'&&{reuseRoleSessions:true})};
   f.chat.workflowRuns=[flow];
   async function assign(store,agents,chat,flow,id,text) {
     store.message(chatId,{kind:'user',text,status:'accepted',workflowRunId:flow.id,workflowAttemptId:id,workflowInstruction:true});

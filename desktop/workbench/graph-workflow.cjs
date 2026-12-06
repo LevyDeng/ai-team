@@ -2,6 +2,7 @@ const { StateGraph, Annotation, START, END } = require('@langchain/langgraph');
 const structured = require('./structured-workflow.cjs');
 const nodeRoles = require('./graph-workflow-roles.cjs');
 const {decisionFor, exitInstructions} = require('./graph-workflow-exits.cjs');
+const {workflowReuse} = require('./native-sessions.cjs');
 
 const terminals = new Set(['complete', 'unresolved']);
 function field(value, max, error) {
@@ -22,7 +23,7 @@ function exitsFor(exits, ids, allowedTerminals) {
 }
 
 function validate(value) {
-  if (value?.structured === true) return structured.validate(value, {field, position, exitsFor});
+  if (value?.structured === true) return {...structured.validate(value, {field, position, exitsFor}), ...workflowReuse(value)};
   const title = field(value?.title, 100, '请填写工作流名称（最多 100 字）。');
   if (!Array.isArray(value.nodes) || !value.nodes.length || value.nodes.length > 24) throw new Error('请设置 1 到 24 个节点。');
   const ids = new Set(value.nodes.map(node => node?.id));
@@ -43,7 +44,7 @@ function validate(value) {
   }
   if (reachable.size !== nodes.length) throw new Error('有节点无法从起点到达，请检查连线。');
   if (!nodes.some(n=>n.exits.some(exit=>terminals.has(exit.to)))) throw new Error('请至少设置一个结束出口。');
-  return {title, entry:value.entry, nodes};
+  return {title, entry:value.entry, nodes, ...workflowReuse(value)};
 }
 
 function configure(value, roles, {optionalGoal = false} = {}) {
@@ -112,10 +113,10 @@ function continueReportedNode(chat) {
   const node = flow.structured ? structured.current(flow).at(-1)?.node : flow.nodes[flow.nodeIndex];
   if (node?.exits.length !== 1) return false;
   const receipt = chat.messages.find(message=>message.kind === 'assistant' && message.workflowAttemptId === attempt.id);
-  if (!decisionFor(node,receipt).exit) return false;
+  if (!decisionFor(node,receipt,{batch:Boolean(attempt.batchKeys?.length)}).exit) return false;
   Object.assign(flow,{status:'running',pending:attempt.id,reason:''});
   recover(chat);
-  return true;
+  return Boolean(attempt.outcome);
 }
 
 function promptFor(chat, node) {

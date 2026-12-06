@@ -1,7 +1,7 @@
 const { DatabaseSync } = require('node:sqlite');
 
 const entityKinds = ['projects', 'roles', 'locations'];
-const detailFields = ['terminal', 'activities'];
+const detailFields = ['terminal', 'activities', 'workflowInputManifest'];
 const unread = Symbol('unread detail');
 const details = new WeakMap();
 

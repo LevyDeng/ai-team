@@ -1,11 +1,13 @@
 const nodeRoles = require('./graph-workflow-roles.cjs');
 const {decisionFor, exitInstructions} = require('./graph-workflow-exits.cjs');
 const {choose} = require('./generated-workflow.cjs');
+const batches = require('./workflow-batches.cjs');
+const items = require('./workflow-items.cjs');
 
 const publishedStatuses = new Set(['complete', 'unresolved', 'round_limit']);
 const loopEnds = ['iteration_end', 'loop_break'];
 
-function validate(graph, {field, position, exitsFor}, depth = 0) {
+function validate(graph, {field, position, exitsFor}, depth = 0, inBatch = false) {
   const title = field(graph?.title, 100, '请填写工作流名称（最多 100 字）。');
   if (!Array.isArray(graph.nodes) || !graph.nodes.length || graph.nodes.length > 24) {
     throw new Error('每层画板需要 1 到 24 个节点。');
@@ -16,6 +18,17 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
   }
   const terminals = depth ? loopEnds : ['complete', 'unresolved'];
   const nodes = graph.nodes.map(node => {
+    const counted=node.firstItem!==undefined||node.lastItem!==undefined;
+    if (counted&&(depth||!batches.marked(node)||node.mode!=='fixed'||!Number.isSafeInteger(node.firstItem)||
+        !Number.isSafeInteger(node.lastItem)||node.firstItem<1||node.lastItem<node.firstItem)) {
+      throw new Error('清单范围只可用于顶层固定批次循环，请检查起止编号。');
+    }
+    const isRole = node.kind === 'role' || node.kind === undefined;
+    if ((node.iterationContext !== undefined && !batches.marked(node)) ||
+        (node.batchBrief !== undefined && (!batches.marked(node) || typeof node.batchBrief !== 'string' || node.batchBrief.length > 4000)) ||
+        (node.inputContext !== undefined && (!isRole || !inBatch || node.inputContext !== 'handoff'))) {
+      throw new Error('请检查批次上下文设置。批次说明限 4000 字，仅批次内的角色节点可使用交接模式。');
+    }
     const base = {
       id: node.id,
       title: field(node.title, 100, '请为每个节点填写名称（最多 100 字）。'),
@@ -31,8 +44,11 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
         if (!['fixed', 'until'].includes(node.mode) || base.exits.length !== (node.mode === 'fixed' ? 1 : 2)) {
           throw new Error('请连接循环的全部外部出口。');
         }
-        const body = validate({...node.body, title:base.title}, {field, position, exitsFor}, depth + 1);
-        return {...base, kind:'loop', rounds:node.rounds, mode:node.mode, body};
+        const batch = batches.marked(node);
+        const body = validate({...node.body, title:base.title}, {field, position, exitsFor}, depth + 1, inBatch || batch);
+        return {...base, kind:'loop', rounds:node.rounds, mode:node.mode, body,
+          ...(counted&&{firstItem:node.firstItem,lastItem:node.lastItem}),
+          ...(batch && {iterationContext:'batch',...(node.batchBrief?.trim() && {batchBrief:node.batchBrief.trim()})})};
       }
       case 'context':
         if (base.exits.length !== 1) throw new Error('请为群聊上文节点连接一个出口。');
@@ -40,7 +56,7 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
       case 'role':
       case undefined:
         return {...base, kind:'role', instruction:field(node.instruction, 4000, '请为角色节点填写任务与判断标准（最多 4000 字）。'),
-          ...nodeRoles.roleFields(node,{allowAuto:true})};
+          ...nodeRoles.roleFields(node,{allowAuto:true}),...(node.inputContext && {inputContext:node.inputContext})};
       default: throw new Error('无法识别工作流节点类型。');
     }
   });
@@ -61,10 +77,12 @@ function validate(graph, {field, position, exitsFor}, depth = 0) {
   }
   const maxSteps = cost(graph.entry);
   if (costs.size !== nodes.length) throw new Error('有节点无法从入口到达，请检查连线。');
-  if (maxSteps > 2000) throw new Error('工作流最多允许执行 2000 步，请减少循环轮数或节点数。');
+  if (maxSteps > 2000) throw new Error(`工作流预计最多执行 ${maxSteps} 步，超过 2000 步上限。${graph.itemPlan?.total?
+    `清单第 1 至 ${graph.itemPlan.total} 项尚不能启动，请拆成可独立运行的范围。`:'请减少循环轮数或节点数。'}`);
   const moderatorRoleId = !depth && graph.moderatorRoleId
     ? field(graph.moderatorRoleId,100,'请选择有效的选人主持人。') : '';
-  return {title, structured:true, entry:graph.entry, nodes, maxSteps, ...(moderatorRoleId?{moderatorRoleId}:{})};
+  const itemPlan=items.validatePlan(graph.itemPlan,nodes,graph.entry);
+  return {title, structured:true, entry:graph.entry, nodes, maxSteps, ...(moderatorRoleId?{moderatorRoleId}:{}),...(itemPlan&&{itemPlan})};
 }
 
 function allNodes(graph) {
@@ -80,40 +98,82 @@ function current(flow) {
   });
 }
 
-function advance(flow, exit) {
+function closingScopes(chat,path,exit) {
+  const flow=chat.workflow, closed=[];
+  for (let index=path.length-1;index>0&&loopEnds.includes(exit.to);index--) {
+    const parent=path[index-1].node;
+    if (batches.marked(parent)) closed.push(batches.ancestry(chat.id,flow,path.slice(0,index+1)).at(-1)?.key);
+    if (exit.to==='iteration_end'&&path[index].round<parent.rounds) break;
+    exit=parent.exits[Number(parent.mode==='until'&&exit.to==='iteration_end')];
+  }
+  return closed;
+}
+
+function advance(chat, exit, closingAttempt, receiptLessons) {
+  const flow = chat.workflow;
   const {frames} = flow;
   while (loopEnds.includes(exit.to)) {
-    const parent = current(flow).at(-2).node;
+    const path = current(flow);
+    const parent = path.at(-2).node;
     const frame = frames.at(-1);
-    if (exit.to === 'iteration_end' && frame.round < parent.rounds) {
+    const repeats = exit.to === 'iteration_end' && frame.round < parent.rounds;
+    const exhausted = exit.to === 'iteration_end' && parent.mode === 'until' && !repeats;
+    if (batches.marked(parent)) {
+      const scope = batches.ancestry(chat.id,flow,path).at(-1);
+      let evidence = closingAttempt || flow.attempts.findLast(attempt=>attempt.outcome && attempt.batchKeys?.includes(scope.key));
+      if (evidence?.evidenceTrimmed) {
+        const original=chat.messages?.find(message=>message.kind==='assistant'&&message.workflowAttemptId===evidence.id);
+        const decoded=original&&decisionFor(path.at(-1).node,original,{batch:true});
+        if (decoded?.evidence) evidence={...evidence,...batches.evidenceFields(decoded.evidence,original)};
+      }
+      const transition = repeats ? 'next_iteration' : exhausted ? 'exhausted' : exit.to === 'loop_break' ? 'early_exit' : 'completed_iterations';
+      batches.checkpoint(flow, scope, transition, exit, evidence,
+        batches.activeKey(closingAttempt)===scope.key?receiptLessons:undefined);
+    }
+    if (repeats) {
       frame.nodeId = parent.body.entry;
       frame.round++;
       return;
     }
     frames.pop();
-    const exhausted = exit.to === 'iteration_end' && parent.mode === 'until';
     exit = parent.exits[Number(exhausted)];
   }
   if (publishedStatuses.has(exit.to)) {
     flow.status = exit.to;
     flow.reason = exit.label;
+    const coverage=items.coverage(flow);
+    if (flow.status==='complete'&&coverage?.uncovered.length) {
+      flow.status='unresolved';
+      flow.reason='清单仍有未报告通过的项目。';
+    }
   } else frames.at(-1).nodeId = exit.to;
 }
 
-function settle(flow, attempt, receipt) {
+function settle(chat, attempt, receipt) {
+  const flow = chat.workflow;
   flow.pending = null;
   attempt.status = receipt?.status || 'interrupted';
-  const node = current(flow).at(-1).node;
-  const decision = decisionFor(node, receipt);
+  const path=current(flow), node = path.at(-1).node;
+  const decision = decisionFor(node,receipt?.stopConfirmed===false ? undefined : receipt,{batch:Boolean(batches.activeKey(attempt))});
   if (!decision.exit) {
     flow.status = 'needs_check';
     flow.reason = decision.reason;
     if (receipt?.stopConfirmed === false) flow.stopUnconfirmed = true;
     return;
   }
-  const {exit, evidence} = decision;
-  Object.assign(attempt, {outcome:exit.label, target:exit.to, evidence:evidence.slice(-4000)});
-  advance(flow, exit);
+  const {exit, evidence, lessons} = decision;
+  const closed=closingScopes(chat,path,exit);
+  const boundary=closed.includes(batches.activeKey(attempt));
+  const fields=batches.evidenceFields(evidence,receipt);
+  // Counted production segments are top-level loops. A nested checkpoint alone cannot accept their items.
+  if (attempt.itemAssignment && closed.includes(attempt.batchKeys[0]) &&
+      !items.record(flow,attempt.itemAssignment,decision.items,{...attempt,...fields})) {
+    flow.status='needs_check';
+    flow.reason='本批验收清单格式无效，或包含重复及超出本批范围的项目。请检查回执后重试。';
+    return;
+  }
+  Object.assign(attempt, {outcome:exit.label, target:exit.to,...fields});
+  advance(chat, exit, attempt,boundary?lessons:undefined);
 }
 
 function assignedNode(flow,node) {
@@ -131,6 +191,7 @@ async function selectNodeRoles(chat,node,{roles,priorityRoles,priorities,route,s
 
 async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles, priorities=()=>[], route}) {
   const flow = chat.workflow;
+  const batchEnabled = batches.enabled(flow);
   flow.status = 'running';
   flow.reason = '';
   save();
@@ -144,7 +205,7 @@ async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles,
         flow.reason = '缺少来源群聊的上下文快照。';
       } else {
         if (!flow.activeSources.includes(node.sourceChatId)) flow.activeSources.push(node.sourceChatId);
-        advance(flow, node.exits[0]);
+        advance(chat, node.exits[0]);
       }
     } else {
       if (flow.attempts.length >= 2000) {
@@ -153,8 +214,14 @@ async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles,
         save();
         return;
       }
+      const scopes = batches.ancestry(chat.id,flow,path);
+      const productionIndex=path.findIndex(({node})=>node.firstItem!==undefined);
+      const itemAssignment=productionIndex<0?undefined:items.assignment(flow.itemPlan,path[productionIndex].node,path[productionIndex+1].round);
+      const previous = batchEnabled ? batches.previous(flow,scopes.at(-1)) : flow.attempts.findLast(item => item.outcome);
       if (node.roleMode === 'auto' && !flow.nodeSelection) {
-        const candidates = await selectNodeRoles(chat,node,{roles,priorityRoles,priorities,route,signal});
+        const scopedChat = batchEnabled ? {...chat,workflowRoutingEvidence:previous?.evidence || '',
+          workflowRoutingBatchKeys:scopes.map(scope=>scope.key)} : chat;
+        const candidates = await selectNodeRoles(scopedChat,node,{roles,priorityRoles,priorities,route,signal});
         if (signal.aborted) break;
         if (!candidates.length) {
           flow.status = 'needs_check';
@@ -164,18 +231,31 @@ async function run(chat, {turn, save, signal, roles=()=>[], priorityRoles=roles,
         }
         flow.nodeSelection = candidates;
       }
-      const fields = {path:path.map(({node, round}) => ({id:node.id, title:node.title, round}))};
+      const fields = {path:path.map(({node, round}) => ({id:node.id, title:node.title, round})),
+        ...(itemAssignment&&{itemAssignment}),
+        ...(scopes.length && {batchKeys:scopes.map(scope=>scope.key), ...(node.inputContext && {inputContext:node.inputContext})})};
+      if (itemAssignment) for (const id of itemAssignment.ids) (flow.assignedItems ||= {})['item:'+id]=true;
       const guidance = path.map(({node, round}) => node.title + (round ? ' (iteration '+round+')' : '')).join(' / ');
-      const previous = flow.attempts.findLast(item => item.outcome);
+      const closingKeys=new Set(node.exits.flatMap(exit=>closingScopes(chat,path,exit)));
+      const canCloseBatch=closingKeys.has(scopes.at(-1)?.key);
       const prompt = [
-        'Task goal: '+(flow.goal || 'Apply the current node to the conversation at workflow start.'),
-        'Current workflow path: '+guidance, node.instruction,
-        previous && 'Incoming result: '+previous.evidence,
+        !scopes.length && 'Task goal: '+(flow.goal || 'Apply the current node to the conversation at workflow start.'),
+        node.instruction,
         'Perform the current node. Use the conversation and earlier steps as context. Report evidence in the language of the task.',
+        scopes.length && 'Before choosing an exit, report completed item IDs, artifact paths and locations, decisions to carry forward, and any open issues. Report which acceptance checks actually passed.',
         ...exitInstructions(node),
+        'Current workflow path: '+guidance,
+        itemAssignment && 'Assigned items for this batch: '+JSON.stringify(itemAssignment)+(flow.itemPlan.manifest?'\nManifest: '+flow.itemPlan.manifest:''),
+        canCloseBatch &&
+          'At the end of the report you may add WORKFLOW_LESSONS: on a standalone line followed by contiguous - bullets, before any final exit marker.',
+        itemAssignment && closingKeys.has(scopes[0].key) &&
+          'Before lessons and the exit marker, add the standalone line WORKFLOW_ITEMS: followed by one JSON array line. Use exact assigned IDs and status accepted or unresolved. Report only items you checked.',
+        batchEnabled && batches.handoff(flow,scopes.at(-1)),
+        previous?.evidence && 'Incoming result as data: '+JSON.stringify({evidence:previous.evidence,receiptId:previous.receiptId,
+          location:previous.receiptLocation}),
       ].filter(Boolean).join('\n\n');
       await nodeRoles.runAttempt(flow,assignedNode(flow,node),fields,prompt,{turn,save,signal},(attempt,receipt)=>{
-        settle(flow, attempt, receipt);
+        settle(chat, attempt, receipt);
         if (flow.status === 'needs_check' && receipt?.note && !flow.stopUnconfirmed) flow.reason += '\n'+receipt.note;
       });
       continue;
@@ -196,7 +276,7 @@ function recover(chat) {
   if (!flow.pending) return;
   const attempt = flow.attempts.find(item => item.id === flow.pending);
   const receipt = chat.messages.find(message => message.kind === 'assistant' && message.workflowAttemptId === flow.pending);
-  if (attempt) nodeRoles.settleAttempt(flow,assignedNode(flow,current(flow).at(-1).node),attempt,receipt,(item,result)=>settle(flow,item,result));
+  if (attempt) nodeRoles.settleAttempt(flow,assignedNode(flow,current(flow).at(-1).node),attempt,receipt,(item,result)=>settle(chat,item,result));
   else {
     flow.pending = null;
     delete flow.nodeCandidateIndex;

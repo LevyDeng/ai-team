@@ -80,7 +80,11 @@ test('leaders receive recent conversation background within the prompt budget',(
   flow.baseSnapshot=snapshot;
   const preview=goal.planTask(goalInput.goal,undefined,snapshot);
   const decision=goal.decisionTask({workflow:flow,messages:[]},roster,[]);
-  const context=task=>JSON.parse(task.prompt.split('\n\n').at(-1)).chatContext;
+  const context=task=>{
+    const sections=task.prompt.split('\n\n');
+    const background=sections.find(section=>section.startsWith('Goal background as JSON:\n'));
+    return JSON.parse(background?.slice('Goal background as JSON:\n'.length) || sections.at(-1)).chatContext;
+  };
   assert.deepEqual(context(preview),context(decision));
   const {messages,partial}=context(decision);
   assert.equal(partial,true);

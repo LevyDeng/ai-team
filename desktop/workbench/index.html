@@ -46,9 +46,15 @@
     </div>
     <div id="group-workflow-form">
       <label>工作流名称<input id="group-workflow-title" maxlength="100"></label>
+      <label id="group-workflow-reuse-field">同角色上下文模式<select id="group-workflow-reuse" aria-describedby="group-workflow-shared-hint">
+        <option value="chat">沿用群聊会话</option><option value="run">仅在本次运行内复用会话</option><option value="step">每步隔离</option>
+      </select></label>
+      <p class="hint" id="group-workflow-shared-hint" hidden>沿用群聊会话时，参与角色可以保留原生会话中见过的执行过程。</p>
       <label id="group-workflow-moderator-field" hidden>未匹配优先级时的选人主持人<select id="group-workflow-moderator"></select></label>
       <div class="workflow-tools-actions">
         <button type="button" id="group-workflow-save" class="primary">保存</button>
+        <button type="button" id="group-workflow-independent" hidden>未来运行使用独立交付</button>
+        <button type="button" id="group-workflow-discard-proposal" hidden>关闭修改稿</button>
         <button type="button" id="group-workflow-template-save">另存为模板</button>
         <button type="button" id="group-workflow-start">启动</button>
         <button type="button" id="group-workflow-stop" hidden>停止</button>

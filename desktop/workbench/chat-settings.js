@@ -6,6 +6,12 @@
   const effortNeedsCatalog = (engine, provider) => ['kimi', 'custom-acp', 'opencode'].includes(engine)
     || ['gemini', 'moonshot'].includes(provider);
   const probesModelEffort = engine => ['antigravity', 'codebuddy', 'workbuddy', 'kimi', 'custom-acp'].includes(engine);
+  const workflowSessionModes = Object.freeze(['chat', 'run', 'step']);
+  function workflowSessionMode(workflow, embedded) {
+    const mode = workflow?.roleSessionMode || (workflow?.reuseRoleSessions === true || (embedded && workflow?.groupDelivery==='summary')
+      ? 'run' : embedded ? 'chat' : 'step');
+    return mode === 'chat' && !embedded ? 'step' : mode;
+  }
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
     const persona = chat?.rolePersonas?.[role.id];
@@ -31,7 +37,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

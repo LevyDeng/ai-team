@@ -56,10 +56,13 @@ async function run({window,store,app,directory,services,fixture,js,errors}) {
   const saved=await invoke('workflow-group-save',chat.id,null,definition);
   await js(`openTools('workflow')`);
   await until(()=>js(`!$('group-workflow-start').disabled`));
-  await js(`$('group-workflow-start').click();const mode=document.querySelector('[data-workflow-start-mode]');mode.value='scheduled';mode.dispatchEvent(new Event('change'));$('group-workflow-goal').value='Run the scheduled workflow.';$('dialog-form').requestSubmit();`);
+  await js(`$('group-workflow-start').click();const mode=document.querySelector('[data-workflow-start-mode]');mode.value='scheduled';mode.dispatchEvent(new Event('change'));$('group-workflow-goal').value='Run the scheduled workflow.';$('group-workflow-handoff').value='Use the scheduled acceptance notes.';$('dialog-form').requestSubmit();`);
   await until(()=>chat.scheduledTasks.length===1);
   const workflowTask=chat.scheduledTasks[0];
   assert.equal(workflowTask.value.definition.id,saved.id);
+  assert.equal(workflowTask.value.handoffNote,'Use the scheduled acceptance notes.');
+  await invoke('workflow-group-save',chat.id,saved.id,{...saved,roleSessionMode:'chat'});
+  store.message(chat.id,{kind:'user',status:'accepted',text:'Background supplied after scheduling.'});
   assert.equal(chat.workflowRuns,undefined);
   const rescheduled=workflowTask.at+60000;
   await invoke('schedule-edit',chat.id,workflowTask.id,rescheduled);
@@ -69,6 +72,10 @@ async function run({window,store,app,directory,services,fixture,js,errors}) {
   await until(()=>calls.length===2&&!services.running.has(chat.id));
   assert.equal(chat.workflowRuns.length,1);
   assert.equal(chat.workflowRuns[0].goal,'Run the scheduled workflow.');
+  assert.equal(chat.workflowRuns[0].roleSessionMode,'run');
+  assert.equal(chat.workflowRuns[0].groupDelivery,'summary');
+  assert.equal(chat.workflowRuns[0].handoffNote,'Use the scheduled acceptance notes.');
+  assert.ok(chat.workflowRuns[0].baseSnapshot.messages.some(message=>message.text==='Background supplied after scheduling.'));
   assert.equal(chat.scheduledTasks.length,0);
 
   const created=await invoke('workflow-create',{...definition,projectId:project.id,goal:'Check the scheduled standalone run.',startAt:rescheduled});

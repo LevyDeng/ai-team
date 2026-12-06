@@ -5,7 +5,8 @@ const { StringDecoder } = require('node:string_decoder');
 const { shellQuote } = require('../config.cjs');
 async function createTools(project, store, locations, skillContext) {
   const allowed = [...new Set(project.directories.map(d => d.locationId))].map(id => store.get('locations', id)).filter(l => l.type === 'ssh' && l.control === 'ssh');
-  if (!allowed.length&&!skillContext?.service?.tools().length&&!skillContext?.history) return null;
+  const workflow=skillContext?.workflow;
+  if (!allowed.length&&!skillContext?.service?.tools().length&&!skillContext?.history&&!workflow) return null;
   const token = crypto.randomBytes(32).toString('hex');
   const tool = { name: 'ssh_exec', description: 'Run a command on a configured project SSH location. The selected location determines the machine; cwd defaults to its project directory. Available locations: ' + allowed.map(l => l.id + ' (' + l.name + ')').join(', '), inputSchema: { type: 'object', properties: { locationId: { type: 'string', enum: allowed.map(l => l.id) }, command: { type: 'string', description: 'Shell command to execute on the selected machine.' } }, required: ['locationId', 'command'], additionalProperties: false } };
   const server = http.createServer(async (request, response) => {
@@ -18,9 +19,14 @@ async function createTools(project, store, locations, skillContext) {
       for await (const chunk of request) { size += chunk.length; if (size > 128 * 1024) throw new Error('Tool request too large.'); body += decoder.write(chunk); }
       const message = JSON.parse(body + decoder.end()); let result;
       if (message.method === 'initialize') result = { protocolVersion: message.params?.protocolVersion||'2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'relay-project-locations', version: '1.0.0' } };
-      else if (message.method === 'tools/list') result = { tools: [...(allowed.length?[tool]:[]),...(skillContext?.service?.tools()||[]),...(skillContext?.history?[skillContext.history.tool]:[])] };
+      else if (message.method === 'tools/list') result = { tools: [...(allowed.length?[tool]:[]),...(skillContext?.service?.tools()||[]),...(skillContext?.history?[skillContext.history.tool]:[]),...(workflow?.tools||[])] };
       else if (message.method === 'ping') result = {};
       else if (message.method === 'tools/call') {
+        if(workflow?.tools.some(tool=>tool.name===message.params?.name)) {
+          try{result={content:[{type:'text',text:JSON.stringify(workflow.call(message.params.name,message.params.arguments))}]};}
+          catch(error){result={isError:true,content:[{type:'text',text:error.message}]};}
+          response.end(JSON.stringify({jsonrpc:'2.0',id:message.id,result}));return;
+        }
         if(message.params?.name==='chat_history_read'&&skillContext?.history){
           try{result={content:[{type:'text',text:JSON.stringify(skillContext.history.read(message.params.arguments))}]};}
           catch(error){result={isError:true,content:[{type:'text',text:error.message}]};}

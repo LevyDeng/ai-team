@@ -1,4 +1,32 @@
-function decisionFor(node, receipt) {
+function batchMetadata(lines, end) {
+  let fence, outside = [];
+  for (const line of lines.slice(0,end)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    outside.push(!fence && !marker);
+    if (marker && !fence) fence=marker[1];
+    else if (marker && marker[1][0]===fence[0] && marker[1].length>=fence.length && !marker[2].trim()) fence=undefined;
+  }
+  const metadata = {};
+  let start=end;
+  while (start && outside[start-1] && lines[start-1].startsWith('- ')) start--;
+  if (outside[start-1] && lines[start-1]==='WORKFLOW_LESSONS:' && start<end) {
+    metadata.lessons=lines.slice(start,end).map(line=>line.slice(2).trim()).filter(Boolean);
+    end=start-1;
+    while (end && !lines[end-1].trim()) end--;
+  } else if (outside[end-1] && lines[end-1]==='WORKFLOW_LESSONS:') {
+    end--;
+  }
+  if (outside[end-2] && outside[end-1] && lines[end-2]==='WORKFLOW_ITEMS:') {
+    try { metadata.items=JSON.parse(lines[end-1]); } catch { metadata.items=null; }
+    end-=2;
+  } else if (outside[end-1] && lines[end-1]==='WORKFLOW_ITEMS:') {
+    metadata.items=null;
+    end--;
+  }
+  return {metadata,end};
+}
+
+function decisionFor(node, receipt, {batch=false}={}) {
   if (receipt?.status !== 'complete' || receipt.warningCode === 'CLAUDE_PERMISSION_DENIED') {
     return {reason:'节点未取得已确认的结果，请查看运行记录后重试。'};
   }
@@ -9,10 +37,15 @@ function decisionFor(node, receipt) {
   if (marker === 'WORKFLOW: BLOCKED') {
     return {reason:'节点报告需要人工处理，请查看输出并补充说明。'};
   }
-  const evidence = choice || marker === 'WORKFLOW: NEEDS_USER' ? lines.slice(0,-1).join('\n').trim() : output;
-  if (node.exits.length === 1 && evidence) return {exit:node.exits[0],evidence};
   const exit = choice && node.exits[Number(choice[1])-1];
-  if (exit && evidence) return {exit,evidence};
+  if (batch && marker.startsWith('WORKFLOW:') && !exit) {
+    return {reason:'批次回执未选择有效出口，请检查节点输出后重试。'};
+  }
+  const end = choice || marker === 'WORKFLOW: NEEDS_USER' ? lines.length-1 : lines.length;
+  const decoded = batch ? batchMetadata(lines,end) : {end,metadata:{}};
+  const evidence=lines.slice(0,decoded.end).join('\n').trim();
+  if (node.exits.length === 1 && evidence) return {exit:node.exits[0],evidence,...decoded.metadata};
+  if (exit && evidence) return {exit,evidence,...decoded.metadata};
   return {reason:marker === 'WORKFLOW: NEEDS_USER' ? '节点无法选择出口，请查看输出并补充说明。' :
     '结果缺少依据或有效的出口编号，请查看节点输出。'};
 }
