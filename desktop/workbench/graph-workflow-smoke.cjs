@@ -11,7 +11,40 @@ async function eventually(check) {
   assert.fail('Workflow condition did not become true');
 }
 
+async function checkLongCanvasPanning(js) {
+  for (const readOnly of [false,true]) {
+    const result=await js(`(() => {
+      const host=document.createElement('div');
+      host.style.cssText='position:fixed;top:12px;left:12px;width:520px;z-index:1000';
+      host.innerHTML='<div class="graph-toolbar"><button class="graph-add"></button><button class="graph-zoom-in"></button><button class="graph-zoom-out"></button></div><div class="graph-canvas" style="height:300px"></div><div class="graph-inspector"></div>';
+      document.body.append(host);
+      try {
+        const nodes=Array.from({length:12},(_,index)=>({id:'n'+(index+1),kind:'role',title:'Step '+(index+1),
+          roleId:'',instruction:'Verify the fixture',x:245+220*index,y:110,
+          exits:[{label:'Done',to:index===11?'complete':'n'+(index+2)}]}));
+        const read=window.deskGraphWorkflow.mount(host,[],{structured:true,entry:'n1',nodes},{readOnly:${readOnly}});
+        const canvas=host.querySelector('.graph-canvas');
+        const bounds=canvas.getBoundingClientRect();
+        const last=canvas.querySelectorAll('.graph-role')[11];
+        const head=canvas.querySelector('.graph-role');
+        const startLeft=head.getBoundingClientRect().left;
+        const y=bounds.top+25, left=bounds.left+70, right=left+360;
+        const send=(type,x)=>document.elementFromPoint(x,y).dispatchEvent(new MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0}));
+        const drag=(from,to)=>{send('mousedown',from);send('mousemove',to);send('mouseup',to);};
+        for (let index=0;index<7;index++) drag(right,left);
+        const tail=last.getBoundingClientRect();
+        const reachedEnd=tail.left>=bounds.left&&tail.right<=bounds.right;
+        for (let index=0;index<7;index++) drag(left,right);
+        return {reachedEnd,returned:head.getBoundingClientRect().left===startLeft,
+          x:read().nodes.at(-1).x};
+      } finally {host.remove();}
+    })()`);
+    assert.deepEqual(result,{reachedEnd:true,returned:true,x:2665},`Panning a long ${readOnly?'read-only':'editable'} workflow`);
+  }
+}
+
 async function run({window,store,directory,services,fixture,js}) {
+  await checkLongCanvasPanning(js);
   const [role]=fixture.roles;
   const open = `document.querySelector('[data-filter="workflow"]').click();openWorkflow();$('wf-graph-open').click();`;
   await js(open);

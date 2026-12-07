@@ -37,6 +37,9 @@
     const canvas = root.querySelector('.graph-canvas');
     const inspector = root.querySelector('.graph-inspector');
     const add = root.querySelector('.graph-add');
+    // Drawflow checks the first class when a drag starts on the viewport itself.
+    canvas.classList.remove('parent-drawflow');
+    canvas.className = 'parent-drawflow ' + canvas.className;
     const editor = new window.Drawflow(canvas);
     editor.start();
     if (readOnly) editor.editor_mode = 'fixed';
