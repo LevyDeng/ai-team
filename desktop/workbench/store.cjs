@@ -3,7 +3,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { settings: proxySettings } = require('./proxy.cjs');
 const conversations = require('./conversations.cjs');
-const {supportsCodexSpeed} = require('./chat-settings.js');
+const {resolveCacheTtl,supportsCodexSpeed} = require('./chat-settings.js');
+const {workflowTotals} = require('./prompt-cache.cjs');
 const {isVendor,supportsRemote,customSettings}=require('./vendor-agents.cjs');
 const {engine:geminiWebEngine}=require('./gemini-web.cjs');
 const {engine:slackChatEngine, conversationId:slackConversationId}=require('./slack-chat.cjs');
@@ -142,18 +143,20 @@ class Store {
     const { chats, ...workspace } = this.state;
     return structuredClone({ ...workspace, chats: chats.map(chat => {
       const hidden=privateRuns(chat);
-      const historyVersion = this.database.historyVersion(chat.id);
       const { messages, nativeSessions, interactiveTerminals, moderatorMemory, voice, roleVoices, workflowRuns, workflow, scheduledTasks, ...metadata } = chat;
+      const historyVersion = this.database.historyVersion(chat.id);
+      const cache = workflow || workflowRuns?.length ? workflowTotals(messages,historyVersion) : null;
       const {nativeSessions:workflowSessions,batchSessions:workflowBatchSessions,batchCheckpoints:workflowCheckpoints,sourceSnapshots:workflowSources,
         batchLessons:workflowLessons,itemOutcomes:workflowOutcomes,assignedItems:workflowAssigned,...workflowOptions} = workflow || {};
       return {
         ...metadata,
-        ...(workflow?{workflow:{...workflowOptions}}:{}),
+        ...(workflow?{workflow:{...workflowOptions,cacheUsage:cache.get('')}}:{}),
         ...(scheduledTasks?.length ? {scheduledTasks:scheduledTasks.map(require('./scheduled-tasks.cjs').view)} : {}),
         ...(workflowRuns?{workflowRuns:workflowRuns.map(flow=>{
-          if (flow.type==='goal') return require('./goal-workflow.cjs').summary(flow);
+          const cacheUsage = cache.get(flow.id);
+          if (flow.type==='goal') return {...require('./goal-workflow.cjs').summary(flow),cacheUsage};
           const {baseSnapshot,sourceSnapshots,visits,activeSources,attempts,nativeSessions,batchSessions,batchCheckpoints,batchLessons,itemOutcomes,assignedItems,workflowInputBriefs,...run}=flow;
-          return {...run,attempts:attempts.slice(-1)};
+          return {...run,attempts:attempts.slice(-1),cacheUsage};
         })}:{}),
         historyVersion,
         nativeSessions: nativeSessions && Object.fromEntries(Object.entries(nativeSessions).map(([id, {seen, ...record}]) => [id, record])),
@@ -312,6 +315,11 @@ class Store {
     if (supportsCodexSpeed(next) && codexSpeed) next.codexSpeed = codexSpeed;
     else delete next.codexSpeed;
     if (next.baseUrl) { const u = new URL(next.baseUrl); if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('Use an HTTPS API base URL without credentials.'); }
+    const cacheTtl = resolveCacheTtl(next,value.promptCacheTtl ?? previous.promptCacheTtl);
+    if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
+        !resolveCacheTtl(next,value.promptCacheTtl)) throw new Error('请选择有效的缓存保鲜时长。');
+    if (cacheTtl) next.promptCacheTtl = cacheTtl;
+    else delete next.promptCacheTtl;
     const index = this.state.roles.findIndex(r => r.id === next.id);
     if (index < 0) this.state.roles.push(next); else this.state.roles[index] = next;
     this.save(); return next;
@@ -451,8 +459,12 @@ class Store {
         value.codexSpeed && !supportsCodexSpeed(this.get('roles',roleId)))) throw new Error('请选择有效的 Codex 速度。');
     conversations.initialize(chat, this.state.roles);
     const codexSpeed = value.codexSpeed ?? chat.roleSettings[roleId].codexSpeed;
+    const promptCacheTtl = value.promptCacheTtl ?? chat.roleSettings[roleId].promptCacheTtl ?? '';
+    if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
+        !resolveCacheTtl(this.get('roles',roleId),value.promptCacheTtl)) throw new Error('请选择有效的缓存保鲜时长。');
     chat.roleSettings[roleId] = { model: value.model.trim(), effort: value.effort };
     if (codexSpeed) chat.roleSettings[roleId].codexSpeed = codexSpeed;
+    if (promptCacheTtl) chat.roleSettings[roleId].promptCacheTtl = promptCacheTtl;
     if (value.persona !== undefined) chat.rolePersonas[roleId] = conversations.copyPersona({
       persona: text(value.persona, 30000), examples: text(value.examples, 30000)
     });

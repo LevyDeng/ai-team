@@ -12,7 +12,7 @@
     const window=entry.windows?.[0];if(window)return window.resetsAt&&window.resetsAt*1000<=Date.now()?'额度待更新':'剩余 '+(100-window.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
     return stateLabels[entry.state]||'额度未知';
   }
-  function create(container,{refresh,guide,error,api,roleIds=[],focusRole}){
+  function createQuota(container,{refresh,guide,error,api,roleIds=[],focusRole}){
     let snapshot,busy=false,disposed=false,request=0,opening=false,nativeView;const currentRoles=new Set(roleIds);
     container.innerHTML='<div class="usage-center-controls"><label>显示<select class="usage-filter"><option value="all">全部启用的角色</option><option value="current">当前对话的启用角色</option></select></label><input class="usage-search" placeholder="搜索角色或 Agent" aria-label="搜索额度条目"><button type="button" class="usage-refresh-all">刷新显示项</button></div><p class="hint">按登录配置汇总，同一账号的额度共享。浅色为已用，深色为剩余。</p><div class="usage-cards"></div>';
     const filter=container.querySelector('.usage-filter'),search=container.querySelector('.usage-search'),list=container.querySelector('.usage-cards'),button=container.querySelector('.usage-refresh-all');
@@ -63,7 +63,229 @@
       }
       if(!shown.length)list.append(node('p','没有符合条件的启用角色。','hint'));
     }
-    return {render,destroy(){disposed=true;request++;nativeView?.destroy();container.closest('dialog')?.classList.remove('native-quota-open');}};
+    function stopNative() {
+      request++;
+      nativeView?.destroy();
+      nativeView=undefined;
+      back();
+    }
+    return {render,stopNative,destroy(){disposed=true;stopNative();}};
+  }
+
+  const number = new Intl.NumberFormat('zh-CN');
+  const percent = new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1});
+  const totalTokens = usage => usage.inputTokens + usage.outputTokens;
+  function roleLabel(role) {
+    return (role.name || '未命名角色') + (role.removed ? '（已删除）' : role.disabled ? '（已禁用）' : '');
+  }
+  function usageTable(title, firstHeading) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'role-usage-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'role-usage-table';
+    table.createCaption().textContent = title;
+    const header = table.createTHead().insertRow();
+    for (const label of [firstHeading,'输入','输出','合计','缓存命中','有记录 / 条目']) {
+      const cell = document.createElement('th');
+      cell.scope = 'col';
+      cell.textContent = label;
+      header.append(cell);
+    }
+    wrapper.append(table);
+    return {wrapper,body:table.createTBody()};
+  }
+  function appendUsageRow(body, label, values, detail=false) {
+    const row = body.insertRow();
+    if (detail) row.className='role-usage-detail';
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    if (typeof label === 'string') heading.textContent=label;
+    else heading.append(label);
+    row.append(heading);
+    for (const value of values) {
+      const cell = row.insertCell();
+      if (typeof value === 'string') cell.textContent=value;
+      else cell.append(value);
+    }
+  }
+  function cacheRate(usage) {
+    if (!usage.cacheInputTokens) return '—';
+    const rate = document.createElement('span');
+    const partial = usage.cacheInputTokens < usage.inputTokens || usage.recorded < usage.replies || usage.partial > 0;
+    rate.textContent = percent.format(usage.cachedInputTokens/usage.cacheInputTokens)+(partial?'（部分）':'');
+    rate.title = '命中 '+number.format(usage.cachedInputTokens)+' / 有缓存记录的输入 '+number.format(usage.cacheInputTokens)+' token';
+    return rate;
+  }
+  function createStats(panel, api) {
+    panel.innerHTML = `
+      <div class="usage-center-controls">
+        <label>时间范围<select class="role-usage-range">
+          <option value="today">今天</option><option value="week" selected>最近 7 天</option>
+          <option value="month">最近 30 天</option><option value="custom">自选日期</option>
+        </select></label>
+        <label>角色<select class="role-usage-role"><option value="">全部角色</option></select></label>
+        <button type="button" class="role-usage-reload">刷新统计</button>
+      </div>
+      <div class="role-usage-dates" hidden>
+        <label>开始时间<input type="datetime-local" class="role-usage-from"></label>
+        <label>结束时间<input type="datetime-local" class="role-usage-to"></label>
+      </div>
+      <p class="hint">按发言开始时的电脑本机时间统计。缓存命中率按有缓存记录的输入 token 加权计算。</p>
+      <p class="hint role-usage-status" role="status"></p>
+      <div class="role-usage-view" role="group" aria-label="统计视角">
+        <button type="button" data-usage-view="role" aria-pressed="true">按角色</button>
+        <button type="button" data-usage-view="date" aria-pressed="false">按日期</button>
+      </div>
+      <div class="role-usage-report"></div>`;
+    const get = selector => panel.querySelector(selector);
+    const range=get('.role-usage-range'), role=get('.role-usage-role');
+    const dates=get('.role-usage-dates'), from=get('.role-usage-from'), to=get('.role-usage-to');
+    const reload=get('.role-usage-reload'), status=get('.role-usage-status'), report=get('.role-usage-report');
+    const views=[...panel.querySelectorAll('[data-usage-view]')];
+    let generation=0, timer, currentData, view='role', expanded;
+    const format = (usage, value) => usage.recorded ? number.format(value) : '—';
+    const dataRow = usage => [
+      format(usage,usage.inputTokens),format(usage,usage.outputTokens),
+      format(usage,totalTokens(usage)),cacheRate(usage),usage.recorded+' / '+usage.replies,
+    ];
+    function render(data) {
+      const selected=role.value, oldLabel=role.selectedOptions[0]?.textContent;
+      role.replaceChildren(new Option('全部角色',''),...data.roles.map(profile=>new Option(roleLabel(profile),profile.id)));
+      if (selected && !data.roles.some(profile=>profile.id===selected)) role.add(new Option(oldLabel || '所选角色',selected));
+      role.value=selected;
+      if (range.value !== 'custom') { from.value=data.from+'T00:00'; to.value=data.to+'T23:59'; }
+      const start=data.from.replace('T',' '), end=data.to.replace('T',' ');
+      status.textContent=start===end?start:start+' 至 '+end;
+      if (!data.total.replies) {
+        status.textContent+=' · 没有符合条件的回复或任务。';
+      }
+      currentData=data;
+      renderReport();
+    }
+    function renderReport(focusKey = document.activeElement?.dataset.usageKey) {
+      report.replaceChildren();
+      const data=currentData;
+      if (!data?.total.replies) return;
+      const summary = document.createElement('p');
+      summary.className = 'role-usage-total';
+      summary.textContent = data.total.recorded
+        ? '共 '+number.format(totalTokens(data.total))+' token · '+data.total.recorded+' / '+data.total.replies+' 条有用量记录'
+          +(data.total.partial?' · '+data.total.partial+' 条仅有部分用量':'')
+        : '这段时间的回复或任务暂无用量记录。';
+      if (data.total.cacheInputTokens) summary.append(' · 缓存命中 ',cacheRate(data.total));
+      const byRole=view==='role', periods=[...data.periods].reverse();
+      const {wrapper,body}=usageTable(byRole?'角色用量 · token':'每日用量 · token',byRole?'角色 / 日期':'日期 / 角色');
+      const labels=new Map(data.roles.map(profile=>[profile.id,roleLabel(profile)]));
+      let target;
+      for (const group of (byRole?data.byRole:periods)) {
+        const key=byRole?group.id:group.date;
+        const label=byRole?roleLabel(group):group.date;
+        const open=key===expanded;
+        const toggle=document.createElement('button');
+        toggle.type='button';
+        toggle.className='role-usage-row-toggle quiet';
+        toggle.textContent=label;
+        toggle.dataset.usageKey=key;
+        toggle.setAttribute('aria-expanded',String(open));
+        toggle.title=byRole?'查看此角色的每日用量':'查看当天的角色用量排行';
+        toggle.onclick=()=>{expanded=open?undefined:key;renderReport(key);};
+        appendUsageRow(body,toggle,dataRow(group));
+        if (key===focusKey) target=toggle;
+        if (!open) continue;
+        if (byRole) {
+          for (const day of periods) {
+            const usage=day.roles.find(item=>item.id===key);
+            if (usage) appendUsageRow(body,day.date,dataRow(usage),true);
+          }
+        } else {
+          group.roles.forEach((usage,index)=>{
+            const rank=usage.recorded?(index+1)+'. ':'';
+            appendUsageRow(body,rank+labels.get(usage.id),dataRow(usage),true);
+          });
+        }
+      }
+      report.append(summary,wrapper);
+      target?.focus({preventScroll:true});
+    }
+    async function load(preserveReport = false) {
+      clearTimeout(timer);
+      const version=++generation;
+      dates.hidden=range.value!=='custom';
+      if (preserveReport !== true) { currentData=undefined;report.replaceChildren(); }
+      if (!dates.hidden && (!from.value || !to.value || from.value>to.value)) {
+        status.textContent='请选择有效的起止时间。';
+        return;
+      }
+      if (preserveReport !== true) status.textContent='正在读取用量记录…';
+      try {
+        const data=await api['role-usage-stats']({range:range.value,roleId:role.value,from:from.value,to:to.value});
+        if (version===generation) render(data);
+      } catch {
+        if (version===generation) status.textContent='暂时无法读取用量记录，请刷新重试。';
+      }
+    }
+    for (const input of [range,role,from,to]) input.onchange=load;
+    reload.onclick=load;
+    for (const button of views) button.onclick=()=>{
+      if (view===button.dataset.usageView) return;
+      view=button.dataset.usageView;
+      expanded=undefined;
+      for (const choice of views) choice.setAttribute('aria-pressed',String(choice===button));
+      renderReport();
+    };
+    return {
+      load,
+      update() { clearTimeout(timer); timer=setTimeout(()=>load(true),250); },
+      cancel() { generation++; clearTimeout(timer); },
+    };
+  }
+  function create(container, options) {
+    const storageKey='ai-team.usage-tab';
+    container.innerHTML = `
+      <div class="project-settings-tabs usage-tabs" role="tablist" aria-label="用量">
+        <button type="button" id="usage-tab-quota" role="tab" aria-controls="usage-panel-quota">账户额度</button>
+        <button type="button" id="usage-tab-stats" role="tab" aria-controls="usage-panel-stats">用量统计</button>
+      </div>
+      <section id="usage-panel-quota" role="tabpanel" aria-labelledby="usage-tab-quota"></section>
+      <section id="usage-panel-stats" role="tabpanel" aria-labelledby="usage-tab-stats"></section>`;
+    const tabs=[...container.querySelectorAll('[role=tab]')];
+    const [quotaTab,statsTab]=tabs;
+    const panels=[...container.querySelectorAll('[role=tabpanel]')];
+    const quota=createQuota(panels[0],options);
+    const stats=createStats(panels[1],options.api);
+    let current, snapshot;
+    function select(tab, remember=false) {
+      if (remember) {
+        try { localStorage.setItem(storageKey,tab.id); } catch {}
+      }
+      if (tab===current) return;
+      tabs.forEach((button,i)=>{
+        button.setAttribute('aria-selected',String(button===tab));
+        button.tabIndex=button===tab?0:-1;
+        panels[i].hidden=button!==tab;
+      });
+      current=tab;
+      if (tab===statsTab) { quota.stopNative(); void stats.load(); }
+      else { stats.cancel(); quota.render(snapshot); }
+    }
+    tabs.forEach((tab,index)=>{
+      tab.onclick=()=>select(tab,true);
+      tab.onkeydown=event=>{
+        const next={ArrowLeft:1-index,ArrowRight:1-index,Home:0,End:1}[event.key];
+        if (next===undefined) return;
+        event.preventDefault();
+        select(tabs[next],true);
+        tabs[next].focus();
+      };
+    });
+    let savedTab;
+    try { savedTab=localStorage.getItem(storageKey); } catch {}
+    select(options.focusRole?quotaTab:tabs.find(tab=>tab.id===savedTab)||quotaTab);
+    return {
+      render(value){snapshot=value;if(current===quotaTab)quota.render(value);},
+      update(){if(current===statsTab)stats.update();},
+      destroy(){stats.cancel();quota.destroy();},
+    };
   }
   window.deskUsage={create,summary};
 })();

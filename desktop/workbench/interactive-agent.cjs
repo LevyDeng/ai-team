@@ -161,7 +161,7 @@ class InteractiveAgents {
             return result;
           }};
         entry.secrets = mcpTargets.map(t=>t.token).filter(Boolean);
-        stream.write(JSON.stringify({interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,managed:Boolean(location.managed),mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
+        stream.write(JSON.stringify({interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,promptCacheTtl:role.promptCacheTtl,managed:Boolean(location.managed),mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
       }
       if (entry.info.state !== 'ended') { entry.info.state='ready';notify(); }
       return id;
@@ -221,6 +221,7 @@ class InteractiveAgents {
     if(!entry)throw new Error('The interactive terminal is not connected.');
     if(settings&&((settings.model||'')!==(entry.role.model||'')||(settings.effort||'')!==(entry.role.effort||'')))throw new Error('模型或推理设置已改变。请重新建立交互连接以应用新设置，或直接在终端使用原生命令修改；当前输入已保留。');
     if (settings && (settings.codexSpeed || '') !== (entry.role.codexSpeed || '')) throw new Error('Codex 速度设置已改变。请重新建立交互连接以应用新设置。当前输入已保留。');
+    if (settings && (settings.promptCacheTtl || '') !== (entry.role.promptCacheTtl || '')) throw new Error('缓存保鲜设置已改变。请重新建立交互连接以应用新设置。当前输入已保留。');
     if (!steer && settings && ['persona', 'examples'].some(key => Object.hasOwn(settings, key) && (settings[key] || '') !== (entry.role[key] || ''))) {
       throw new Error('本对话人设已更改。请重新建立交互连接以应用新设定，当前输入已保留。');
     }

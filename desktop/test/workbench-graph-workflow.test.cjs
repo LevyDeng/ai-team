@@ -211,9 +211,8 @@ test('Summary delivery persists one public record while a permitted lookup retri
   const input=prepare(member,{},saved,false,(_role,_project,view)=>JSON.stringify(historyFor(view,member)));
   assert.doesNotMatch(input.prompt,/PRIVATE_RECEIPT_|PRIVATE_CORRECTION/);
   assert.match(input.history.read({search:'receipt-37'}).text,/PRIVATE_RECEIPT_37/);
-  const usage=saved.messages.filter(message=>message.tokenUsage).map(message=>message.tokenUsage);
-  assert.equal(usage.length,100);
-  assert(usage.every(item=>item.inputTokens===10&&item.outputTokens===1));
+  const usage=require('../workbench/role-usage.cjs').roleUsageStats(reopened.state,{range:'week',roleId:member.id});
+  assert.deepEqual([usage.total.recorded,usage.total.inputTokens,usage.total.outputTokens],[100,1000,100]);
 });
 
 test('Twenty observation-heavy batches keep provenance under the serialized budget',t=>{

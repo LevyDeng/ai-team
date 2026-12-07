@@ -6,7 +6,8 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
   const render=notifications.render;notifications.render=count=>{counts.push(count);render(count);};
   notifications.attention=()=>attention.push(Date.now());
   // Keep this fixture chat out of view so the renderer cannot mark it read.
-  const chat=store.createChat({projectId:fixture.project.id,name:'Notification fixture',roleIds:fixture.roles.map(role=>role.id)});
+  const background=store.saveProject({name:'Background notification fixture',directories:fixture.project.directories});
+  const chat=store.createChat({projectId:background.id,name:'Notification fixture',roleIds:fixture.roles.map(role=>role.id)});
   const ids=chat.roleIds;chat.moderatorRoleId=ids[0];chat.moderatorCompression=false;store.save();
   const image=skills.list().find(skill=>skill.kind==='image');
   skills.vault.set('skill:'+image.id,'fixture-notification-key');
@@ -24,23 +25,34 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
     const message=store.message(chatId,{kind:'assistant',roleId:role.id,roleName:role.name,status:'running',text:'Fixture reply'});
     if(role.id===ids[1]){
       await skills.run(skills.scope(chatId,role.id,context.taskId),image.id,'Fixture nested image');
-      message.text='Fixture final answer before CLI cleanup';services.agents.emit({chatId,message});await first.promise;
+      message.text='Fixture final answer before CLI cleanup';
+      for (const cachedInputTokens of [200,300]) {
+        message.cacheUsage={inputTokens:400,cachedInputTokens,outputTokens:20};
+        services.agents.emit({chatId,message});
+      }
+      await first.promise;
     }else await second.promise;
     message.status='complete';services.agents.emit({chatId,message});return message;
   };
   chat.unread=true;notifications.refresh();assert.equal(counts.at(-1),1);
+  const projectDotVisible=()=>js("!$('project-unread').hidden");
+  await js('(async()=>{state=await api.snapshot();renderSidebar();})()');
+  assert.equal(await projectDotVisible(),true);
   await js(`api.send({chatId:${JSON.stringify(chat.id)},text:'Fixture group task',roleIds:${JSON.stringify(ids.slice(1))},rounds:2,autoStop:true})`);
   await until(()=>skills.jobs.size===1);assert.equal(counts.at(-1),0);assert.equal(chat.unread,true);assert.equal(attention.length,0);
+  await until(async()=>!await projectDotVisible());
   await js(`(async()=>{await api['chat-save']({id:${JSON.stringify(chat.id)},name:'Updated during task',roleIds:${JSON.stringify(ids.slice(0,2))},moderatorRoleId:'',moderatorCompression:false});await api['chat-flow'](${JSON.stringify(chat.id)},false);await api['chat-role-settings'](${JSON.stringify(chat.id)},${JSON.stringify(ids[1])},{model:'next-task-model',effort:'high'});})()`);
   assert.equal(chat.name,'Updated during task');assert.equal(chat.relayReplies,false);assert.equal(chat.moderatorRoleId,'');
   imageGate.release();await until(()=>!skills.jobs.size);
   assert.equal(attention.length,0,'Nested image completion must not request attention.');
   assert.equal(counts.at(-1),0,'Final-looking text must not notify before CLI cleanup.');
+  assert.equal(await projectDotVisible(),false,'Cache updates must not show an unread project dot while the group runs.');
   first.release();await until(()=>calls.includes(ids[2]));assert.equal(attention.length,0);
   second.release();await until(()=>calls.includes('review'));assert.equal(attention.length,0);assert.equal(counts.at(-1),0);
   assert.equal(services.running.get(chat.id).phase,'review');
   review.release();await until(()=>!services.running.has(chat.id));
   assert.equal(chat.lastDiscussion.state,'complete');assert.equal(attention.length,1);assert.equal(counts.at(-1),1);
+  await until(projectDotVisible);
   assert.deepEqual(observed.map(value=>value.roleId),ids.slice(1));assert(observed.every(value=>value.relay===true&&value.model!=='next-task-model'));
   await js(`api.read(${JSON.stringify(chat.id)})`);assert.equal(counts.at(-1),0);
   imageGate=gate();

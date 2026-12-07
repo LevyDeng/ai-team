@@ -207,7 +207,7 @@ function bindWorkbenchFooter() {
 }
 function hasUnreadIndicator(chat) {
   return chat.unread && !['queued','running'].includes(chat.workflow?.status) &&
-    !(chat.workflow && state.running[chat.id]);
+    !state.running[chat.id];
 }
 function renderProjectNotifications() {
   const select=$('project-select'),badge=$('project-unread');if(!select||!badge)return;
@@ -332,7 +332,7 @@ function renderList() {
   } else {
     const list = $('sidebar-list');
     if (!list.querySelector('[data-settings-section]')) {
-      list.innerHTML = `<button type="button" class="list-row" data-settings-section="general">${icon('settings')}通用设置</button><button type="button" class="list-row" data-settings-section="updates">${icon('refresh')}更新中心<span id="cli-settings-badge" class="cli-update-badge" aria-hidden="true" hidden></span></button><button type="button" class="list-row" data-settings-section="about">${icon('info-circle')}关于</button>`;
+      list.innerHTML = `<button type="button" class="list-row" data-settings-section="general">${icon('settings')}通用设置</button><button type="button" class="list-row" data-settings-section="messages">${icon('message-circle')}消息</button><button type="button" class="list-row" data-settings-section="updates">${icon('refresh')}更新中心<span id="cli-settings-badge" class="cli-update-badge" aria-hidden="true" hidden></span></button><button type="button" class="list-row" data-settings-section="about">${icon('info-circle')}关于</button>`;
       list.querySelectorAll('[data-settings-section]').forEach(button => {
         button.onclick = () => {
           const section = button.dataset.settingsSection;
@@ -340,6 +340,7 @@ function renderList() {
           settingsSection = section;
           if (section === 'about') renderAbout();
           else if (section === 'updates') renderUpdateCenter();
+          else if (section === 'messages') renderMessageSettings();
           else renderSettings();
           renderList();
         };
@@ -432,6 +433,7 @@ function activateChat({ targetMessageId } = {}) {
   closeWorkflowRecords();
   skillCommands.close();
   $('workflow-status')?.remove();
+  $('workflow-cache-status')?.remove();
   const c = chat(); const has = Boolean(c); $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
   closeSendOptions(); renderScheduledTasks(c); renderScheduleSelection(c);
   $('tool-workflow').hidden = !c || Boolean(c.workflow || c.disbandedAt);
@@ -579,7 +581,6 @@ function renderMessages() {
       if(m.contextTransfer?.mode==='paged'){note.hidden=false;note.textContent=[note.textContent,'历史较长：本次提问完整传入，完整历史通过只读工具按需分段读取（'+m.contextTransfer.messageCount+' 条消息）。'].filter(Boolean).join('\n');}
       if(m.contextTransfer?.mode==='moderated'){note.hidden=false;note.textContent=[note.textContent,'早期历史使用主持人摘要；最新提问和近期消息保持完整，原文可通过只读历史工具查看。'].filter(Boolean).join('\n');}
       if(m.nativeSession?.reason==='session_missing'){note.hidden=false;note.textContent=[note.textContent,'原生会话已不存在；本次在提交任务前从 App 保存的历史重新衔接，没有重跑上一轮任务。'].filter(Boolean).join('\n');}
-      if(m.nativeSession?.uncertainPrevious){note.hidden=false;note.textContent=[note.textContent,'上一轮完成状态未确认；本次只提交新的指令，不自动重发上一轮任务。'].filter(Boolean).join('\n');}
        if(['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(m.errorCode)){note.hidden=false;note.textContent='原生会话已失效或 ID 不匹配。可重建原生会话后手动发送，聊天记录会保留。';}
       if(m.errorCode==='CODEX_BAD_REQUEST'){note.hidden=false;note.textContent='Codex 模型请求返回 Bad Request，不能仅凭这条信息确定根因。已成功执行的命令和部分回复仍然保留；模型列表刷新超时不等于这些命令执行失败。'+(m.recovery?'已达到自动续接上限或无法继续恢复，请核对当前进度后再决定是否继续。':'本次不满足安全续接条件，请先核对当前进度再继续。');}
       if(m.errorCode==='CODEX_CAPACITY'){note.hidden=false;note.textContent='Codex 明确报告模型容量或路由暂不可用。可稍后重试，或手动选择其他模型；已有结果保留，程序不会自动换模型。';}
@@ -777,6 +778,7 @@ function renderInputQueue(c){
 }
 function renderModeratorMessage(list,c,m){
   let element=document.getElementById('msg-'+m.id);if(!element){element=document.createElement('article');element.id='msg-'+m.id;element.className='moderator-message';element.innerHTML='<details><summary></summary><p class="moderator-note"></p><details class="moderator-memory" hidden><summary>查看上下文摘要</summary><pre></pre><button type="button" class="quiet copy-moderator-summary">复制摘要</button></details><button type="button" class="quiet task-output">查看主持人任务输出</button></details>';list.append(element);element.querySelector('.task-output').onclick=()=>{activityMode='log';activityRoleId=m.roleId;activityRunId=m.id;activityFollow=false;action(()=>openTools('activity'));};element.querySelector('.copy-moderator-summary').onclick=()=>{const current=visibleMessage(c.id,m.id);return action(()=>api.copy(current?.moderatorResult?.summary||''));};}
+  renderCacheBadge(element.querySelector('details'),m);
   const key=JSON.stringify([m.status,m.note,m.moderatorResult,m.moderatorDiagnostic,m.moderatorFallback]);if(element._key===key)return;element._key=key;
   const result=m.moderatorResult,stage=m.moderatorTask==='compact'?'压缩历史':m.moderatorTask==='workflow-route'?'选择工作流角色':'判断讨论';const decision={complete:'讨论已完成',continue:'继续讨论',needs_user:'需要你的信息或决定'};
   const completed=result?.kind==='compact'?'已压缩 '+result.messageCount+' 条早期消息':result?.kind==='workflow-route'?'已选择 '+(result.roleName||role(result.roleId)?.name||result.roleId):decision[result?.decision]||stage+'：正在核对结果';
@@ -1005,6 +1007,30 @@ function quickSettings() {
     }).catch(()=>{});
   }
 }
+function cacheTtlField(id, value) {
+  return `<label id="${id}-field" hidden>缓存保鲜时长
+    <select id="${id}" data-initial="${esc(value || '')}"></select>
+    <small id="${id}-hint" class="hint"></small></label>`;
+}
+function updateCacheTtlField(id, role, inheritedValue) {
+  const {cacheTtlValues,resolveCacheTtl,openAiCacheFamily}=window.deskChatSettings;
+  const values=cacheTtlValues(role);
+  const select=$(id), selected=select.dataset.initial ?? select.value;
+  delete select.dataset.initial;
+  const family=openAiCacheFamily(role);
+  const labels={'5m':'5 分钟','1h':'1 小时',default:'使用平台默认',extended:'延长保鲜'};
+  const inherited=resolveCacheTtl(role,inheritedValue);
+  const inheritedLabel=inherited==='extended'&&!family?'平台默认':labels[inherited]||'平台默认';
+  const defaultLabel=inheritedValue===undefined?'跟随平台':`跟随角色（${inheritedLabel}）`;
+  select.innerHTML=options([['',defaultLabel],...values.map(value=>[value,labels[value]])],
+    values.includes(selected)?selected:'');
+  $(id+'-field').hidden=!values.length;
+  if (values.includes('extended')) select.querySelector('[value="extended"]').disabled=!family;
+  $(id+'-hint').textContent = role.engine==='claude' ? '跟随平台时，时长取决于账号。1 小时缓存的写入费高于 5 分钟。'
+    : family==='ttl' ? '默认至少 30 分钟。延长至至少 12 小时，写入费更高。'
+      : family==='retention' ? '延长保鲜允许保留最长 24 小时，实际时长由平台决定。'
+        : '当前模型的缓存保鲜时长由平台管理。';
+}
 function bindChatRoleAvatars() {
   document.querySelectorAll('[data-chat-role]').forEach(button => {
     const id = button.dataset.chatRole;
@@ -1075,13 +1101,19 @@ function openChatRole(id) {
     const model=chatModelPicker.value().trim();
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
-    await api['chat-role-settings'](c.id, id, {model,effort,...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),...readRole()});
+    await api['chat-role-settings'](c.id, id, {model,effort,...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
+      ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...readRole()});
     quickSettings(); toast('已保存本对话的角色设置');
   });
   if (codexSpeed) {
     $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',
       codexSpeedField('chat-codex-speed',selection.codexSpeed,role(id)?.codexSpeed||''));
   }
+  $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('chat-cache-ttl',selection.promptCacheTtl));
+  const syncCacheTtl = () => {
+    const base=role(id);
+    updateCacheTtlField('chat-cache-ttl',{...r,model:chatModelPicker.value().trim()||base?.model},base?.promptCacheTtl||'');
+  };
   readRole = bindRoleFields();
   const syncEfforts=(selected,promote=false)=>{
     if (cursor) return;
@@ -1097,7 +1129,8 @@ function openChatRole(id) {
     onCatalog:models=>{receiveRoleCatalog(id,models);syncEfforts($('chat-effort').value);} });
   const modelInput=$('chat-model-picker').querySelector('input');
   modelInput.placeholder = '留空跟随角色：' + (defaultModel || '未设置模型');
-  modelInput.addEventListener('change',()=>syncEfforts($('chat-effort').value,true));
+  modelInput.addEventListener('change',()=>{syncEfforts($('chat-effort').value,true);syncCacheTtl();});
+  syncCacheTtl();
   syncEfforts(selection.effort||'');
   if(!cursor && !supportsEffort(r.engine)){$('chat-effort').disabled=true;$('chat-effort').value='';$('chat-effort').title='此 Agent 无独立推理强度参数，请选择其模型变体或使用原生设置。';}
   if (!zcode) chatModelPicker.update();
@@ -1143,7 +1176,7 @@ function renderDiscussion(){
 }
 function saveDiscussionSettings(){const c=chat();if(!c)return;return api['chat-discussion'](c.id,{maxRounds:Number($('rounds').value),autoStop:$('auto-stop').checked});}
 function openUsage(focusRole) {
-  dialog('<h2>额度中心</h2><div id="usage-center"></div>',()=>{},'关闭');
+  dialog('<h2>用量</h2><div id="usage-center"></div>',()=>{},'关闭');
   usageCenter=window.deskUsage.create($('usage-center'),{refresh:id=>api['account-usage'](id),guide:id=>api['usage-guide'](id),api,error:e=>toast(e.message),roleIds:chat()?.roleIds||[],focusRole});
   $('dialog').classList.add('usage-center-dialog');usageCenter.render(state);
 }
@@ -1981,6 +2014,13 @@ function renderWorkflowStatus(c){
   $('chat-settings').hidden=true;
   let panel=$('workflow-status');
   if(!panel){panel=document.createElement('section');panel.id='workflow-status';panel.className='setting-card';$('chat-banner').after(panel);}
+  let cacheStatus=$('workflow-cache-status');
+  if (!cacheStatus) {
+    panel.insertAdjacentHTML('afterend','<p class="hint workflow-cache-status" id="workflow-cache-status" hidden></p>');
+    cacheStatus=$('workflow-cache-status');
+  }
+  cacheStatus.textContent=workflowCacheText(flow.cacheUsage);
+  cacheStatus.hidden=!cacheStatus.textContent;
   if (flow.type==='graph') {renderGraphWorkflow(panel,c);return;}
   if (flow.type==='generated') {renderGeneratedWorkflow(panel,c);return;}
   const moderator=role(flow.moderatorRoleId);
@@ -2048,7 +2088,11 @@ function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
   });
   badge.querySelector('ol').replaceChildren(...rows);
 }
-
+function workflowCacheText(usage) {
+  if (!usage?.inputTokens) return '';
+  return '本次运行 · '+usage.steps+' 步有缓存统计 · 输入 '+tokenCount.format(usage.inputTokens)+
+    ' · 缓存命中 '+Math.round(usage.cachedInputTokens/usage.inputTokens*100)+'%';
+}
 function openHandoff(source, proposal, prompt) {
   const targets=state.chats.filter(c=>c.id!==source.id&&!c.disbandedAt&&c.roleIds.some(roleEnabled)).sort((a,b)=>Number(b.projectId===source.projectId)-Number(a.projectId===source.projectId)||b.updatedAt-a.updatedAt);
   const selectedTarget=proposal?.targetChatId||targets[0]?.id;
@@ -2177,6 +2221,7 @@ function editRole(r) {
   $('role-try').type='button';
   $('r-provider').closest('label').insertAdjacentHTML('afterend', `<label id="r-login-source-field">Codex 登录来源<select id="r-login-source">${options([['isolated','独立登录（此角色专用）'],['desktop','复用桌面版 Codex 登录']],value.codexLoginSource || 'isolated')}</select><small class="hint" id="r-login-source-hint"></small></label>`);
   $('role-model-picker').closest('label').insertAdjacentHTML('afterend',codexSpeedField('r-codex-speed',value.codexSpeed));
+  $('role-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('r-cache-ttl',value.promptCacheTtl));
   $('r-login-source-field').insertAdjacentHTML('afterend','<div id="r-desktop-tools-field" class="wide"><div class="desktop-tool-inheritance"><strong id="r-desktop-tools-status"></strong><button type="button" id="r-desktop-tools-toggle" aria-describedby="r-desktop-tools-status"></button></div><input type="checkbox" id="r-desktop-tools" '+(value.codexDesktopTools===false?'':'checked')+' hidden><small class="hint">继承桌面版已启用的 MCP 和插件，适用于发言和主持人。关闭后仅使用本工具提供的工具。</small></div>');
   const remoteAntigravity = () => $('r-engine').value === 'antigravity' && $('r-location').value !== 'local';
   const customAcp = () => $('r-engine').value === 'custom-acp';
@@ -2319,6 +2364,10 @@ function editRole(r) {
     }).catch(()=>{});
   } });
   $('r-model').addEventListener('change',()=>syncEditorEfforts($('r-effort').value,true));
+  const syncRoleCacheTtl = () => updateCacheTtlField('r-cache-ttl',{...catalogDraft(),model:roleModelPicker.value()});
+  for (const id of ['r-engine','r-provider','r-model']) $(id).addEventListener('change',syncRoleCacheTtl);
+  $('r-url').addEventListener('input',syncRoleCacheTtl);
+  syncRoleCacheTtl();
   syncEditorEfforts(supportsEffort(value.engine)?value.effort||'':'');
   const picker = roleModelPicker;
   const autoReadModels = () => $('role-connection')?.open && picker === roleModelPicker && !usesExternalConversation($('r-engine').value) && !remoteAntigravity() && !customAcp() && $('r-engine').value!=='zcode';
@@ -2396,7 +2445,7 @@ function editRole(r) {
     const effort = useSlack() || isCursor() ? '' : $('r-effort').value;
     assertEffort(editorOffering(),effort);
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
-    const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked,
+    const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
       ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}) });
     $('r-slack-token').value='';
     savedRoleId = next.id;
@@ -2695,6 +2744,67 @@ function renderSettings() {
   }
   cliUpdatesView = claudeUpdateView = undefined;
 }
+function renderMessageSettings() {
+  cliUpdatesView = claudeUpdateView = undefined;
+  let reminder = state.phoneBridge?.expiryPreferences || { enabled: true, days: 7 };
+  let showUpdateBadge = state.cliUpdates?.reminders !== false;
+  $('editor-view').innerHTML = `<form class="editor simple-form" id="message-settings-form">
+    <header><h1>消息</h1><button type="submit" class="primary">保存设置</button></header>
+    <section class="setting-card">
+      <h3>连接密钥到期</h3>
+      <div class="checks"><label><input type="checkbox" id="s-phone-expiry-enabled" ${reminder.enabled ? 'checked' : ''}>在电脑和手机端显示到期提醒</label></div>
+      <label class="field"><span>提前提醒天数</span><input type="number" id="s-phone-expiry-days" min="1" step="1" required value="${reminder.days}" aria-describedby="s-phone-expiry-hint"></label>
+      <p id="s-phone-expiry-hint">默认提前 7 天。有效期较短的密钥最多提前其有效天数提醒。</p>
+    </section>
+    <section class="setting-card">
+      <h3>更新消息</h3>
+      <div class="checks"><label><input type="checkbox" id="s-update-badge" ${showUpdateBadge ? 'checked' : ''}>显示可用更新红点和提示</label></div>
+    </section>
+  </form>`;
+  const form = $('message-settings-form');
+  const enabled = $('s-phone-expiry-enabled');
+  const days = $('s-phone-expiry-days');
+  const badge = $('s-update-badge');
+  const submit = form.querySelector('[type="submit"]');
+  enabled.onchange = () => { days.disabled = !enabled.checked; };
+  enabled.onchange();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const nextReminder = { enabled: enabled.checked, days: enabled.checked ? days.valueAsNumber : reminder.days };
+    const showBadge = badge.checked;
+    submit.disabled = true;
+    void action(async () => {
+      if (nextReminder.enabled !== reminder.enabled || nextReminder.days !== reminder.days) {
+        await api['phone-expiry-preferences'](nextReminder);
+        reminder = nextReminder;
+      }
+      if (showBadge !== showUpdateBadge) {
+        await api['cli-update-preference']('reminders', showBadge);
+        showUpdateBadge = showBadge;
+      }
+      toast('消息设置已保存');
+    }).finally(() => { submit.disabled = false; });
+  };
+}
+
+let mobilePhoneKey = null;
+const phoneExpiryDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+function renderPhoneExpiryNotice() {
+  const notice = $('phone-expiry-notice');
+  const devices = state?.phoneBridge?.devices?.filter(device => device.expiring) || [];
+  let message = '';
+  if (api.isMobileWeb && mobilePhoneKey?.expiring) {
+    message = `连接密钥将于 ${phoneExpiryDate.format(mobilePhoneKey.expiresAt)} 到期，请在电脑端续期。`;
+  } else if (devices.length === 1) {
+    message = `「${devices[0].name}」的连接授权将于 ${phoneExpiryDate.format(devices[0].expiresAt)} 到期。`;
+  } else if (devices.length > 1) {
+    message = `${devices.length} 个手机连接授权即将到期。`;
+  }
+  const text = $('phone-expiry-text');
+  if (text.textContent !== message) text.textContent = message;
+  notice.hidden = !message;
+}
+
 function renderUpdateBadges() {
   const count = state.cliUpdates?.reminders ? state.cliUpdates.count : 0;
   for (const [id, label] of [['cli-nav-badge', '设置'], ['cli-settings-badge', '更新中心']]) {
@@ -3396,6 +3506,7 @@ function renderGoalRun(c, run, active) {
   const selectionLabel={leader:'负责人选定',priority:'按角色优先级选择',backup:'优先级候补'};
   const disabled=Boolean(active||state.inputBusy[c.id]||run.stopUnconfirmed);
   const html=`<h3>${esc(status)} · ${run.round} / ${run.maxRounds} 轮</h3>
+    ${run.cacheUsage?`<p class="hint">${esc(workflowCacheText(run.cacheUsage))}</p>`:''}
     <p class="hint">负责人 ${esc(role(run.moderatorRoleId)?.name||'原角色不可用')} · ${run.finishPolicy==='polish'?'达标后继续打磨':'达标即提交'}</p>
     <p class="goal-run-copy">${esc(run.goal)}</p>
     ${run.lastTask?`<p class="goal-run-copy">${attempt?.round===run.round?'任务':'计划任务'} · ${esc(run.lastTask.instruction)}\n检查方式 · ${esc(run.lastTask.check)}</p>`:''}
@@ -3542,7 +3653,7 @@ function renderGroupWorkflows() {
     definition?'已保存，等待启动。':'填写节点和连线后保存，启动时再填写任务目标。';
   const proposalStatus=creationProposalId?'AI 创建稿 · 保存后可启动':expectedRevision?'AI 修改稿 · 保存后应用':status;
   $('group-workflow-state').textContent=[proposalStatus,
-    !reviewingProposal&&definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':''].filter(Boolean).join('\n');
+    !reviewingProposal&&definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':'',workflowCacheText(run?.cacheUsage)].filter(Boolean).join('\n');
   $('group-workflow-title').disabled=readOnly||!isGraph;
   $('group-workflow-reuse-field').hidden=!isGraph;
   $('group-workflow-reuse').disabled=readOnly;
@@ -3682,7 +3793,7 @@ async function renderActivity() {
   $('activity-mode').value=activityMode;$('activity-host').hidden=interactive;$('agent-terminal-host').hidden=!interactive;$('activity-run').hidden=interactive;
   $('agent-terminal-start').hidden=!interactive;$('agent-terminal-end').hidden=!interactive;
   if($('agent-terminal-active-log'))$('agent-terminal-active-log').hidden=true;
-  if(interactive){renderAgentTerminal();return;}
+  if(interactive){$('activity-cache')?.remove();renderAgentTerminal();return;}
   $('activity-hint').textContent='选中文字后 Ctrl+C 或右键复制；点击路径链接打开文件。可切换到交互终端操作 Claude / Codex。';
   const runs = entries.filter(m => m.roleId === activityRoleId);
   if (activityFollow || !runs.some(m => m.id === activityRunId)) activityRunId = runs.at(-1)?.id;
@@ -3701,12 +3812,14 @@ async function renderActivity() {
     activityView = { term,fit,source:'',output:'' };
   }
   const message = runs.find(m => m.id === activityRunId);
-  let log = '此对话还没有任务输出。';
+  let log = '此对话还没有任务输出。', details;
   if (message) {
-    try { log = await api['message-details'](c.id, message.id, 'terminal') || '正在等待 CLI 输出…'; }
+    try { details = await api['message-details'](c.id, message.id, 'task-log'); log = details.terminal || '正在等待 CLI 输出…'; }
     catch (error) { log = '无法读取任务输出。' + uiError(error); }
   }
   if (request !== activityRequest || c?.id !== chat()?.id || $('tools-panel').hidden) return;
+  if (!$('activity-cache')) $('activity-host').insertAdjacentHTML('beforebegin','<div id="activity-cache"></div>');
+  renderCacheBadge($('activity-cache'),details || {});
   const output = message && isWorkflowStepTimeout(c, message) ? workflowStepTimeoutText + '\r\n\r\n' + log : log;
   const source = c?.id + ':' + activityRunId;
   if (activityView.source !== source || !output.startsWith(activityView.output)) { activityView.term.reset(); activityView.term.write(output); }
@@ -4048,9 +4161,19 @@ api.on('agent-terminal',event=>{
   else{const index=agentTerminals.findIndex(t=>t.id===event.info.id);if(index<0)agentTerminals.push({...event.info,output:'',sequence:0});else Object.assign(agentTerminals[index],event.info);if(toolMode==='activity'&&activityMode==='interactive')renderActivity();}
 });
 bindWorkbenchFooter();
+if (api.isMobileWeb) {
+  $('phone-expiry-manage').hidden = true;
+  api.on('phone-key-state', value => {
+    mobilePhoneKey = value;
+    renderPhoneExpiryNotice();
+  });
+} else {
+  $('phone-expiry-manage').onclick = () => $('phone-connect-open').click();
+}
 api.on('state', value => {
   if (!state) return;
   state = value;
+  renderPhoneExpiryNotice();
   window.applyDeskTheme(value.settings.theme);
   if ($('s-theme')) {
     $('s-theme').value = value.settings.theme;
@@ -4119,6 +4242,7 @@ api.on('message', ({ chatId: messageChatId, message, updatedAt, lastMessage, atE
 });
 action(async () => {
   state = await api.snapshot();
+  renderPhoneExpiryNotice();
   window.applyDeskTheme(state.settings.theme);
   projectId = state.settings.lastProjectId;
   if (!project()) projectId = orderedProjects()[0]?.id;

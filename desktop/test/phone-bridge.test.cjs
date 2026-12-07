@@ -419,6 +419,98 @@ test('PhoneBridge public tunnel sync and MCP gateway /app/ HTTP + WebSocket prox
   assert.equal(hello.type, 'hello');
   assert.equal(hello.deviceName, 'Public Phone');
 
+  const { key } = bridge.createDeviceKey({ name: 'Gateway Key' });
+  const keyResponse = await fetch(`${gwBase}/app/api/key-login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }),
+  });
+  assert.equal(keyResponse.status, 200);
+  const keyCookie = keyResponse.headers.get('set-cookie');
+  assert.match(keyCookie, /Path=\/app;.*Secure/);
+  assert.equal((await keyResponse.json()).deviceToken, undefined);
+  const keySocket = await openRawWebSocket(gwPort, '/app/api/ws', { Cookie: keyCookie.split(';')[0], Origin: domain });
+  t.after(() => keySocket.close());
+  assert.equal(JSON.parse(await keySocket.nextMessage()).deviceName, 'Gateway Key');
+
   // decodeRpcArgs unit check
   assert.deepEqual(decodeRpcArgs(['a', null, 'c'], [1]), ['a', undefined, 'c']);
+});
+
+test('PhoneBridge keys survive a restart, warn before expiry, and renew without changing their value', { timeout: 10000 }, async t => {
+  const { bridge, dir } = createTestBridge(t);
+  const configFile = path.join(dir, 'phone-bridge.json');
+  const day = 86400000;
+  assert.deepEqual(bridge.expiryPreferences(), { enabled: true, days: 7 });
+  const { id, key, expiresAt } = bridge.createDeviceKey({ name: 'Fixture Phone' });
+  assert.match(key, /^ait_[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(bridge.createDeviceKey({ name: 'Second Phone' }).key, key);
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  const device = config.devices.find(row => row.id === id);
+  assert.equal(expiresAt - device.createdAt, 30 * day);
+  assert.equal(device.tokenHash, crypto.createHash('sha256').update(key).digest('hex'));
+  assert.equal(JSON.stringify(bridge.status()).includes(key), false);
+  await bridge.close();
+
+  const { bridge: restarted } = createTestBridge(t, { data: dir });
+  await restarted.start({ port: 0, bindHost: LOCAL_HOST });
+  const port = restarted.listeningPort;
+  const base = `${HTTP}${LOCAL_HOST}:${port}`;
+  const login = value => fetch(`${base}/api/key-login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: value }),
+  });
+  const response = await login(key);
+  assert.equal(response.status, 200);
+  const session = await response.json();
+  assert.deepEqual(session.keyState, { expiring: false, expiresAt });
+  const cookie = response.headers.get('set-cookie').split(';')[0];
+  const remoteRenew = await fetch(`${base}/api/rpc`, {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method: 'phone-key-renew', args: [id, 30] }),
+  });
+  assert.equal(remoteRenew.status, 400);
+  assert.equal(restarted.status().devices.find(row => row.id === id).expiresAt, expiresAt);
+  await assert.rejects(openRawWebSocket(port, '/api/ws', { Cookie: cookie, Origin: 'https://untrusted.invalid' }), /403/);
+  await assert.rejects(openRawWebSocket(port, `/api/ws?token=${key}`), /401/);
+  const ws = await openRawWebSocket(port, '/api/ws', { Cookie: cookie, Origin: base });
+  t.after(() => ws.close());
+  assert.equal(JSON.parse(await ws.nextMessage()).keyState.expiring, false);
+  restarted.config.devices.find(row => row.id === id).expiresAt = Date.now() + day + 350;
+  restarted.updateExpiryPreferences({ enabled: true, days: 1 });
+  assert.equal(JSON.parse(await ws.nextMessage()).value.expiring, false);
+  assert.equal(JSON.parse(await ws.nextMessage()).value.expiring, true);
+  assert.equal(restarted.status().devices.find(row => row.id === id).expiring, true);
+
+  restarted.config.devices.find(row => row.id === id).expiresAt = Date.now() + 350;
+  restarted.updateExpiryPreferences({ enabled: false, days: 7 });
+  assert.equal(JSON.parse(await ws.nextMessage()).value.expiring, false);
+  assert.equal(restarted.status().devices.find(row => row.id === id).expiring, false);
+  assert.equal((await ws.waitClose()).code, 4002);
+  assert.equal((await drain(await login(key))).status, 403);
+  assert.equal((await fetch(`${base}/api/session`, { headers: { Cookie: cookie } }).then(res => res.json())).authenticated, false);
+
+  const renewed = restarted.renewDeviceKey(id).devices.find(row => row.id === id);
+  assert.ok(renewed.expiresAt >= Date.now() + 30 * day - 100);
+  const extended = restarted.renewDeviceKey(id, 2).devices.find(row => row.id === id);
+  assert.equal(extended.expiresAt - renewed.expiresAt, 2 * day);
+  assert.equal((await drain(await login(key))).status, 200);
+  restarted.revokeDevice(id);
+  assert.equal((await drain(await login(key))).status, 403);
+});
+
+test('PhoneBridge migrates existing device credentials to a fixed expiry', async t => {
+  const { dir } = createTestBridge(t);
+  const configFile = path.join(dir, 'phone-bridge.json');
+  const token = crypto.randomBytes(32).toString('base64url');
+  fs.writeFileSync(configFile, JSON.stringify({ devices: [{
+    id: 'existing-device', name: 'Existing Phone', tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+  }] }));
+  const { bridge } = createTestBridge(t, { data: dir });
+  const [device] = bridge.status().devices;
+  assert.ok(device.expiresAt > Date.now());
+  assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).devices[0].expiresAt, device.expiresAt);
+  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  const response = await fetch(`${HTTP}${LOCAL_HOST}:${bridge.listeningPort}/api/session`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal((await response.json()).deviceId, device.id);
+  assert.match(response.headers.get('set-cookie'), /HttpOnly/);
 });

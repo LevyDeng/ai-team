@@ -13,6 +13,18 @@
     return mode === 'chat' && !embedded ? 'step' : mode;
   }
   const supportsCodexSpeed = role => role.engine === 'codex' && ['native', 'openai'].includes(role.provider || 'native');
+  const officialOpenAi = role => role.engine === 'codex' && role.provider === 'openai' &&
+    (!role.baseUrl || /^https:\/\/api\.openai\.com\/v1\/*$/i.test(role.baseUrl.trim()));
+  const nativeClaude = role => role.engine === 'claude' && (!role.provider || role.provider === 'native');
+  const cacheTtlValues = role => nativeClaude(role) ? ['5m','1h'] : officialOpenAi(role) ? ['default','extended'] : [];
+  const resolveCacheTtl = (role,value) => cacheTtlValues(role).includes(value) ? value : '';
+  function openAiCacheFamily(role) {
+    if (!officialOpenAi(role)) return '';
+    const model = text(role.model).replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    if (/^gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-(?:sol|astra|terra|pro))?$/.test(model)) return 'ttl';
+    if (/^gpt-(?:4\.1|5(?:-codex)?|5\.[245]|5\.5-pro|5\.1(?:-codex(?:-max|-mini)?|-chat-latest)?)$/.test(model)) return 'retention';
+    return '';
+  }
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
     const persona = chat?.rolePersonas?.[role.id];
@@ -24,6 +36,7 @@
       model: text(settings.model) || text(role.model),
       effort: supportsEffort(role.engine) && chosen !== modelDefault ? chosen : '',
       ...(supportsCodexSpeed(role) && {codexSpeed: settings.codexSpeed || role.codexSpeed || ''}),
+      ...(cacheTtlValues(role).length && {promptCacheTtl:resolveCacheTtl(role,settings.promptCacheTtl) || resolveCacheTtl(role,role.promptCacheTtl)}),
     };
   }
   function modelOffering(models, model) {
@@ -39,7 +52,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

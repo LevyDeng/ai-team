@@ -21,6 +21,71 @@ async function run(window,store,app,directory,services) {
   assert.equal(await js('document.querySelector("#messages").scrollHeight-document.querySelector("#messages").scrollTop-document.querySelector("#messages").clientHeight<50'),true);
   const status=await js('(async()=> (await window.desk.snapshot()).connectionStatus)()');
   assert(!Object.entries(status).some(([id,state])=>id!=='local'&&state==='ready'));
+  if (process.argv.includes('--prompt-cache-only')) {
+    const role = store.saveRole({...fixture.roles[0],provider:'openai',model:'gpt-6.2-sol'});
+    const roleIds=[role.id,fixture.roles[1].id];
+    const chat = store.createChat({projectId:fixture.project.id,roleIds,name:'Cache Fixture'});
+    const other = store.createChat({projectId:fixture.project.id,roleIds,name:'Other Cache Fixture'});
+    const roleId=JSON.stringify(role.id);
+    async function until(check) {
+      for(let i=0;i<60;i++){if(await check())return;await wait(30);}
+      assert.fail('Expected prompt cache settings state was not reached.');
+    }
+    const openChatCache = target=>js(`(async()=>{
+      await openConversationResult(${JSON.stringify({id:target.id,projectId:target.projectId})});openChatRole(${roleId});
+    })()`);
+    async function saveChatCache(value) {
+      await js(`$('chat-cache-ttl').value=${JSON.stringify(value)};$('dialog-form').requestSubmit()`);
+      await until(()=>js("!$('dialog').open"));
+    }
+    const message = store.message(chat.id,{kind:'assistant',roleId:role.id,roleName:role.name,status:'complete',text:'Fixture result',
+      cacheUsage:{inputTokens:10000,cachedInputTokens:7500,hitRate:0.75},
+      cacheRequests:[{inputTokens:2000,cachedInputTokens:0,estimatedExpiresAt:Date.UTC(2026,11,6,8,30),expiryBound:'minimum'},
+        {inputTokens:8000,cachedInputTokens:7500}]});
+    await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(role(${roleId}));})()`);
+    assert.equal(await js("$('r-cache-ttl-field').hidden"),false);
+    await js("$('r-cache-ttl').value='extended';$('role-form').requestSubmit()");
+    await until(()=>store.get('roles',role.id).promptCacheTtl==='extended');
+    await js("showPage('projects')");
+    await openChatCache(chat);
+    assert.equal(await js("$('chat-cache-ttl').querySelector('[value=extended]').disabled"),false);
+    assert.match(await js("$('chat-cache-ttl').selectedOptions[0].textContent"),/\u8ddf\u968f\u89d2\u8272.*\u5ef6\u957f\u4fdd\u9c9c/);
+    await saveChatCache('default');
+    assert.equal(chat.roleSettings[role.id].promptCacheTtl,'default');
+    assert.equal(store.get('roles',role.id).promptCacheTtl,'extended');
+    await openChatCache(other);
+    assert.equal(await js("$('chat-cache-ttl').value"),'');
+    await saveChatCache('');
+    assert.equal(other.roleSettings[role.id].promptCacheTtl,undefined);
+    const submitted=new Map();
+    services.agents.run=async(id,settings)=>{
+      submitted.set(id,settings.promptCacheTtl);
+      return {status:'complete',text:'Fixture response'};
+    };
+    for(const target of [chat,other]) {
+      await js(`api.send({chatId:${JSON.stringify(target.id)},text:'Check cache settings',roleIds:[${roleId}]})`);
+      await until(()=>submitted.has(target.id)&&!services.running.has(target.id));
+    }
+    assert.equal(submitted.get(chat.id),'default');
+    assert.equal(submitted.get(other.id),'extended');
+    await openChatCache(chat);
+    assert.equal(await js("$('chat-cache-ttl').value"),'default');
+    await saveChatCache('');
+    assert.equal(chat.roleSettings[role.id].promptCacheTtl,undefined);
+    const label = `$('msg-${message.id}')?.querySelector('.message-cache-usage')`;
+    for (let i=0;i<40 && !await js(`Boolean(${label})`);i++) await wait(30);
+    assert.match(await js(`${label}.querySelector('summary').textContent`),/2 .*75%/);
+    await js(`${label}.querySelector('summary').click()`);
+    assert.equal(await js(`${label}.open`),true);
+    assert.match(await js(`${label}.querySelector('li').textContent`),/0%.*2026/);
+    assert.match(await js(`${label}.querySelector('li:last-child').textContent`),/94%.*7,500.*\u672a\u77e5/);
+    await js(`$('msg-${message.id}').querySelector('.task-output').click()`);
+    for (let i=0;i<40 && !await js("Boolean($('activity-cache')?.querySelector('li'))");i++) await wait(30);
+    assert.equal(await js("$('activity-cache').querySelectorAll('li').length"),2);
+    assert.deepEqual(errors,[]);
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--tools-resize-only')) {
     const panelWidth = () => js("Math.round($('tools-panel').getBoundingClientRect().width)");
     await js("openTools('files')");
@@ -67,6 +132,66 @@ async function run(window,store,app,directory,services) {
     await require('./collaboration-smoke.cjs').run({window,store,app,directory,services,fixture,js,errors});
     return;
   }
+  if (process.argv.includes('--phone-keys-only')) {
+    const { BrowserWindow } = require('electron');
+    const mobile = new BrowserWindow({ show: false, width: 390, height: 844 });
+    const check = async (probe, expected) => {
+      for (let i = 0; i < 80; i++) {
+        if (await probe() === expected) return;
+        await wait(25);
+      }
+      assert.equal(await probe(), expected);
+    };
+    const desktop = expression => () => js(expression);
+    const onMobile = expression => () => mobile.webContents.executeJavaScript(expression);
+    try {
+      const { port } = await js('window.desk["phone-start"]({ port: 0, bindHost: "127.0.0.1" })');
+      await js('document.querySelector("#phone-connect-open").click()');
+      await check(desktop('Boolean(document.querySelector("#phone-create-key"))'), true);
+      await js('document.querySelector("#phone-create-key").click()');
+      assert.equal(await js('document.querySelector("#phone-key-dialog [name=days]").valueAsNumber'), 30);
+      await js(`document.querySelector('#phone-key-dialog [name=name]').value = 'Smoke Phone';
+        document.querySelector('#phone-key-dialog [name=days]').value = '1';
+        document.querySelector('#phone-key-dialog form').requestSubmit();`);
+      await check(desktop('Boolean(document.querySelector("#phone-key-dialog input[readonly]"))'), true);
+      const key = await js('document.querySelector("#phone-key-dialog input[readonly]").value');
+      assert.match(key, /^ait_[A-Za-z0-9_-]{43}$/);
+      await js('document.querySelector("#phone-key-dialog [data-close]").click(); document.querySelector("#phone-dialog-close").click()');
+      await check(desktop('document.querySelector("#phone-expiry-notice").hidden'), false);
+
+      await mobile.loadURL(`http://127.0.0.1:${port}/workbench/`);
+      await check(onMobile('Boolean(document.querySelector("#mobile-pair-input"))'), true);
+      await mobile.webContents.executeJavaScript(`document.querySelector('#mobile-pair-input').value = ${JSON.stringify(key)};
+        document.querySelector('#mobile-pair-form').requestSubmit();`);
+      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
+      await check(desktop('window.desk["phone-status"]().then(value => value.connectedCount)'), 1);
+      const reloaded = new Promise(resolve => mobile.webContents.once('did-finish-load', resolve));
+      mobile.webContents.reload();
+      await reloaded;
+      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
+
+      await js(`document.querySelector('[data-page=settings]').click(); document.querySelector('[data-settings-section=messages]').click();
+        document.querySelector('#s-phone-expiry-enabled').click(); document.querySelector('#message-settings-form').requestSubmit();`);
+      await check(desktop('document.querySelector("#phone-expiry-notice").hidden'), true);
+      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), true);
+      await js(`document.querySelector('#s-phone-expiry-enabled').click(); document.querySelector('#s-phone-expiry-days').value = '2';
+        document.querySelector('#message-settings-form').requestSubmit();`);
+      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
+
+      await js('document.querySelector("#phone-expiry-manage").click()');
+      await check(desktop('document.querySelector("#phone-dialog")?.open'), true);
+      await js('document.querySelector("#phone-dialog [data-renew]").click(); document.querySelector("#phone-key-dialog form").requestSubmit()');
+      await check(desktop('document.querySelector("#phone-expiry-notice").hidden'), true);
+      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), true);
+      assert.deepEqual(errors, []);
+    } finally {
+      mobile.destroy();
+      await js('window.desk["phone-stop"]()');
+    }
+    console.log('Phone key smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--cli-updates-only')) {
     const updates = services.cliUpdates;
     const executable = path.join(directory, 'fixture-codex.exe');
@@ -98,9 +223,11 @@ async function run(window,store,app,directory,services) {
     await expect('document.querySelector("#cli-nav-badge").textContent', '1');
     await js('document.querySelector("[data-page=settings]").click();document.querySelector("[data-settings-section=updates]").click()');
     await expect('document.querySelector(".cli-update-notice").textContent', '1 个 CLI 有可用更新。');
-    await js('document.querySelector("[data-cli-preference=reminders]").click()');
+    await js('document.querySelector("[data-settings-section=messages]").click(); document.querySelector("#s-update-badge").click(); document.querySelector("#message-settings-form button[type=submit]").click()');
     await expect('window.desk.snapshot().then(value => value.cliUpdates.reminders)', false);
     await expect('document.querySelector("#cli-nav-badge").hidden', true);
+    await expect('document.querySelector("#cli-settings-badge").hidden', true);
+    await js('document.querySelector("[data-settings-section=updates]").click()');
     await expect('document.querySelector(".cli-update-notice").hidden', true);
     await js('document.querySelector("[data-cli-preference=autoCheck]").click()');
     await expect('window.desk.snapshot().then(value => value.cliUpdates.autoCheck)', false);
@@ -886,7 +1013,7 @@ async function run(window,store,app,directory,services) {
   const quotaRoles=[store.saveRole({...quotaBase,name:'Quota Fixture Codex'}),store.saveRole({...quotaBase,name:'Quota Fixture Shared'}),store.saveRole({...quotaBase,name:'Quota Fixture Claude',engine:'claude',codexLoginSource:'isolated'}),store.saveRole({...quotaBase,name:'Quota Fixture Antigravity',engine:'antigravity',codexLoginSource:'isolated'}),store.saveRole({...quotaBase,name:'Quota Fixture DeepSeek',provider:'deepseek',codexLoginSource:'isolated'})];
   services.accountUsage.native=async()=>({state:'ready',windows:[{id:'5h',label:'5h',usedPercent:40,windowMinutes:300,resetsAt:Math.floor(Date.now()/1000)+7200}],updatedAt:Date.now(),source:'codex-app-server'});
   services.accountUsage.balance=async()=>({state:'ready',balances:[{currency:'CNY',remaining:'12.34'}],updatedAt:Date.now(),source:'deepseek-api'});
-  await js('(async()=>{state=await api.snapshot();renderSidebar();document.querySelector("#usage-center-open").click();document.querySelector(".usage-search").value="Quota Fixture";document.querySelector(".usage-search").dispatchEvent(new Event("input"));})()');await wait(100);
+  await js('(async()=>{state=await api.snapshot();renderSidebar();document.querySelector("#usage-center-open").click();$("usage-tab-quota").click();document.querySelector(".usage-search").value="Quota Fixture";document.querySelector(".usage-search").dispatchEvent(new Event("input"));})()');await wait(100);
   assert.equal(await js('document.querySelectorAll(".usage-card").length'),4);
   assert.equal(await js('document.querySelector(".usage-filter").value'),'all');
   assert((await js('document.querySelector("#usage-center").textContent')).includes('共用登录配置'));

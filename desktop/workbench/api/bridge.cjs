@@ -1,6 +1,7 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const {openAiCacheFamily} = require('../chat-settings.js');
 const { atomic } = require('./profiles.cjs');
 const { chatEffort } = require('./provider-effort.cjs');
 const MAX_BODY = 32 * 1024 * 1024;
@@ -138,34 +139,67 @@ function appendToolDelta(part, { calls, ids, indexes }, nextOutputIndex) {
   for (const [key, value] of Object.entries(part)) if (!['id', 'index', 'type', 'function'].includes(key)) entry.call[key] = value;
   entry.call.function.arguments += part.function?.arguments || '';
 }
-async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch, onRequest }) {
+async function readResponseUsage(body, contentType) {
+  try {
+    if (!contentType.includes('text/event-stream')) {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of body) {
+        size += chunk.length;
+        if (size > MAX_BODY) return;
+        chunks.push(chunk);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString('utf8')).usage;
+    }
+    let usage;
+    for await (const event of sse(body)) {
+      if (event.type === 'response.completed' || event.type === 'response.incomplete') usage = event.response?.usage;
+    }
+    return usage;
+  } catch { return undefined; }
+}
+
+async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch, onRequest, onUsage }) {
   const token = crypto.randomBytes(32).toString('hex');
   const cache = new Map();
   if (cacheFile && fs.existsSync(cacheFile)) {
     for (const [id, tool] of JSON.parse(fs.readFileSync(cacheFile, 'utf8'))) cache.set(id, tool);
   }
   const controllers = new Set();
+  let requestIndex = 0;
   const server = http.createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` || req.headers.origin) { res.writeHead(401); res.end(); return; }
     if (req.method !== 'POST' || !['/v1/responses', '/responses'].includes(req.url)) { res.writeHead(404); res.end(); return; }
     const controller = new AbortController(); controllers.add(controller);
     const deadline = setTimeout(() => controller.abort(), 10 * 60 * 1000);
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
-    let failStream;
+    let failStream, observation, usageReported = false;
+    const reportUsage = usage => {
+      if (!observation || usageReported) return;
+      usageReported = true;
+      onUsage?.(usage, observation);
+    };
     try {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) throw new Error('Request exceeds 32 MiB.'); chunks.push(chunk); }
       const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (onRequest) onRequest(request);
       const chat = settings.mode === 'chat';
+      const cacheFamily = settings.promptCacheTtl === 'extended' && openAiCacheFamily({
+        engine:'codex',provider:settings.id,baseUrl:settings.baseUrl,model:request.model || settings.model,
+      });
       const body = chat ? {
         ...translate(request, cache, { imageToolResults: settings.id === 'gemini' }),
         ...chatEffort(settings.id, request.model || '', settings.effort),
       } : {
         ...request,
         ...(request.service_tier == null && settings.serviceTier && {service_tier:settings.serviceTier}),
+        ...(cacheFamily === 'ttl' && {prompt_cache_options:{...request.prompt_cache_options,ttl:'12h'}}),
+        ...(cacheFamily === 'retention' && {prompt_cache_retention:'24h'}),
       };
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
+      observation = {index:requestIndex++, at:Date.now(), model:body.model,
+        ttl:body.prompt_cache_options?.ttl ?? '30m', retention:body.prompt_cache_retention};
       const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       if (!upstream.ok) {
         // Provider error payloads can echo prompts or credentials; expose only status.
@@ -173,8 +207,12 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
         throw providerError(settings.label, upstream.status);
       }
       if (!chat) {
-        res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
-        for await (const chunk of upstream.body) res.write(chunk);
+        const contentType = upstream.headers.get('content-type') || 'application/json';
+        const [body, observer] = onUsage && upstream.body ? upstream.body.tee() : [upstream.body];
+        const telemetry = observer && readResponseUsage(observer, contentType);
+        res.writeHead(upstream.status, { 'Content-Type': contentType, 'Cache-Control': 'no-store' });
+        if (body) for await (const chunk of body) res.write(chunk);
+        if (onUsage) reportUsage(await telemetry);
         res.end(); return;
       }
       const id = 'resp_' + crypto.randomUUID().replaceAll('-', '');
@@ -242,9 +280,12 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       }
       while (cache.size > 1024) cache.delete(cache.keys().next().value);
       if (cacheFile) atomic(cacheFile, JSON.stringify([...cache]));
+      const cachedTokens = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
       const completed = { ...response, output: output.filter(Boolean), status: finish === 'length' ? 'incomplete' : 'completed', usage: {
         input_tokens: usage.prompt_tokens || 0, output_tokens: usage.completion_tokens || 0, total_tokens: usage.total_tokens || 0,
+        ...(Number.isSafeInteger(cachedTokens) && cachedTokens >= 0 && {input_tokens_details:{cached_tokens:cachedTokens}}),
       }, ...(finish === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) };
+      reportUsage(usage);
       if (request.stream) emit(finish === 'length' ? 'response.incomplete' : 'response.completed', { response: completed });
       else { res.writeHead(200, { 'Content-Type': 'application/json' }); res.write(JSON.stringify(completed)); }
       res.end();
@@ -253,7 +294,7 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       if (res.headersSent && failStream) { failStream(message); res.end(); }
       else if (res.headersSent) res.end(`event: error\ndata: ${JSON.stringify({ type: 'error', code: 'api_bridge_error', message })}\n\n`);
       else { res.writeHead(error?.upstreamStatus || 502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message, type: 'api_bridge_error' } })); }
-    } finally { clearTimeout(deadline); controllers.delete(controller); }
+    } finally { reportUsage(); clearTimeout(deadline); controllers.delete(controller); }
   });
   server.requestTimeout = 600000;
   // Avoid the low Windows dynamic ports that browser-compatible fetch blocks.

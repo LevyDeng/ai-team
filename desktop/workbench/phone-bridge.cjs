@@ -13,13 +13,21 @@ const LOOPBACK_BASE = HTTP_SCHEME + '127.0.0.1';
 
 const DEFAULT_PORT = 18765;
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_DEVICE_DAYS = 30;
+const DEFAULT_EXPIRY_REMINDER_DAYS = 7;
+const MAX_DEVICES = 30;
+const KEY_PREFIX = 'ait_';
 const LAN_CACHE_TTL_MS = 15 * 1000;
 const MAX_RPC_BODY = 2 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
 const COOKIE_NAME = 'ai_team_device';
+const COOKIE_MAX_AGE_SECONDS = 400 * DAY_MS / 1000;
+const INVALID_DEVICE_MESSAGE = '连接授权无效、已过期或被撤销，请输入密钥或重新扫码。';
 
 const BLOCKED_REMOTE_METHODS = new Set([
   'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
+  'phone-key-create', 'phone-key-renew',
   'app-update-download', 'app-update-prepare', 'app-update-install', 'app-update-ready',
   'location-mcp-revoke-directories', 'location-mcp-revoke-commands', 'voice-dictation',
 ]);
@@ -47,6 +55,14 @@ function sha256Hex(value) {
 function timingSafeHex(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
   return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+function expiryAfter(start, days) {
+  const expiry = start + days * DAY_MS;
+  if (!Number.isSafeInteger(days) || days < 1 || !Number.isSafeInteger(expiry) || expiry > 8.64e15) {
+    throw new Error('有效期须填写可用的整天数，至少为 1 天。');
+  }
+  return expiry;
 }
 
 function isPrivateIpv4(address) {
@@ -85,7 +101,9 @@ function parseCookies(header) {
     if (idx <= 0) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (k) {
+      try { out[k] = decodeURIComponent(v); } catch {}
+    }
   }
   return out;
 }
@@ -116,6 +134,12 @@ function jsonRes(res, status, payload, headers = {}) {
     ...headers,
   });
   res.end(body);
+}
+
+function deviceCookie(req, token) {
+  const path = req.headers['x-forwarded-prefix'] === '/app' ? '/app' : '/';
+  const secure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=${path}; Max-Age=${token ? COOKIE_MAX_AGE_SECONDS : 0}${secure ? '; Secure' : ''}`;
 }
 
 function decodeRpcArgs(rawArgs, undefinedIndexes) {
@@ -154,12 +178,13 @@ function atomicWriteJson(file, data) {
 }
 
 class VirtualSender extends EventEmitter {
-  constructor(client) {
+  constructor(client, allowsAccess) {
     super();
     this.client = client;
+    this.allowsAccess = allowsAccess;
   }
   isDestroyed() {
-    return this.client.conn.closed;
+    return this.client.conn.closed || !this.allowsAccess();
   }
   send(channel, value) {
     if (!this.isDestroyed()) {
@@ -191,6 +216,15 @@ class PhoneBridge {
     this._stateTimer = null;
     this._pendingState = false;
     this._lanCache = null;
+    this._deviceTimer = null;
+    if (this.config.devices.some(d => !Number.isFinite(d.expiresAt))) {
+      const now = Date.now();
+      this.config.devices = this.config.devices.map(d => Number.isFinite(d.expiresAt) ? d : {
+        ...d, validFrom: now, expiresAt: expiryAfter(now, DEFAULT_DEVICE_DAYS),
+      });
+      this._saveConfig();
+    }
+    this._scheduleDeviceTimer();
   }
 
   _loadConfig() {
@@ -203,6 +237,8 @@ class PhoneBridge {
       publicBaseUrl: '',
       remoteLocationId: '',
       devices: [],
+      expiryReminderEnabled: true,
+      expiryReminderDays: DEFAULT_EXPIRY_REMINDER_DAYS,
     };
     if (!fs.existsSync(this.configFile)) return defaults;
     try {
@@ -224,6 +260,9 @@ class PhoneBridge {
         remoteLocationId: typeof (raw.remoteLocationId ?? raw.publicLocationId) === 'string'
           ? (raw.remoteLocationId ?? raw.publicLocationId) : '',
         devices: Array.isArray(raw.devices) ? raw.devices.filter(d => d && d.id && d.tokenHash) : [],
+        expiryReminderEnabled: raw.expiryReminderEnabled !== false,
+        expiryReminderDays: Number.isSafeInteger(raw.expiryReminderDays) && raw.expiryReminderDays > 0
+          ? raw.expiryReminderDays : DEFAULT_EXPIRY_REMINDER_DAYS,
       };
     } catch {
       return defaults;
@@ -241,6 +280,68 @@ class PhoneBridge {
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => this._saveConfig(), 2000);
     this._saveTimer.unref();
+  }
+
+  _commitDeviceSettings(patch) {
+    const next = { ...this.config, ...patch };
+    try { atomicWriteJson(this.configFile, next); }
+    catch { throw new Error('无法保存手机连接授权，请检查本机数据目录是否可写。'); }
+    this.config = next;
+    this._refreshDeviceAccess();
+  }
+
+  expiryPreferences() {
+    return { enabled: this.config.expiryReminderEnabled, days: this.config.expiryReminderDays };
+  }
+
+  updateExpiryPreferences({ enabled, days } = {}) {
+    if (typeof enabled !== 'boolean' || !Number.isSafeInteger(days) || days < 1) {
+      throw new Error('请输入至少 1 天的提醒提前时间。');
+    }
+    this._commitDeviceSettings({ expiryReminderEnabled: enabled, expiryReminderDays: days });
+    return this.expiryPreferences();
+  }
+
+  _reminderAt(device) {
+    if (!this.config.expiryReminderEnabled) return Infinity;
+    return Math.max(device.validFrom, device.expiresAt - this.config.expiryReminderDays * DAY_MS);
+  }
+
+  _deviceExpiry(device, now = Date.now()) {
+    return {
+      expiresAt: device.expiresAt,
+      expiring: this._reminderAt(device) <= now && now < device.expiresAt,
+    };
+  }
+
+  _scheduleDeviceTimer() {
+    clearTimeout(this._deviceTimer);
+    const now = Date.now();
+    let next = Infinity;
+    for (const device of this.config.devices) {
+      if (device.expiresAt <= now) continue;
+      next = Math.min(next, device.expiresAt);
+      const reminderAt = this._reminderAt(device);
+      if (reminderAt > now) next = Math.min(next, reminderAt);
+    }
+    if (!Number.isFinite(next)) return;
+    this._deviceTimer = setTimeout(() => this._refreshDeviceAccess(), Math.min(next - now, 2 ** 31 - 1));
+    this._deviceTimer.unref();
+  }
+
+  _refreshDeviceAccess() {
+    const now = Date.now();
+    for (const [id, client] of this.clients) {
+      const device = this.config.devices.find(d => d.id === client.deviceId);
+      if (!device || device.expiresAt <= now) {
+        this.clients.delete(id);
+        client.conn.close(device ? 4002 : 4001, device ? 'Expired' : 'Revoked');
+      } else {
+        client.conn.sendJson({ type: 'event', channel: 'desk:phone-key-state', value: this._deviceExpiry(device, now) });
+      }
+    }
+    this._scheduleDeviceTimer();
+    this.emit?.();
   }
 
   async _syncPublicTunnel() {
@@ -317,6 +418,8 @@ class PhoneBridge {
       remoteTunnel,
       connectedCount: this.clients.size,
       pairing: validPairing,
+      defaultDeviceDays: DEFAULT_DEVICE_DAYS,
+      expiryPreferences: this.expiryPreferences(),
       devices: this.config.devices.map(d => ({
         id: d.id,
         name: d.name,
@@ -325,6 +428,7 @@ class PhoneBridge {
         lastIp: d.lastIp || '',
         online: activeMap.has(d.id),
         connections: activeMap.get(d.id) || 0,
+        ...this._deviceExpiry(d),
       })),
     };
   }
@@ -437,6 +541,7 @@ class PhoneBridge {
   }
 
   async close() {
+    clearTimeout(this._deviceTimer);
     clearTimeout(this._stateTimer);
     clearTimeout(this._saveTimer);
     await this.stop({ persist: false });
@@ -487,23 +592,40 @@ class PhoneBridge {
   }
 
   revokeDevice(deviceId) {
-    if (deviceId === 'all') {
-      this.config.devices = [];
-      for (const client of this.clients.values()) {
-        try { client.conn.close(4001, 'Revoked'); } catch {}
-      }
-      this.clients.clear();
-    } else {
-      this.config.devices = this.config.devices.filter(d => d.id !== deviceId);
-      for (const [cid, client] of this.clients) {
-        if (client.deviceId === deviceId) {
-          try { client.conn.close(4001, 'Revoked'); } catch {}
-          this.clients.delete(cid);
-        }
-      }
-    }
-    this._saveConfig();
-    this.emit?.();
+    const devices = deviceId === 'all' ? [] : this.config.devices.filter(d => d.id !== deviceId);
+    this._commitDeviceSettings({ devices });
+    return this.status();
+  }
+
+  _addDevice(token, name, days, now = Date.now()) {
+    if (this.config.devices.length >= MAX_DEVICES) throw new Error('连接授权已达上限，请先撤销不再使用的授权。');
+    const device = {
+      id: crypto.randomUUID(), name,
+      tokenHash: sha256Hex(token), createdAt: now, validFrom: now,
+      expiresAt: expiryAfter(now, days), lastSeenAt: 0,
+    };
+    this._commitDeviceSettings({ devices: [device, ...this.config.devices] });
+    return device;
+  }
+
+  createDeviceKey({ name, days = DEFAULT_DEVICE_DAYS } = {}) {
+    name = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!name) throw new Error('请输入设备或密钥名称。');
+    const key = KEY_PREFIX + crypto.randomBytes(32).toString('base64url');
+    const { id, expiresAt } = this._addDevice(key, name, days);
+    return { id, key, expiresAt };
+  }
+
+  renewDeviceKey(id, days = DEFAULT_DEVICE_DAYS) {
+    const device = this.config.devices.find(d => d.id === id);
+    if (!device) throw new Error('找不到要续期的连接授权。');
+    const now = Date.now();
+    const renewed = {
+      ...device,
+      validFrom: device.expiresAt > now ? device.validFrom : now,
+      expiresAt: expiryAfter(Math.max(device.expiresAt, now), days),
+    };
+    this._commitDeviceSettings({ devices: this.config.devices.map(d => d === device ? renewed : d) });
     return this.status();
   }
 
@@ -552,40 +674,45 @@ class PhoneBridge {
         this._pendingState = false;
         const fresh = this._safeSnapshot();
         const payload = JSON.stringify({ type: 'event', channel: 'desk:state', value: fresh });
-        for (const client of this.clients.values()) client.conn.sendText(payload);
+        this._sendToActiveClients(payload);
       }, 60);
       this._stateTimer.unref();
       return;
     }
-    const payload = JSON.stringify({ type: 'event', channel, value });
+    this._sendToActiveClients(JSON.stringify({ type: 'event', channel, value }));
+  }
+
+  _sendToActiveClients(payload) {
+    const now = Date.now();
     for (const client of this.clients.values()) {
-      client.conn.sendText(payload);
+      if (this._hasDeviceAccess(client.deviceId, now)) client.conn.sendText(payload);
     }
   }
 
   _safeSnapshot() {
     const snap = this.snapshot();
     if (snap && snap.phoneBridge) {
-      snap.phoneBridge = { running: snap.phoneBridge.running, remoteClient: true };
+      snap.phoneBridge = { running: snap.phoneBridge.running, remoteClient: true, expiryPreferences: this.expiryPreferences() };
     }
     return snap;
   }
 
-  _authenticateRequest(req, tokenOverride = '') {
-    let raw = tokenOverride;
-    if (!raw) {
-      const auth = String(req.headers.authorization || '');
-      if (auth.startsWith('Bearer ')) raw = auth.slice(7).trim();
-    }
-    if (!raw) {
-      const cookies = parseCookies(req.headers.cookie);
-      raw = cookies[COOKIE_NAME] || '';
-    }
+  _requestToken(req) {
+    const auth = String(req.headers.authorization || '');
+    return auth.startsWith('Bearer ') ? auth.slice(7).trim() : parseCookies(req.headers.cookie)[COOKIE_NAME] || '';
+  }
+
+  _hasDeviceAccess(id, now = Date.now()) {
+    return this.config.devices.some(d => d.id === id && d.expiresAt > now);
+  }
+
+  _authenticateRequest(req, raw = this._requestToken(req)) {
     if (!raw) return null;
     const hash = sha256Hex(raw);
-    const device = this.config.devices.find(d => timingSafeHex(d.tokenHash, hash));
+    const now = Date.now();
+    const device = this.config.devices.find(d => d.expiresAt > now && timingSafeHex(d.tokenHash, hash));
     if (!device) return null;
-    device.lastSeenAt = Date.now();
+    device.lastSeenAt = now;
     device.lastIp = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     this._scheduleSave();
     return device;
@@ -598,8 +725,17 @@ class PhoneBridge {
       socket.destroy();
       return;
     }
-    const tokenParam = url.searchParams.get('token') || '';
-    const device = this._authenticateRequest(req, tokenParam);
+    const origin = req.headers.origin;
+    const expectedOrigin = req.headers['x-forwarded-prefix'] === '/app'
+      ? this.config.publicBaseUrl
+      : `${req.socket.encrypted ? HTTPS_SCHEME : HTTP_SCHEME}${req.headers.host}`;
+    if (origin && origin !== expectedOrigin) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const legacyToken = url.searchParams.get('token');
+    const device = this._authenticateRequest(req, legacyToken === null ? this._requestToken(req)
+      : /^[A-Za-z0-9_-]{43}$/.test(legacyToken) ? legacyToken : '');
     if (!device) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -610,7 +746,7 @@ class PhoneBridge {
 
     const clientId = crypto.randomUUID();
     const client = { id: clientId, deviceId: device.id, conn, sender: null };
-    client.sender = new VirtualSender(client);
+    client.sender = new VirtualSender(client, () => this._hasDeviceAccess(client.deviceId));
     this.clients.set(clientId, client);
     this.emit?.();
 
@@ -620,10 +756,15 @@ class PhoneBridge {
       deviceId: device.id,
       deviceName: device.name,
       allowSensitiveRemote: this.config.allowSensitiveRemote,
+      keyState: this._deviceExpiry(device),
     });
 
     conn.on('message', (data, isBinary) => {
       if (isBinary) return;
+      if (!this._hasDeviceAccess(client.deviceId)) {
+        this._refreshDeviceAccess();
+        return;
+      }
       let msg;
       try { msg = JSON.parse(data); } catch { return; }
       if (msg?.type === 'ping') {
@@ -688,14 +829,18 @@ class PhoneBridge {
     const url = new URL(req.url || '/', LOOPBACK_BASE);
     const pathname = url.pathname;
     const forwardedPrefix = req.headers['x-forwarded-prefix'] === '/app' ? '/app' : '';
-    const cookiePath = forwardedPrefix || '/';
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (pathname.startsWith('/api/') && fetchSite && !['same-origin', 'none'].includes(fetchSite)) {
+      return jsonRes(res, 403, { error: '请从当前工作台页面发起请求。' });
+    }
 
     if (req.method === 'GET' && pathname === '/api/health') {
       return jsonRes(res, 200, { ok: true, app: 'ai-team' });
     }
 
     if (req.method === 'GET' && pathname === '/api/session') {
-      const device = this._authenticateRequest(req);
+      const token = this._requestToken(req);
+      const device = this._authenticateRequest(req, token);
       if (!device) return jsonRes(res, 200, { authenticated: false, app: 'ai-team' });
       return jsonRes(res, 200, {
         authenticated: true,
@@ -703,63 +848,70 @@ class PhoneBridge {
         deviceId: device.id,
         deviceName: device.name,
         allowSensitiveRemote: this.config.allowSensitiveRemote,
-      });
+        keyState: this._deviceExpiry(device),
+      }, { 'Set-Cookie': deviceCookie(req, token) });
     }
 
-    if (req.method === 'POST' && pathname === '/api/pair') {
-      const remoteIp = String(req.headers['x-real-ip'] || req.socket.remoteAddress || 'unknown');
-      const now = Date.now();
-      const attempt = this.failedPairs.get(remoteIp);
-      if (attempt && attempt.blockedUntil > now) {
-        return jsonRes(res, 429, { error: '配对尝试次数过多，请 60 秒后再试。' });
+    if (req.method === 'POST' && ['/api/pair', '/api/key-login'].includes(pathname)) {
+      const keyLogin = pathname === '/api/key-login';
+      if (keyLogin && forwardedPrefix && req.headers['x-forwarded-proto'] !== 'https' && !req.socket.encrypted) {
+        return jsonRes(res, 403, { error: '公网密钥登录须使用 HTTPS 地址。' });
       }
+      const remoteIp = String(req.headers['x-real-ip'] || req.socket.remoteAddress || 'unknown');
       const raw = (await readBodyBuffer(req, 16 * 1024)).toString('utf8');
       let body;
       try { body = JSON.parse(raw || '{}'); }
       catch { return jsonRes(res, 400, { error: '请求格式无效。' }); }
-      const inputToken = String(body.pairToken || '').trim();
-      if (!this.pairing || this.pairing.expiresAt <= now || !timingSafeHex(inputToken, this.pairing.token)) {
-        const count = (attempt?.count || 0) + 1;
+      const now = Date.now();
+      const attempt = this.failedPairs.get(remoteIp);
+      if (attempt && attempt.blockedUntil > now) {
+        return jsonRes(res, 429, { error: '连接尝试次数过多，请 60 秒后再试。' });
+      }
+      const inputToken = String((keyLogin ? body?.key : body?.pairToken) || '').trim();
+      const device = keyLogin && /^ait_[A-Za-z0-9_-]{43}$/.test(inputToken) ? this._authenticateRequest(req, inputToken) : null;
+      const valid = keyLogin ? Boolean(device) : this.pairing?.expiresAt > now && timingSafeHex(inputToken, this.pairing.token);
+      if (!valid) {
+        const count = (attempt && !attempt.blockedUntil ? attempt.count : 0) + 1;
         this.failedPairs.set(remoteIp, { count, blockedUntil: count >= 10 ? now + 60_000 : 0 });
-        return jsonRes(res, 403, { error: '配对码无效或已过期，请在电脑端重新生成配对二维码。' });
+        return jsonRes(res, 403, { error: keyLogin ? '连接密钥无效、已过期或已被撤销。请在电脑端管理密钥。'
+          : '配对码无效或已过期，请在电脑端重新生成配对二维码。' });
       }
       this.failedPairs.delete(remoteIp);
-      this.pairing = null;
-
-      const deviceToken = crypto.randomBytes(32).toString('base64url');
-      const deviceId = crypto.randomUUID();
-      const deviceName = String(body.deviceName || '').trim().slice(0, 60) || inferDeviceName(req.headers['user-agent']);
-      const device = {
-        id: deviceId,
-        name: deviceName,
-        userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
-        tokenHash: sha256Hex(deviceToken),
-        createdAt: now,
-        lastSeenAt: now,
-        lastIp: remoteIp.replace(/^::ffff:/, ''),
-      };
-      this.config.devices.unshift(device);
-      if (this.config.devices.length > 30) this.config.devices = this.config.devices.slice(0, 30);
-      this._saveConfig();
-      this.emit?.();
-
-      const isSecure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
-      const cookie = `${COOKIE_NAME}=${encodeURIComponent(deviceToken)}; HttpOnly; SameSite=Lax; Path=${cookiePath}; Max-Age=2592000${isSecure ? '; Secure' : ''}`;
-      return jsonRes(res, 200, { ok: true, deviceId, deviceName, deviceToken }, { 'Set-Cookie': cookie });
+      const deviceToken = keyLogin ? inputToken : crypto.randomBytes(32).toString('base64url');
+      if (!keyLogin && this.config.devices.length >= MAX_DEVICES) {
+        return jsonRes(res, 409, { error: '连接授权已达上限，请先在电脑端撤销不再使用的授权。' });
+      }
+      const previousPairing = this.pairing;
+      if (!keyLogin) this.pairing = null;
+      let connected;
+      try {
+        connected = device || this._addDevice(deviceToken,
+          String(body?.deviceName || '').trim().slice(0, 60) || inferDeviceName(req.headers['user-agent']), DEFAULT_DEVICE_DAYS, now);
+      } catch (error) {
+        this.pairing = previousPairing;
+        throw error;
+      }
+      return jsonRes(res, 200, {
+        ok: true, deviceId: connected.id, deviceName: connected.name, keyState: this._deviceExpiry(connected),
+        ...(!keyLogin && body?.cookieOnly !== true ? { deviceToken } : {}),
+      }, { 'Set-Cookie': deviceCookie(req, deviceToken) });
     }
 
     if (req.method === 'POST' && pathname === '/api/logout') {
       const device = this._authenticateRequest(req);
       if (device) this.revokeDevice(device.id);
       return jsonRes(res, 200, { ok: true }, {
-        'Set-Cookie': `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=${cookiePath}; Max-Age=0`,
+        'Set-Cookie': deviceCookie(req, ''),
       });
     }
 
     if (req.method === 'POST' && pathname === '/api/rpc') {
       const device = this._authenticateRequest(req);
-      if (!device) return jsonRes(res, 401, { error: '未授权或设备授权已被撤销，请重新扫码配对。' });
+      if (!device) return jsonRes(res, 401, { error: INVALID_DEVICE_MESSAGE });
       const raw = (await readBodyBuffer(req, MAX_RPC_BODY)).toString('utf8');
+      if (!this._hasDeviceAccess(device.id)) {
+        return jsonRes(res, 401, { error: '连接授权已过期或已被撤销。' });
+      }
       let body;
       try { body = JSON.parse(raw || '{}'); }
       catch { return jsonRes(res, 400, { error: '无效的 JSON 请求。' }); }
@@ -778,13 +930,16 @@ class PhoneBridge {
 
     if (req.method === 'POST' && pathname === '/api/upload') {
       const device = this._authenticateRequest(req);
-      if (!device) return jsonRes(res, 401, { error: '未授权，请重新配对。' });
+      if (!device) return jsonRes(res, 401, { error: INVALID_DEVICE_MESSAGE });
       const kind = String(req.headers['x-upload-kind'] || 'attachment');
       const chatId = String(req.headers['x-chat-id'] || '');
       let rawName = 'upload.bin';
       try { rawName = decodeURIComponent(String(req.headers['x-file-name'] || 'upload.bin')); } catch {}
       const fileName = safeFileName(rawName);
       const buffer = await readBodyBuffer(req, MAX_UPLOAD_BYTES);
+      if (!this._hasDeviceAccess(device.id)) {
+        return jsonRes(res, 401, { error: '连接授权已过期或已被撤销。' });
+      }
       if (!buffer.length) return jsonRes(res, 400, { error: '上传文件为空。' });
 
       fs.mkdirSync(this.uploadsDir, { recursive: true });
@@ -812,7 +967,7 @@ class PhoneBridge {
 
     if (req.method === 'GET' && pathname === '/api/browse-dirs') {
       const device = this._authenticateRequest(req);
-      if (!device) return jsonRes(res, 401, { error: '未授权，请重新配对。' });
+      if (!device) return jsonRes(res, 401, { error: INVALID_DEVICE_MESSAGE });
       const requested = String(url.searchParams.get('path') || '').trim();
       if (!requested) {
         if (process.platform === 'win32') {

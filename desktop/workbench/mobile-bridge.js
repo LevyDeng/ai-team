@@ -14,23 +14,19 @@
   let reconnectTimer = null;
   let reconnectDelay = 800;
   let authenticated = false;
+  let keyState = null;
   let authResolver = null;
   let authPromise = new Promise(resolve => { authResolver = resolve; });
 
   function getSavedToken() {
     try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
   }
-  function saveToken(token) {
-    try {
-      if (token) localStorage.setItem(TOKEN_KEY, token);
-      else localStorage.removeItem(TOKEN_KEY);
-    } catch {}
+  function removeSavedToken() {
+    try { localStorage.removeItem(TOKEN_KEY); } catch {}
   }
 
   function authHeaders(extra = {}) {
     const headers = { ...extra };
-    const token = getSavedToken();
-    if (token) headers.Authorization = 'Bearer ' + token;
     if (clientId) headers['X-Client-Id'] = clientId;
     return headers;
   }
@@ -39,6 +35,43 @@
     for (const cb of listeners.get(name) || []) {
       try { cb(value); } catch (err) { console.error(err); }
     }
+  }
+
+  function updateKeyState(value) {
+    keyState = value || null;
+    emitLocal('phone-key-state', keyState);
+  }
+
+  function requireLogin(message) {
+    removeSavedToken();
+    authenticated = false;
+    updateKeyState(null);
+    setNetBanner('');
+    ws?.close();
+    if (!authResolver) authPromise = new Promise(resolve => { authResolver = resolve; });
+    showAuthScreen(message);
+  }
+
+  function acceptSession(data) {
+    authenticated = true;
+    updateKeyState(data.keyState);
+    hideAuthScreen();
+    connectWs();
+    if (authResolver) {
+      const resolve = authResolver;
+      authResolver = null;
+      resolve();
+    }
+  }
+
+  async function readSession() {
+    const token = getSavedToken();
+    const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    const res = await fetch(apiBase + 'session', { credentials: 'same-origin', headers });
+    if (!res.ok) throw new Error('连接检查失败，请稍后重试。');
+    const data = await res.json();
+    if (token) removeSavedToken();
+    return data;
   }
 
   function setNetBanner(text) {
@@ -65,10 +98,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      saveToken('');
-      authenticated = false;
-      if (!authResolver) authPromise = new Promise(resolve => { authResolver = resolve; });
-      showAuthScreen('设备授权已失效或被撤销，请重新扫码或输入配对码。');
+      requireLogin('连接授权已过期或被撤销。请先在电脑端管理授权，再输入密钥或扫码。');
       throw new Error(data.error || '未授权，请重新配对。');
     }
     if (!res.ok || data.ok === false) {
@@ -81,10 +111,8 @@
     if (!authenticated) return;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     clearTimeout(reconnectTimer);
-    const token = getSavedToken();
-    const url = token ? `${wsUrlBase}?token=${encodeURIComponent(token)}` : wsUrlBase;
     try {
-      ws = new WebSocket(url);
+      ws = new WebSocket(wsUrlBase);
     } catch {
       scheduleReconnect();
       return;
@@ -98,21 +126,21 @@
       try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.type === 'hello') {
         clientId = msg.clientId || '';
+        updateKeyState(msg.keyState);
         setNetBanner('');
         void rpcCall('snapshot', []).then(snap => emitLocal('state', snap)).catch(() => {});
       } else if (msg.type === 'event' && typeof msg.channel === 'string') {
         const name = msg.channel.startsWith('desk:') ? msg.channel.slice(5) : msg.channel;
-        emitLocal(name, msg.value);
+        if (name === 'phone-key-state') updateKeyState(msg.value);
+        else emitLocal(name, msg.value);
       }
     };
     ws.onclose = event => {
       ws = null;
       clientId = '';
-      if (event.code === 4001) {
-        saveToken('');
-        authenticated = false;
-        if (!authResolver) authPromise = new Promise(resolve => { authResolver = resolve; });
-        showAuthScreen('此设备已被电脑端注销，请重新扫码配对。');
+      if (event.code === 4001 || event.code === 4002) {
+        requireLogin(event.code === 4002 ? '连接密钥已过期。在电脑端续期后，可继续使用原密钥。'
+          : '此设备的连接授权已被电脑端撤销，请使用新的连接密钥或扫码。');
         return;
       }
       if (authenticated) {
@@ -128,9 +156,14 @@
   function scheduleReconnect() {
     clearTimeout(reconnectTimer);
     if (!authenticated) return;
-    reconnectTimer = setTimeout(() => {
+    reconnectTimer = setTimeout(async () => {
       reconnectDelay = Math.min(8000, Math.round(reconnectDelay * 1.6));
-      connectWs();
+      try {
+        const data = await readSession();
+        if (!authenticated) return;
+        if (data.authenticated) acceptSession(data);
+        else requireLogin('连接授权已失效。请在电脑端检查授权，然后输入密钥或扫码。');
+      } catch { scheduleReconnect(); }
     }, reconnectDelay);
   }
 
@@ -166,24 +199,21 @@
 
   async function redeemPair(rawInput, deviceName) {
     const pairToken = extractPairToken(rawInput);
-    if (!pairToken) throw new Error('请输入配对码或粘贴配对链接。');
-    const res = await fetch(apiBase + 'pair', {
+    if (!pairToken) throw new Error('请输入连接密钥、配对码或配对链接。');
+    const keyLogin = pairToken.startsWith('ait_');
+    if (keyLogin && window.location.pathname.startsWith('/app/') && window.location.protocol !== 'https:') {
+      throw new Error('请打开电脑端提供的公网 HTTPS 地址后输入密钥。');
+    }
+    const res = await fetch(apiBase + (keyLogin ? 'key-login' : 'pair'), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pairToken, deviceName }),
+      body: JSON.stringify(keyLogin ? { key: pairToken } : { pairToken, deviceName, cookieOnly: true }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || '配对失败，请重试。');
-    if (data.deviceToken) saveToken(data.deviceToken);
-    authenticated = true;
-    hideAuthScreen();
-    connectWs();
-    if (authResolver) {
-      const r = authResolver;
-      authResolver = null;
-      r();
-    }
+    if (!res.ok || !data.ok) throw new Error(data.error || '连接失败，请重试。');
+    removeSavedToken();
+    acceptSession(data);
     return data;
   }
 
@@ -199,16 +229,16 @@
       host.innerHTML = `
         <div class="mobile-auth-card">
           <h1>AI 小队 · 手机连接</h1>
-          <p>请在电脑端 AI 小队点击左下角「手机连接」，扫描二维码，或粘贴配对链接 / 配对码完成一次性授权。</p>
+          <p>在电脑端「手机连接」生成密钥后粘贴到这里，也可以扫描配对二维码。</p>
           <div class="mobile-auth-error" id="mobile-auth-err" ${errorMsg ? '' : 'hidden'}></div>
           <form id="mobile-pair-form">
-            <label>配对码或配对链接
-              <input id="mobile-pair-input" type="text" autocomplete="off" placeholder="粘贴完整链接或 32 位配对码…" required>
+            <label>连接密钥、配对码或配对链接
+              <input id="mobile-pair-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required>
             </label>
-            <label>设备名称（可选，便于电脑端管理）
+            <label>扫码配对时的设备名称（可选）
               <input id="mobile-device-name" type="text" maxlength="40" placeholder="例如：我的 iPhone / 安卓主力机">
             </label>
-            <button type="submit" class="primary" id="mobile-pair-submit">确认配对并进入工作台</button>
+            <button type="submit" class="primary" id="mobile-pair-submit">连接工作台</button>
           </form>
         </div>`;
       const errBox = host.querySelector('#mobile-auth-err');
@@ -219,17 +249,17 @@
         e.preventDefault();
         errBox.hidden = true;
         btn.disabled = true;
-        btn.textContent = '正在配对…';
+        btn.textContent = '正在连接…';
         try {
           await redeemPair(host.querySelector('#mobile-pair-input').value, host.querySelector('#mobile-device-name').value);
           if (!document.querySelector('#sidebar-list')?.children.length) {
             window.location.reload();
           }
         } catch (err) {
-          errBox.textContent = err.message || '配对失败';
+          errBox.textContent = err.message || '连接失败';
           errBox.hidden = false;
           btn.disabled = false;
-          btn.textContent = '确认配对并进入工作台';
+          btn.textContent = '连接工作台';
         }
       });
     };
@@ -259,16 +289,9 @@
     }
 
     try {
-      const res = await fetch(apiBase + 'session', { credentials: 'same-origin', headers: authHeaders() });
-      const data = await res.json().catch(() => ({}));
+      const data = await readSession();
       if (data.authenticated) {
-        authenticated = true;
-        connectWs();
-        if (authResolver) {
-          const r = authResolver;
-          authResolver = null;
-          r();
-        }
+        acceptSession(data);
         return;
       }
     } catch {}
@@ -415,7 +438,7 @@
     'draft', 'attachment-stage', 'attachment-remove', 'attachment-restore', 'read', 'send', 'pause', 'settings',
     'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals',
     'terminal-open', 'terminal-input', 'terminal-resize', 'terminal-close', 'models',
-    'cli-update-preference', 'cli-update-check', 'cli-update-install', 'account-usage', 'usage-guide', 'claude-cli',
+    'cli-update-preference', 'cli-update-check', 'cli-update-install', 'account-usage', 'role-usage-stats', 'usage-guide', 'claude-cli',
     'app-update-check', 'app-update-release-page', 'app-update-download', 'app-update-status',
     'app-update-prepare', 'app-update-install', 'app-update-ready',
     'project-select', 'project-order', 'project-search', 'chat-messages', 'chat-search', 'other-chats-search',
@@ -434,7 +457,7 @@
     'workflow-group-save', 'workflow-group-start', 'workflow-group-stop', 'workflow-group-resume',
     'workflow-group-finish', 'workflow-group-confirm-stop', 'workflow-group-goal-start', 'workflow-group-goal-edit', 'workflow-group-goal-accept', 'workflow-group-records', 'workflow-group-session-reset',
     'chat-branch', 'chat-handoff', 'workbench-restart', 'workbench-quit', 'workbench-support',
-    'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
+    'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings', 'phone-expiry-preferences',
   ];
 
   const api = {};
@@ -495,6 +518,7 @@
   api.on = (name, callback) => {
     if (!listeners.has(name)) listeners.set(name, new Set());
     listeners.get(name).add(callback);
+    if (name === 'phone-key-state' && keyState) callback(keyState);
     return () => listeners.get(name)?.delete(callback);
   };
   api.onFiles = () => {};

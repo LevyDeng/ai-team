@@ -31,8 +31,13 @@ test('CLI arguments use exact IDs, persist new sessions and retain permission/mo
   assert(argumentsFor(role,{resumed:true,id:'exact-thread',record:{disableRequestCompression:true}}).includes('features.enable_request_compression=false'));
 });
 test('Real Codex CLI resumes a persistent API role across adapter restarts without a paid model request',{timeout:90000},async t=>{
-  const {directory,store,project,chat,roles}=fixture(t),role=store.saveRole({...roles[0],provider:'gemini',model:'fixture-model',baseUrl:'https://fixture.invalid',permission:'read-only',allowLocationTools:false});chat.roleIds=[role.id];let requests=0;const upstream=async()=>{requests++;return new Response('data: '+JSON.stringify({choices:[{delta:{content:'FIXTURE_PERSISTENT_REPLY_'+requests},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');};
+  const {directory,store,project,chat,roles}=fixture(t),role=store.saveRole({...roles[0],provider:'gemini',model:'fixture-model',baseUrl:'https://fixture.invalid',permission:'read-only',allowLocationTools:false});chat.roleIds=[role.id];let requests=0;const upstream=async()=>{requests++;return new Response('data: '+JSON.stringify({choices:[{delta:{content:'FIXTURE_PERSISTENT_REPLY_'+requests},finish_reason:'stop'}],usage:{prompt_tokens:220,completion_tokens:15}})+'\n\ndata: [DONE]\n\n');};
   let agents=new Agents(store,{get:()=> 'fixture-only-key'},{},()=>{},{fetch:upstream});t.after(()=>agents.close());store.message(chat.id,{kind:'user',text:'FIRST_TASK_PERSISTENT',status:'accepted'});const first=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(first.status,'complete',first.note);assert(first.agentSessionId);const id=first.agentSessionId;agents.close();agents=new Agents(store,{get:()=> 'fixture-only-key'},{},()=>{},{fetch:upstream});store.message(chat.id,{kind:'user',text:'SECOND_TASK_PERSISTENT',status:'accepted'});const second=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(second.status,'complete',second.note);assert.equal(second.agentSessionId,id);assert.equal(second.nativeSession.mode,'resumed');assert(second.text.startsWith('FIXTURE_PERSISTENT_REPLY_'));assert(!fs.readFileSync(store.file,'utf8').includes('fixture-only-key'));assert(fs.existsSync(path.join(directory,'native-sessions')));
+  const restored=new Store(directory,directory);
+  const usage=require('../workbench/role-usage.cjs').roleUsageStats(restored.state,{range:'week',roleId:role.id});
+  assert.equal(usage.total.recorded,2);
+  assert.equal(usage.total.inputTokens,440);
+  assert.equal(usage.total.outputTokens,30);
 });
 test('Codex sends fast then standard speed to OpenAI on the same native session', {timeout:45000}, async t => {
   const { store, project, chat, roles } = fixture(t);
@@ -66,6 +71,31 @@ test('Codex sends fast then standard speed to OpenAI on the same native session'
     session = result.agentSessionId;
   }
   assert.deepEqual(tiers, ['priority', 'default']);
+});
+test('One multi-request Codex reply preserves distinct cache readings through storage', {timeout:45000}, async t => {
+  const {store,project,chat,roles}=fixture(t);
+  const role=store.saveRole({...roles[0],provider:'openai',model:'gpt-6.2-sol',permission:'read-only',allowLocationTools:false});
+  let requests=0;
+  const upstream=async()=>{
+    requests++;
+    const item=requests===1
+      ? {type:'function_call',id:'fc_fixture',call_id:'call_fixture',name:'unavailable_fixture_tool',arguments:'{}',status:'completed'}
+      : {type:'message',id:'msg_fixture',role:'assistant',status:'completed',content:[{type:'output_text',text:'Finished fixture',annotations:[]}]};
+    const response={id:'resp_'+requests,model:role.model,status:'completed',output:[item],
+      usage:{input_tokens:requests*1000,total_tokens:requests*1000+10,input_tokens_details:{cached_tokens:requests===1?0:1500,cache_write_tokens:500},output_tokens:10}};
+    const frames=[{type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}];
+    return new Response(frames.map(frame=>'data: '+JSON.stringify(frame)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  };
+  const agents=new Agents(store,{get:()=> 'fixture-key'},{},()=>{},{fetch:upstream});
+  t.after(()=>agents.close());
+  store.message(chat.id,{kind:'user',text:'Complete the fixture.',status:'accepted'});
+  const started=Date.now(),reply=await agents.run(chat.id,role,project,AbortSignal.timeout(35000));
+  assert.equal(reply.status,'complete',reply.note);
+  assert.equal(requests,2);
+  const saved=store.persisted().chats.find(item=>item.id===chat.id).messages.at(-1);
+  assert.deepEqual(saved.cacheRequests.map(item=>item.cachedInputTokens/item.inputTokens),[0,0.75]);
+  assert.equal(saved.cacheUsage.hitRate,0.5);
+  assert(saved.cacheRequests.every(item=>item.estimatedExpiresAt>=started+1800000 && item.expiryBound==='minimum'));
 });
 test('ACP role resumes after Store reload, applies the new model, transfers peer deltas and safely rebuilds a missing session',async t=>{
   const f=fixture(t),backend=path.join(f.directory,'fixture-backend'),role=f.store.saveRole({...f.roles[0],engine:'codebuddy',provider:'native',model:'fixture-model',permission:'read-only',allowLocationTools:false,executable:path.join(__dirname,'fixtures/acp-session-agent.cjs')});

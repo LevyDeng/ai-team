@@ -139,7 +139,7 @@ async function run({window, store, app, services, fixture, js, mode}) {
     await fromFooter('restart');
     await until(() => confirmations.length === 1);
     assert(confirmations[0].detail.includes(fixture.project.name));
-    assert(confirmations[0].detail.includes('Windows 1'));
+    assert.match(confirmations[0].detail, /\u672c\u673a 1\b/);
     assert.equal(confirmations[0].cancelId, 0);
     answer(0);
     await delay(50);

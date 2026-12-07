@@ -113,6 +113,10 @@ def main():
                 del env[key]
     if interactive and request['engine'] == 'codex':
         env['CODEX_INTERNAL_ORIGINATOR_OVERRIDE'] = 'relay_desk_' + job.replace('-', '')
+    cache_ttl = request.get('promptCacheTtl')
+    cache_keys = ('FORCE_PROMPT_CACHING_5M', 'ENABLE_PROMPT_CACHING_1H')
+    if request['engine'] == 'claude' and cache_ttl in ('5m', '1h'):
+        env.update(zip(cache_keys, ('1', '0') if cache_ttl == '5m' else ('0', '1')))
     mcp = {}
     for index, target in enumerate(request.get('mcpTargets', [])):
         name = 'location_' + str(index)
@@ -143,6 +147,12 @@ def main():
         docker = ['docker']
         if subprocess.run(docker + ['info'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode:
             docker = ['sudo', '-n', 'docker']
+        allowed_env = ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy',
+                       'all_proxy', 'NO_PROXY', 'no_proxy', 'TERM', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE')
+        forwarded_env = [arg for name in allowed_env if name in env for arg in ('--env', name)]
+        if engine == 'claude' and cache_ttl in ('5m', '1h'):
+            forwarded_env += [arg for name in cache_keys for arg in ('--env', name + '=' + env[name])]
+        forwarded_env += [arg for index in range(len(mcp)) for arg in ('--env', 'RELAY_MCP_' + str(index))]
         command = docker + ['run', '--rm', '-i', '--init', '--name', container, '--network', 'host',
                             '--memory=896m', '--memory-swap=1088m', '--pids-limit=256', '--log-driver=none',
                             '--user', str(os.getuid()) + ':' + str(os.getgid()),
@@ -150,7 +160,7 @@ def main():
                             '--mount', 'type=bind,source=' + folder + ',target=/opt/windows-mcp,readonly',
                             '--mount', 'type=bind,source=' + job_directory + ',target=' + job_directory + ',readonly',
                             '--mount', 'type=bind,source=' + cwd + ',target=' + cwd,
-                            '--workdir', cwd] + sum((['--env', name] for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy', 'TERM', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE') if name in env), []) + sum((['--env', 'RELAY_MCP_' + str(i)] for i in range(len(mcp))), []) + ['windows-mcp-' + engine + ':local',
+                            '--workdir', cwd] + forwarded_env + ['windows-mcp-' + engine + ':local',
                             'bash', '/opt/windows-mcp/start-' + engine + '.sh'] + command[1:]
         if interactive:
             command.insert(len(docker) + 1, '-t')

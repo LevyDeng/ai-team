@@ -38,7 +38,9 @@ function candidates(root,engine,session,originator,start,exactSession=false){
     const folder=path.join(root,'sessions',String(date.getFullYear()),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0'));
     try{for(const item of fs.readdirSync(folder,{withFileTypes:true}))if(item.isFile()&&/^rollout-.*\.jsonl$/.test(item.name))files.push(path.join(folder,item.name));}catch{}
   }
-  return [...new Set(files)].filter(file=>{
+  const unique=[...new Set(files)];
+  const named=exactSession ? unique.filter(file=>file.endsWith('-'+session+'.jsonl')) : [];
+  return (named.length ? named : unique).filter(file=>{
     try{if(!exactSession&&fs.statSync(file).mtimeMs<start-5000)return false;const fd=fs.openSync(file,'r');let prefix;try{const b=Buffer.alloc(65536);prefix=b.subarray(0,fs.readSync(fd,b)).toString('utf8');}finally{fs.closeSync(fd);}const first=JSON.parse(prefix.split('\n')[0]);return first.type==='session_meta'&&(exactSession?first.payload?.id===session:first.payload?.originator===originator);}catch{return false;}
   });
 }
@@ -57,4 +59,45 @@ class NativeHistory {
   }
 }
 function eventKey(value){return crypto.createHash('sha256').update(value).digest('hex').slice(0,24);}
-module.exports={NativeHistory,displayEvent,eventKey};
+// Capture only usage rows appended by this invocation to its exact native thread.
+function codexUsageReader(root, existingId, createdAt) {
+  const fileFor = id => {
+    if (!id) return;
+    const files = candidates(root,'codex',id,'',createdAt,true);
+    if (files.length === 1) return files[0];
+  };
+  const existing = fileFor(existingId);
+  if (existingId && !existing) return;
+  const offset = existing ? fs.statSync(existing).size : 0;
+  return async id => {
+    if (existingId && existingId !== id) return [];
+    const file = existing || fileFor(id);
+    if (!file) return [];
+    const end=(await fs.promises.stat(file)).size;
+    if (end <= offset) return [];
+    const stream = fs.createReadStream(file,{start:offset,end:end-1});
+    const reader = require('node:readline').createInterface({input:stream,crlfDelay:Infinity});
+    const requests = [];
+    let active = false, lastTotal;
+    for await (const line of reader) {
+      if (!line.includes('"event_msg"')) continue;
+      let row;
+      try { row=JSON.parse(line); } catch { continue; }
+      const event = row.payload;
+      if (row.type !== 'event_msg' || !event) continue;
+      if (event.type === 'task_started') {
+        if (active) { stream.destroy(); return []; }
+        active = true;
+      }
+      if (event.type !== 'token_count' || !active) continue;
+      const info=event.info;
+      const total=info?.total_token_usage?.total_tokens;
+      if (!Number.isSafeInteger(total) || total === lastTotal) continue;
+      lastTotal=total;
+      const entry = require('./prompt-cache.cjs').usage('codex',info.last_token_usage);
+      if (entry) requests.push(entry);
+    }
+    return requests;
+  };
+}
+module.exports={NativeHistory,displayEvent,eventKey,codexUsageReader};

@@ -299,7 +299,10 @@ handle('message-details', (id, messageId, field) => {
   const message = store.get('chats', id).messages.find(item => item.id === messageId);
   if (!message) throw new Error('找不到这条消息。');
   if (field === 'activities') return readMessageDetail(message, field) || [];
-  if (field === 'terminal') return readMessageDetail(message, field) || [message.thinking && '[Reasoning summary]\r\n' + message.thinking, message.text, message.note].filter(Boolean).join('\r\n\r\n');
+  if (field === 'terminal' || field === 'task-log') {
+    const terminal = readMessageDetail(message, 'terminal') || [message.thinking && '[Reasoning summary]\r\n' + message.thinking, message.text, message.note].filter(Boolean).join('\r\n\r\n');
+    return field === 'terminal' ? terminal : {terminal,cacheUsage:message.cacheUsage,cacheRequests:message.cacheRequests};
+  }
   throw new Error('无法读取此消息详情。');
 });
 handle('chat-runs', id => store.get('chats', id).messages.filter(message => message.kind === 'assistant')
@@ -312,6 +315,7 @@ handle('skill-save',value=>{const result=skills.save(value);emit();return result
 handle('skill-delete',id=>{skills.remove(id);emit();});
 handle('skill-cancel',(chatId,id)=>skills.cancel(chatId,id));
 handle('account-usage', async roleId => { ensureCliReady(store.get('roles', roleId)); await accountUsage.request(roleId); return snapshot(); });
+handle('role-usage-stats', query => require('./role-usage.cjs').roleUsageStats(store.state,query));
 handle('usage-guide', (sender,roleId) => {
   const role=store.get('roles',roleId);
   if(role.enabled===false)return;
@@ -1337,7 +1341,8 @@ function queueInput(prepared, value) {
   const roleSettings=Object.fromEntries(roleIds.map(id=>{
     const role=effectiveRole(chat.roleIds.includes(id)?chat:null,store.get('roles',id));
     return [id,{model:role.model||'',effort:role.effort||'',persona:role.persona||'',examples:role.examples||'',
-      ...(role.codexSpeed !== undefined && {codexSpeed:role.codexSpeed})}];
+      ...(role.codexSpeed !== undefined && {codexSpeed:role.codexSpeed}),
+      ...(role.promptCacheTtl !== undefined && {promptCacheTtl:role.promptCacheTtl})}];
   }));
   const slack = prepared.slackTargets.length ? {slackTargets:prepared.slackTargets, slackText:prepared.slackText} : {};
   return {chatId:chat.id,text,files,roleIds,rounds:requestedRounds,autoStop,summary:Boolean(value.summary),roleSettings,...slack,plain:value.plain===true};
@@ -2168,6 +2173,9 @@ async function requestQuit(restart = false, applyUpdate = false) {
   handle('phone-pair', options => phoneBridge.createPairing(options || {}));
   handle('phone-revoke', deviceId => phoneBridge.revokeDevice(deviceId));
   handle('phone-settings', patch => phoneBridge.updateSettings(patch || {}));
+  handle('phone-key-create', options => phoneBridge.createDeviceKey(options));
+  handle('phone-key-renew', (id, days) => phoneBridge.renewDeviceKey(id, days));
+  handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
     const w = createWindow();

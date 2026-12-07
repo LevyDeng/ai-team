@@ -22,7 +22,6 @@
         <h3 id="cli-preferences-title">更新偏好</h3>
         <div class="checks cli-update-preferences">
           <label><input type="checkbox" data-cli-preference="autoCheck">启动时在后台检查更新</label>
-          <label><input type="checkbox" data-cli-preference="reminders">显示可用更新提醒</label>
         </div>
         <p>启动时检查启用角色正在使用的本机托管 CLI，每 12 小时最多成功检查一次。服务器 Claude Code 可手动检查。</p>
       </section>

@@ -70,6 +70,7 @@ async function run({window,store,directory,services,fixture,js}) {
     services.agents.emit({chatId,message});
     if (!outcomes.length) await retry;
     message.status='complete';
+    message.cacheUsage={inputTokens:1000,cachedInputTokens:600,cacheCreationTokens:0,outputTokens:50,hitRate:0.6,idleMs:null,coldReason:''};
     message.text='Evidence for '+chat.workflow.nodes[chat.workflow.nodeIndex].id+'\nWORKFLOW: '+(number?'EXIT '+number:'NEEDS_USER');
     services.agents.emit({chatId,message});
     assert.equal(notifications.complete(chatId),false);
@@ -83,6 +84,7 @@ async function run({window,store,directory,services,fixture,js}) {
   assert.equal(flows()[0].workflow.roleSessionMode,'run');
   assert.deepEqual(flows()[0].workflow.attempts.map(a=>a.nodeIndex),[0,1,2,1,2,3,1,2,3]);
   await eventually(()=>js(`!$('dialog').open && $('workflow-status')?.textContent.includes('本地真机测试')`));
+  assert.match(await js(`$('workflow-cache-status').textContent`),/9,000[\s\S]*60%/);
   await js(`[...$('workflow-status').querySelectorAll('button')].find(b=>b.textContent==='打开流程副本').click()`);
   await launch('Second fixture task');
   await eventually(()=>attention.length===2);

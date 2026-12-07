@@ -10,6 +10,7 @@ const { createTools } = require('./mcp-tools.cjs');
 const {createWorkflowEditTools,instruction:workflowEditInstruction} = require('./workflow-edit-tools.cjs');
 const { historyFor } = require('./conversations.cjs');
 const { supportsCodexSpeed } = require('./chat-settings.js');
+const promptCache = require('./prompt-cache.cjs');
 const { formatMissingProjectDirectories, describeProjectDirectories, fileReferenceInstruction } = require('./project-directories.cjs');
 const { parseActivity, terminal } = require('./activity.cjs');
 const { requireCodexLogin, fileAuthArgs } = require('./native-auth.cjs');
@@ -140,7 +141,7 @@ function buildPrompt(role, project, chat, summary = false) {
     !summary?discussion.instruction(chat.discussion):'',
   ].filter(Boolean).join('\n\n');
 }
-function parseEvent(engine, event, state, emit) {
+function parseEvent(engine, event, state, emit, role = {engine}) {
   if (engine === 'zcode') return zcode.parseEvent(event,state,emit);
   if(engine==='codex'&&event.type==='thread.started'&&typeof event.thread_id==='string')state.nativeSessionId=event.thread_id;
   if(engine==='claude'&&typeof event.session_id==='string')state.nativeSessionId=event.session_id;
@@ -155,10 +156,19 @@ function parseEvent(engine, event, state, emit) {
     if (event.type === 'turn.failed') { state.turnEnded='failed';state.completed = false; state.error = event.error?.message || 'Agent turn failed.'; }
     // Codex emits recoverable transport errors while retrying. Only the final turn event decides success.
     if (event.type === 'error') { state.warning = event.message || event.error?.message || 'Agent reported an error.'; terminal(state, '\r\n[CLI warning] ' + state.warning + '\r\n'); emit(state.text); }
-    if (event.type === 'turn.completed') { state.turnEnded='complete';state.completed = true; state.error = '';state.activity='Finishing agent';emit(state.text); }
+    if (event.type === 'turn.completed') { state.cacheUsage=promptCache.usage(engine,event.usage);state.turnEnded='complete';state.completed = true; state.error = '';state.activity='Finishing agent';emit(state.text); }
     if (event.type === 'item.started' && event.item?.type === 'command_execution') state.activity = 'Executing a command';
   } else if (engine === 'claude') {
     if (event.type==='system' && event.subtype==='compact_boundary') state.contextCompacted=true;
+    const start = event.type === 'stream_event' && event.event?.type === 'message_start';
+    const modelMessage = start ? event.event.message : event.type === 'assistant' ? event.message : undefined;
+    if (modelMessage?.id && modelMessage.usage) {
+      state.stepRequests ??= new Map();
+      const previous = state.stepRequests.get(modelMessage.id);
+      const at = previous?.at ?? (start ? Date.now() : undefined);
+      const raw = {...previous?.raw,...modelMessage.usage};
+      state.stepRequests.set(modelMessage.id,{at,raw,entry:promptCache.requestUsage(role,raw,{at})});
+    }
     const delta = event.type === 'stream_event' ? event.event?.delta : null;
     if (delta?.type === 'text_delta') { state.text += delta.text; terminal(state, delta.text); emit(state.text); }
     if (event.type === 'assistant') {
@@ -168,6 +178,8 @@ function parseEvent(engine, event, state, emit) {
       if (event.message?.content?.some(c => c.type === 'tool_use')) state.activity = 'Using a tool';
     }
     if (event.type === 'result') {
+      state.cacheUsage = promptCache.usage(engine,event.usage);
+      state.reportedTokens = promptCache.reportedTokens(engine,event.usage);
       state.completed = !event.is_error;
       if(event.is_error&&!state.text)state.rejectionText=event.result;
       if (!state.text && event.result) { state.text = event.result; emit(state.text); }
@@ -176,7 +188,13 @@ function parseEvent(engine, event, state, emit) {
     }
   } else {
     if (event.type === 'text' && event.part?.text) { state.text += event.part.text; terminal(state, event.part.text); emit(state.text); }
-    if (event.type === 'step_finish') state.completed = true;
+    if (event.type === 'step_finish') {
+      state.completed = true;
+      if (engine === 'opencode' && event.part?.tokens) {
+        state.stepRequests ??= new Map();
+        state.stepRequests.set(event.part.id ?? state.stepRequests.size,{entry:promptCache.usage(engine,event.part.tokens) || {}});
+      }
+    }
     if (event.type === 'error') state.error = event.error?.data?.message || 'OpenCode failed.';
   }
 }
@@ -184,10 +202,11 @@ class Agents {
   constructor(store, vault, locations, emit, { fetch: request = fetch, network, desktopCodexHome = desktopHome } = {}) { Object.assign(this, { store, vault, locations, emit, network }); this.desktopHome = desktopCodexHome; this.jobs = new Map(); this.createBridge = options => startBridge({ upstreamFetch: request, ...options }); }
   home(role) { const folder = path.join(this.store.directory, 'profiles', role.id); fs.mkdirSync(folder, { recursive: true }); return folder; }
   environment(role, home = this.home(role)) { const env = cleanEnv(home); if (usesDesktopLogin(role)) env.CODEX_HOME = this.desktopHome(); return vendors.environment(role,env); }
-  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, workflow, stepToolNamespace) {
+  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, onUsage, workflow, stepToolNamespace) {
     const home = this.home(role); let env = this.environment(role, home); const executable = findExecutable(role); const shared = usesDesktopLogin(role);
     if (shared && !String(role.model || '').trim()) { const error = new Error('Choose a model for this role or chat before reusing desktop Codex login. Its desktop default is not used.'); error.code = 'CODEX_MODEL_REQUIRED'; throw error; }
     if (this.network) env = await this.network.environmentFor(role, env);
+    Object.assign(env,promptCache.claudeCacheEnv(role));
     if (!shared) fs.mkdirSync(env.CODEX_HOME, { recursive: true }); fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
     if (role.engine === 'codex' && role.provider === 'native') await requireCodexLogin(executable, env, { authArgs: shared ? [] : fileAuthArgs, desktop: shared });
     const nativeArgs = shared || role.engine === 'codex' && role.workflowRouting
@@ -201,10 +220,11 @@ class Agents {
       if (supportsCodexSpeed(role) && ['default', 'fast'].includes(role.codexSpeed)) {
         settings.serviceTier = role.codexSpeed === 'fast' ? 'priority' : 'default';
       }
+      settings.promptCacheTtl = role.promptCacheTtl;
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
       const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key) throw new Error('Save an API key for this role first.');
       if(nativeSession)fs.mkdirSync(nativeSession.runtime,{recursive:true});
-      bridge = await this.createBridge({ settings, apiKey: key, cacheFile: path.join(nativeSession?.runtime||runHome, 'bridge-cache.json'), ...(this.network ? { upstreamFetch: await this.network.fetchFor(role) } : {}) });
+      bridge = await this.createBridge({ settings, apiKey: key, onUsage, cacheFile: path.join(nativeSession?.runtime||runHome, 'bridge-cache.json'), ...(this.network ? { upstreamFetch: await this.network.fetchFor(role) } : {}) });
       // API sessions retain their own runtime state across jobs.
       env.CODEX_HOME = path.join(nativeSession?.runtime||runHome, 'codex'); fs.mkdirSync(env.CODEX_HOME, { recursive: true });
       const q = JSON.stringify;
@@ -327,6 +347,8 @@ class Agents {
       workflowTitle:context.workflowTitle, workflowPath:context.workflowPath, workflowAttemptId:context.workflowAttemptId});
     if (context.workflowBatchKeys?.length) fields.workflowBatchKeys=context.workflowBatchKeys;
     const message = detached ? fields : this.store.message(chatId, fields);
+    const previousCodexTotal = nativeSession?.resumed && nativeSession.record.status === 'ready'
+      ? nativeSession.record.codexTotal : undefined;
     if(context.workflowAttemptId){message.workflowAttemptId=context.workflowAttemptId;message.workflowSubmitted=false;}
     const submitted=()=>{
       if(context.workflowAttemptId)message.workflowSubmitted=true;
@@ -351,6 +373,9 @@ class Agents {
     const secrets = []; if (role.provider !== 'native') { const key = nativeSession?.apiKey||this.vault.get('api:' + role.id); if (key) secrets.push(key); }
     const redact = value => secrets.filter(Boolean).reduce((text, secret) => text.split(secret).join('[redacted]'), String(value || ''));
     let invitationRequests;
+    const providerUsage = [];
+    const providerTokens = [];
+    const nativeRequests = [];
     const publish = (force = false) => {
       const complete = message.status === 'complete';
       const view = discussion.project(state.text, context.discussion, complete);
@@ -363,6 +388,29 @@ class Agents {
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
       message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));
       if (state.actualModel) message.model = state.actualModel;
+      if (message.status !== 'running') {
+        let requests = state.stepRequests ? Array.from(state.stepRequests.values(), item=>item.entry)
+          : providerUsage.length ? providerUsage : nativeRequests;
+        const turnUsage = role.engine === 'codex' && nativeSession?.resumed
+          ? promptCache.since(previousCodexTotal,state.cacheUsage) : state.cacheUsage;
+        const sum = promptCache.total(requests);
+        if (requests === nativeRequests && requests.length && turnUsage &&
+            (sum?.inputTokens !== turnUsage.inputTokens || sum.cachedInputTokens !== turnUsage.cachedInputTokens)) requests = [];
+        const metrics = providerUsage.length ? sum : turnUsage ?? sum;
+        if (complete && role.engine === 'codex' && nativeSession && state.nativeSessionId === nativeSession.id && state.cacheUsage) {
+          nativeSession.record.codexTotal = state.cacheUsage;
+        }
+        if (metrics) message.cacheUsage = {...metrics,hitRate:metrics.cachedInputTokens / metrics.inputTokens};
+        else if (providerTokens.length) {
+          const observed = providerTokens.filter(Boolean);
+          if (observed.length) message.tokenUsage = {
+            inputTokens:observed.reduce((sum,entry)=>sum+entry.inputTokens,0),
+            outputTokens:observed.reduce((sum,entry)=>sum+entry.outputTokens,0),
+            partial:observed.length !== providerTokens.length,
+          };
+        } else if (state.reportedTokens) message.tokenUsage = state.reportedTokens;
+        if (requests.length) message.cacheRequests = Array.from(requests, entry=>entry || {});
+      }
       if (!detached) { force ? this.store.save() : this.store.scheduleSave(); this.emit({ chatId, message }); }
     };
     let lastRecovery='';const recoveryUpdate=()=>{const value=message.recovery,key=value?.attempt+':'+value?.state;if(key!==lastRecovery){lastRecovery=key;terminal(state,'\r\n[Auto recovery '+value.attempt+'/'+value.maxRetries+'] '+value.state+(value.transport==='uncompressed'?'; request compression disabled':'')+'; restore the exact native session without resending the original task.\r\n');}publish(true);};
@@ -380,7 +428,7 @@ class Agents {
         try {
           const event=JSON.parse(line);
           diagnostics?.event(event);
-          parseEvent(role.engine,event,state,update);
+          parseEvent(role.engine,event,state,update,role);
           if (event.type==='turn.started') reportGoalProgress('waiting');
           if (state.completed && ['turn.completed','result'].includes(event.type)) reportGoalProgress('finishing');
           if(expectedSessionId&&state.nativeSessionId&&state.nativeSessionId!==expectedSessionId){const error=new Error('The agent resumed a different native session.');error.code='NATIVE_SESSION_MISMATCH';throw error;}
@@ -434,7 +482,10 @@ class Agents {
       if (location.type === 'local') {
         const custom = vendors.customEnvironment(role);
         secrets.push(...custom.secrets);
-        const prepared = await this.prepareLocal(role, runHome, project,skillScope,transfer.history,nativeSession,workflowEditTools,stepToolNamespace);
+        const prepared = await this.prepareLocal(role, runHome, project,skillScope,transfer.history,nativeSession,(usage, request)=>{
+          providerUsage[request.index] = promptCache.requestUsage(role,usage,request);
+          providerTokens[request.index] = promptCache.reportedTokens(role.engine,usage);
+        },workflowEditTools,stepToolNamespace);
         bridge = prepared.bridge; tools = prepared.tools;
         if(prepared.desktopToolPolicy){message.desktopToolPolicy=prepared.desktopToolPolicy;terminal(state,'[Desktop tools] '+(prepared.desktopToolPolicy==='inherit'?'Follow enabled desktop MCP servers and plugins, plus Relay project tools.':'Desktop MCP servers and plugins are disabled for this invocation.')+'\r\n');update();}
         if (prepared.env.CODEX_LAUNCH_TOKEN) secrets.push(prepared.env.CODEX_LAUNCH_TOKEN);
@@ -457,6 +508,13 @@ class Agents {
         const command = prepared.executable;
         if (/\.cmd$/i.test(command)) throw new Error('Select the native .exe agent binary; command shims are not executed by this adapter.');
         const launch = vendors.isVendor(role.engine)?vendors.launch(command,args,{...prepared.env,...custom.env}):{command,args,env:prepared.env};
+        let readUsage;
+        if (role.engine === 'codex' && role.provider === 'native' && nativeSession) {
+          try {
+            readUsage = require('./native-history.cjs').codexUsageReader(prepared.env.CODEX_HOME,
+              launchSession?.resumed ? launchSession.id : '',nativeSession.record.createdAt);
+          } catch { /* Optional telemetry must not interrupt a turn. */ }
+        }
         const child = spawn(launch.command, launch.args, { cwd: directory.path, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         reportGoalProgress('starting');
         if(context.workflowAttemptId&&role.engine==='opencode'&&child.pid)message.workflowSubmitted=true;
@@ -497,7 +555,13 @@ class Agents {
             error.exitCode=code;return error;},750,{signal,...(role.engine==='codex'?{terminal:()=>state.turnEnded,onStalled:(_terminal,details)=>{state.activity='Closing the finished agent process';terminal(state,'\r\n[Agent shutdown] Native turn ended; the CLI cleanup deadline of '+Math.ceil(details.graceMs/1000)+' seconds elapsed. Closing only this CLI process.\r\n');update();}}:{})});
           try{try{child.stdin.end(['opencode','zcode'].includes(role.engine) ? '' : recoveryInput===undefined?input:recoveryInput);}catch(error){completion.catch(()=>{});transport.cancel();throw error;}const result=await completion;observedExitCode=result.exitCode;if(role.engine==='codex'){message.cliShutdown=result.shutdown;diagnostics?.shutdown(result.shutdown);}if(result.protocolComplete&&result.shutdown.reason!=='normal'){message.warningCode='CODEX_SHUTDOWN_WARNING';state.note=result.forced?'Codex completed the turn. The CLI cleanup deadline elapsed and its process was reclaimed; the reply is preserved and no task was replayed.':'Codex completed the turn, then the CLI exited abnormally; the reply is preserved and no task was replayed.';}}
           catch(error){attemptError=error;if(role.engine==='codex'&&error.cliShutdown){message.cliShutdown=error.cliShutdown;diagnostics?.shutdown(error.cliShutdown);}throw error;}
-          finally{await treeStop;diagnostics?.end(attemptError,state,observedExitCode);child.stdout.removeListener('data',consume);child.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);}
+          finally{
+            await treeStop;diagnostics?.end(attemptError,state,observedExitCode);child.stdout.removeListener('data',consume);child.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);
+            if (readUsage && state.nativeSessionId) {
+              const entries = await readUsage(state.nativeSessionId).catch(()=>[]);
+              for (const entry of entries) nativeRequests.push(entry);
+            }
+          }
           if(state.error)throw new Error(state.error);
         }
         };
@@ -577,7 +641,7 @@ class Agents {
         this.jobs.set(jobId, transport); stream.on('data', consume); stream.stderr.on('data', consumeError);
         for (const target of mcpTargets) if (target.token) secrets.push(target.token);
         const completion=waitForRemoteExit(stream,()=>state.error||state.warning||errors,{signal:stop.signal});
-        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, managed: Boolean(location.managed), mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
+        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, managed: Boolean(location.managed), mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
         catch(error){attemptError=error;shutdownConfirmed=stop.signal.aborted?error.exitCode===130:Number.isInteger(error.exitCode)&&error.exitCode!==137;throw error;}
         finally{diagnostics?.end(attemptError,state,observedExitCode);stream.removeListener('data',consume);stream.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);}
         if(state.error)throw new Error(state.error);
