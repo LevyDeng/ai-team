@@ -3109,6 +3109,11 @@ function renderWorkflowChatMessage(view, message) {
 
 function openWorkflowRecords(c,run) {
   closeWorkflowRecords();
+  const toolsPanel=$('tools-panel');
+  if (!toolsPanel.hidden) {
+    if (getComputedStyle(toolsPanel).position==='fixed') $('tools-close').click();
+    else if (document.body.classList.contains('tools-wide')) $('tools-wide').click();
+  }
   const root=document.createElement('section');
   root.id='workflow-records';
   root.setAttribute('aria-labelledby','workflow-chat-title');
@@ -3592,7 +3597,6 @@ function openWorkflowRunHistory(c) {
       const run=chat().workflowRuns?.find(item=>item.id===button.dataset.workflowHistoryRun);
       if (!run) throw new Error('找不到这次工作流运行，请重新选择。');
       $('dialog').close();
-      if (getComputedStyle($('tools-panel')).position==='fixed') $('tools-close').click();
       return openWorkflowRecords(c,run);
     });
   }

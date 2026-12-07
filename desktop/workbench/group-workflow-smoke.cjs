@@ -417,10 +417,10 @@ async function run({store,services,fixture,js,window}) {
   } finally {bridge.close();}
   await goalSmoke({store,services,fixture,js,window,invoke,open});
   await batchSmoke({store,services,fixture,js,invoke,open});
-  await pauseAfterNodeSmoke({store,services,fixture,js,invoke,open});
+  await pauseAfterNodeSmoke({store,services,fixture,js,window,invoke,open});
 }
 
-async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
+async function pauseAfterNodeSmoke({store,services,fixture,js,window,invoke,open}) {
   const [role]=fixture.roles;
   const chat=store.createChat({name:'Pause at node boundary',projectId:fixture.project.id,roleIds:[role.id]});
   const historyRun=id=>`$('workflow-run-history').querySelector('[data-workflow-history-run="'+${JSON.stringify(id)}+'"]')`;
@@ -496,11 +496,28 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   await invoke('group-finish',chat.id,stoppedId);
   await eventually(()=>js(`!$('view-running-workflow')`));
   assert.equal(store.persisted().chats.find(item=>item.id===chat.id).workflowRuns.at(-1).status,'unresolved');
-  await js(`$('group-workflow-select').value='';$('group-workflow-select').dispatchEvent(new Event('change'));$('group-workflow-history').click()`);
+  const clickVisible=async target=>{
+    const point=await js(`(() => {
+      const button=${target};
+      const {left,top,width,height}=button.getBoundingClientRect();
+      const x=Math.round(left+width/2), y=Math.round(top+height/2);
+      return button.contains(document.elementFromPoint(x,y))?{x,y}:null;
+    })()`);
+    assert.ok(point,`Visible click target: ${target}`);
+    window.webContents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});
+    window.webContents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
+  };
+  await js(`$('group-workflow-select').value='';$('group-workflow-select').dispatchEvent(new Event('change'));`);
+  await clickVisible(`$('tools-wide')`);
+  await eventually(()=>js(`getComputedStyle($('main')).display==='none'`));
+  await clickVisible(`$('group-workflow-history')`);
+  await eventually(()=>js(`$('dialog').open&&Boolean($('workflow-run-history'))`));
   assert.deepEqual(await js(`[...$('workflow-run-history').querySelectorAll('[data-workflow-history-run]')].map(button=>button.dataset.workflowHistoryRun)`),[stoppedId,flow.id]);
   assert.match(await js(`${historyRun(stoppedId)}.closest('.queued-input').textContent`),/未解决/);
-  await js(`${historyRun(stoppedId)}.click()`);
+  await clickVisible(historyRun(stoppedId));
   await eventually(()=>js(`$('workflow-records')?.querySelector('[data-run-rows]').textContent.includes('Reviewed batch.')`));
+  assert.equal(await js(`$('workflow-records').getClientRects().length`),1,'The opened transcript is visible from the expanded workflow panel');
+  assert.equal(await js(`$('tools-panel').hidden`),false);
   assert.equal(await js(`$('workflow-records').querySelector('[data-run-rows]').textContent.includes('Paging fixture 0')`),false);
 }
 
