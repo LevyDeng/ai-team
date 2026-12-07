@@ -5,10 +5,6 @@ html, body {
   overscroll-behavior: none;
 }
 
-body.mobile-web #phone-connect-open {
-  display: none !important;
-}
-
 /* Desktop UI refinements: tools rail/panel chevron alignment, left-rail phone icon, inline AI file quote button */
 .tools-rail {
   padding: 15px 8px 19px;
@@ -85,6 +81,30 @@ body:has(#tools-panel:not([hidden])) #toggle-tools > img {
   border-radius: 50%;
   background: var(--green);
   box-shadow: 0 0 0 2px var(--rail);
+}
+#mobile-landscape-toggle:not(.is-active) > img {
+  transform: rotate(90deg);
+}
+body.mobile-web .rail {
+  container: mobile-rail / size;
+  overflow-y: auto;
+}
+body.mobile-web .rail > .nav-item {
+  flex: none;
+}
+@container mobile-rail (max-height: 430px) {
+  .rail > .brand {
+    display: none;
+  }
+  .rail > .nav-item {
+    padding-block: 3px;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .rail > .nav-item > img {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 /* Subtle inline quote button beside AI-output file paths */
@@ -560,12 +580,6 @@ body:has(#tools-panel:not([hidden])) #toggle-tools > img {
 .mobile-only-btn {
   display: none;
 }
-.mobile-landscape-btn.is-active {
-  background: var(--selected);
-  color: var(--accent-ink);
-  border-color: var(--green);
-}
-
 /* Terminal virtual key toolbar for mobile */
 .mobile-term-keys {
   display: none;
@@ -629,31 +643,33 @@ body:has(#tools-panel:not([hidden])) #toggle-tools > img {
   text-overflow: ellipsis;
 }
 
-/* Simulated 90deg landscape mode (works even when iOS portrait lock is on) */
-body.mobile-force-landscape {
-  position: fixed !important;
-  top: 0;
-  left: 0;
-  width: 100dvh !important;
-  max-width: none !important;
-  height: 100vw !important;
-  transform: rotate(90deg) translateY(-100%);
-  transform-origin: top left;
-  overflow: hidden;
-}
-body.mobile-force-landscape #tools-panel {
-  width: 100% !important;
-  height: 100% !important;
-}
-body.mobile-force-landscape .chat-header {
-  min-height: 46px;
-  padding: 6px 12px;
-}
-body.mobile-force-landscape .composer {
-  padding: 6px 10px;
-}
-body.mobile-force-landscape #input {
-  height: 42px;
+/* Simulate landscape only while the browser viewport is portrait. */
+@media (orientation: portrait) {
+  body.mobile-force-landscape {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    width: 100dvh !important;
+    max-width: none !important;
+    height: 100vw !important;
+    transform: rotate(90deg) translateY(-100%);
+    transform-origin: top left;
+    overflow: hidden;
+  }
+  body.mobile-force-landscape #tools-panel {
+    width: 100% !important;
+    height: 100% !important;
+  }
+  body.mobile-force-landscape .chat-header {
+    min-height: 46px;
+    padding: 6px 12px;
+  }
+  body.mobile-force-landscape .composer {
+    padding: 6px 10px;
+  }
+  body.mobile-force-landscape #input {
+    height: 42px;
+  }
 }
 
 /* Native device landscape on phones */

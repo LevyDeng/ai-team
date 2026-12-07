@@ -527,26 +527,28 @@
   window.desk = api;
 
   let landscapeMode = 'off'; // 'off' | 'native' | 'simulated'
-  const landscapeButtons = new Set();
+  let landscapeButton;
+  let landscapeFullscreen = false;
 
-  function syncLandscapeButtons() {
+  function syncLandscapeButton() {
+    if (!landscapeButton) return;
     const active = landscapeMode !== 'off';
-    for (const btn of landscapeButtons) {
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      btn.classList.toggle('is-active', active);
-      btn.textContent = active ? '竖屏' : '横屏';
-      btn.title = active ? '恢复竖屏视图' : '切换为横屏视图';
-    }
+    landscapeButton.setAttribute('aria-pressed', String(active));
+    landscapeButton.classList.toggle('is-active', active);
+    landscapeButton.title = active ? '恢复竖屏视图' : '切换为横屏视图';
   }
 
   async function enterLandscape() {
     let locked = false;
     try {
-      const root = document.documentElement;
-      if (!document.fullscreenElement && root.requestFullscreen) {
-        await root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
-      }
       if (screen.orientation?.lock) {
+        const root = document.documentElement;
+        if (!document.fullscreenElement && root.requestFullscreen) {
+          try {
+            await root.requestFullscreen({ navigationUI: 'hide' });
+            landscapeFullscreen = true;
+          } catch {}
+        }
         await screen.orientation.lock('landscape');
         locked = true;
       }
@@ -560,38 +562,25 @@
       document.body.classList.add('mobile-force-landscape');
     }
     try { sessionStorage.setItem(LANDSCAPE_KEY, '1'); } catch {}
-    syncLandscapeButtons();
+    syncLandscapeButton();
     window.dispatchEvent(new Event('resize'));
   }
 
   async function exitLandscape() {
+    if (landscapeMode === 'native') {
+      try { screen.orientation?.unlock?.(); } catch {}
+    }
     landscapeMode = 'off';
     document.body.classList.remove('mobile-force-landscape');
     try { sessionStorage.removeItem(LANDSCAPE_KEY); } catch {}
-    try { screen.orientation?.unlock?.(); } catch {}
     try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        await document.exitFullscreen().catch(() => {});
+      if (landscapeFullscreen && document.fullscreenElement === document.documentElement) {
+        await document.exitFullscreen();
       }
     } catch {}
-    syncLandscapeButtons();
+    landscapeFullscreen = false;
+    syncLandscapeButton();
     window.dispatchEvent(new Event('resize'));
-  }
-
-  function toggleLandscape() {
-    if (landscapeMode === 'off') void enterLandscape();
-    else void exitLandscape();
-  }
-
-  function createLandscapeButton() {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'quiet mobile-only-btn mobile-landscape-btn';
-    btn.setAttribute('aria-label', '切换横竖屏');
-    btn.onclick = toggleLandscape;
-    landscapeButtons.add(btn);
-    syncLandscapeButtons();
-    return btn;
   }
 
   function installMobileUi() {
@@ -611,6 +600,23 @@
       else document.body.classList.toggle('mobile-drawer-open');
     };
 
+    landscapeButton = document.getElementById('phone-connect-open');
+    if (landscapeButton) {
+      landscapeButton.id = 'mobile-landscape-toggle';
+      landscapeButton.setAttribute('aria-label', '横屏视图');
+      landscapeButton.onclick = async () => {
+        landscapeButton.disabled = true;
+        toggleDrawer(false);
+        try {
+          if (landscapeMode === 'off') await enterLandscape();
+          else await exitLandscape();
+        } finally {
+          landscapeButton.disabled = false;
+        }
+      };
+      syncLandscapeButton();
+    }
+
     const chatHeader = document.querySelector('#chat-view .chat-header');
     if (chatHeader) {
       const menuBtn = document.createElement('button');
@@ -622,8 +628,6 @@
       menuBtn.style.fontSize = '20px';
       menuBtn.onclick = () => toggleDrawer();
       chatHeader.prepend(menuBtn);
-
-      chatHeader.appendChild(createLandscapeButton());
 
       const toolsBtn = document.createElement('button');
       toolsBtn.type = 'button';
@@ -682,7 +686,6 @@
         btn.style.fontSize = '20px';
         btn.onclick = () => toggleDrawer();
         header.prepend(btn);
-        header.appendChild(createLandscapeButton());
       };
       new MutationObserver(ensureEditorMenu).observe(editorView, { childList: true, subtree: true });
       ensureEditorMenu();
@@ -691,7 +694,7 @@
     const sidebarList = document.getElementById('sidebar-list');
     if (sidebarList) {
       sidebarList.addEventListener('click', event => {
-        if ((window.innerWidth <= 860 || landscapeMode !== 'off') && event.target.closest('.list-row')) {
+        if (event.target.closest('.list-row')) {
           toggleDrawer(false);
         }
       });
@@ -747,7 +750,7 @@
       if (sessionStorage.getItem(LANDSCAPE_KEY) === '1') {
         landscapeMode = 'simulated';
         document.body.classList.add('mobile-force-landscape');
-        syncLandscapeButtons();
+        syncLandscapeButton();
       }
     } catch {}
 

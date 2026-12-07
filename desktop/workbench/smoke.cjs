@@ -136,7 +136,7 @@ async function run(window,store,app,directory,services) {
   }
   if (process.argv.includes('--phone-keys-only')) {
     const { BrowserWindow } = require('electron');
-    const mobile = new BrowserWindow({ show: false, width: 390, height: 844 });
+    const mobile = new BrowserWindow({ show: false, useContentSize: true, width: 390, height: 844 });
     const check = async (probe, expected) => {
       for (let i = 0; i < 80; i++) {
         if (await probe() === expected) return;
@@ -167,6 +167,33 @@ async function run(window,store,app,directory,services) {
         document.querySelector('#mobile-pair-form').requestSubmit();`);
       await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
       await check(desktop('window.desk["phone-status"]().then(value => value.connectedCount)'), 1);
+      const skipDrawerAnimation = () => mobile.webContents.insertCSS('.rail, .sidebar { transition: none !important; }');
+      await skipDrawerAnimation();
+      const landscapeButton = 'document.querySelector(".rail > #mobile-landscape-toggle")';
+      const drawerMenu = 'document.querySelector("#chat-view .mobile-only-btn")';
+      const landscapePressed = onMobile(`${landscapeButton}.getAttribute("aria-pressed")`);
+      const toggleInViewport = onMobile(`(() => {
+        const {x,y,right,bottom,width,height} = ${landscapeButton}.getBoundingClientRect();
+        return width > 0 && height > 0 && x >= -1 && y >= -1 && right <= innerWidth + 1 && bottom <= innerHeight + 1 ||
+          JSON.stringify({x,y,right,bottom,width,height,innerWidth,innerHeight,body:document.body.className,rail:document.querySelector(".rail").getBoundingClientRect()});
+      })()`);
+      await check(landscapePressed, 'false');
+      assert.equal(await onMobile('document.querySelector(".rail").lastElementChild.id')(), 'mobile-landscape-toggle');
+      assert.equal(await onMobile('Boolean(document.querySelector("#phone-connect-open, .mobile-landscape-btn"))')(), false);
+      await onMobile(`Object.defineProperty(screen.orientation, "lock", {configurable:true, value:undefined});
+        ${drawerMenu}.click()`)();
+      await check(toggleInViewport, true);
+      await onMobile(`${landscapeButton}.click()`)();
+      await check(landscapePressed, 'true');
+      await check(onMobile('document.body.classList.contains("mobile-force-landscape") && getComputedStyle(document.body).transform !== "none"'), true);
+      await check(onMobile('document.body.classList.contains("mobile-drawer-open")'), false);
+      await onMobile(`${drawerMenu}.click()`)();
+      await check(toggleInViewport, true);
+      await onMobile(`${drawerMenu}.click()`)();
+      mobile.setContentSize(844, 390);
+      await check(onMobile('innerWidth > innerHeight && getComputedStyle(document.body).transform === "none"'), true);
+      mobile.setContentSize(390, 844);
+      await check(onMobile('innerHeight > innerWidth && getComputedStyle(document.body).transform !== "none"'), true);
       if (await js('window.desk["phone-status"]().then(value => value.remoteTunnelSupported)')) {
         await js('document.querySelector("#phone-connect-open").click()');
         await check(desktop('Boolean(document.querySelector("#phone-remote-save-btn"))'), true);
@@ -186,7 +213,26 @@ async function run(window,store,app,directory,services) {
       const reloaded = new Promise(resolve => mobile.webContents.once('did-finish-load', resolve));
       mobile.webContents.reload();
       await reloaded;
+      await skipDrawerAnimation();
       await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
+      await check(landscapePressed, 'true');
+      await onMobile(`${drawerMenu}.click()`)();
+      await check(toggleInViewport, true);
+      await onMobile(`${landscapeButton}.click()`)();
+      await check(landscapePressed, 'false');
+      assert.equal(await onMobile('document.body.classList.contains("mobile-force-landscape")')(), false);
+      await onMobile(`window.orientationCalls = [];
+        Object.defineProperty(document.documentElement, "requestFullscreen", {value:undefined});
+        Object.defineProperties(screen.orientation, {
+          lock: {value: async orientation => { orientationCalls.push(orientation); }},
+          unlock: {value: () => { orientationCalls.push("unlocked"); }},
+        });
+        ${drawerMenu}.click(); ${landscapeButton}.click()`)();
+      await check(landscapePressed, 'true');
+      assert.equal(await onMobile('document.body.classList.contains("mobile-force-landscape")')(), false);
+      await onMobile(`${drawerMenu}.click(); ${landscapeButton}.click()`)();
+      await check(landscapePressed, 'false');
+      assert.deepEqual(await onMobile('orientationCalls')(), ['landscape', 'unlocked']);
 
       await js(`document.querySelector('[data-page=settings]').click(); document.querySelector('[data-settings-section=messages]').click();
         document.querySelector('#s-phone-expiry-enabled').click(); document.querySelector('#message-settings-form').requestSubmit();`);
