@@ -351,7 +351,7 @@
     const body = dialogEl.querySelector('#phone-dialog-body');
     const addrs = status.addresses || [];
     const selectedAddr = status.displayAddress || addrs[0]?.address || '127.0.0.1';
-    const pair = status.pairing;
+    const pair = status.pairing?.mode === 'public' && !status.remoteEnabled ? null : status.pairing;
     const devices = status.devices || [];
     const remote = status.remoteTunnel || { ready: false, candidates: [] };
     const candidates = remote.candidates || [];
@@ -420,10 +420,7 @@
                     : '等待反向隧道连接（请先在「位置」启动已同步配置的隧道）'
             }</strong>
           </div>
-          <label style="flex-direction:row;align-items:center;gap:8px;margin:10px 0 4px;">
-            <input type="checkbox" id="phone-remote-enabled" ${status.remoteEnabled ? 'checked' : ''}>
-            <span>允许通过反向隧道在 <code>/app/</code> 暴露手机网页工作台</span>
-          </label>
+          <p class="hint">在外面用手机流量或其他 Wi-Fi 时，可以通过自建的 HTTPS 网关连回这台电脑。手机和电脑在同一 Wi-Fi 时，直接用上面的局域网地址即可。</p>
           <div class="phone-grid-remote">
             <label>公网网关 HTTPS 域名
               <input id="phone-public-url" type="url" placeholder="${HTTPS_SCHEME}mcp.example.com" value="${esc(status.publicBaseUrl || '')}">
@@ -435,7 +432,7 @@
               </select>
             </label>
           </div>
-          ${status.publicUrl ? `
+          ${status.remoteEnabled && status.publicUrl ? `
             <div class="phone-addr-row">
               <span class="phone-addr-tag">公网地址</span>
               <code class="phone-addr-value">${esc(status.publicUrl)}</code>
@@ -443,9 +440,10 @@
             </div>` : ''}
           <div class="phone-actions">
             <button type="button" id="phone-remote-save-btn" class="primary">${status.remoteEnabled ? '保存公网配置' : '保存并启用公网访问'}</button>
+            ${status.remoteEnabled ? '<button type="button" id="phone-remote-disable-btn" class="quiet">关闭公网访问</button>' : ''}
           </div>
           <p class="hint" style="margin-top:6px;">
-            填好域名并保存即可生效，<strong>使用密钥登录时无需生成二维码</strong>。出门 4G/5G 在浏览器打开上方公网地址即可访问并安装为 PWA。
+            首次使用请先按自建指引配置服务器和 HTTPS 域名。启用后，手机打开公网地址，仍需通过连接密钥或一次性二维码登录。
           </p>
         </div>` : ''}
       </section>
@@ -580,19 +578,23 @@
       };
     }
 
-    const saveRemoteSettings = async (forceEnable = null) => {
+    const enableRemoteAccess = async () => {
       const publicBaseUrl = body.querySelector('#phone-public-url').value.trim();
       const remoteLocationId = body.querySelector('#phone-remote-location').value;
-      const checked = body.querySelector('#phone-remote-enabled').checked;
-      const remoteEnabled = forceEnable === null ? checked : forceEnable;
-      status = await api['phone-settings']({ publicBaseUrl, remoteLocationId, remoteEnabled });
-      return status;
+      if (!publicBaseUrl) throw new Error(`请先填写公网网关 HTTPS 域名，例如 ${HTTPS_SCHEME}mcp.example.com。`);
+      if (!status.running) {
+        const displayAddress = body.querySelector('#phone-addr').value;
+        const port = Number(body.querySelector('#phone-port').value);
+        await api['phone-start']({ displayAddress, port });
+      }
+      status = await api['phone-settings']({ publicBaseUrl, remoteLocationId, remoteEnabled: true });
+      return publicBaseUrl;
     };
 
-    body.querySelector('#phone-remote-enabled')?.addEventListener('change', async () => {
+    body.querySelector('#phone-remote-disable-btn')?.addEventListener('click', async () => {
       setError('');
       try {
-        await saveRemoteSettings();
+        status = await api['phone-settings']({ remoteEnabled: false });
         renderDialog();
         updateLaunchButton();
       } catch (err) {
@@ -603,14 +605,7 @@
     body.querySelector('#phone-remote-save-btn')?.addEventListener('click', async () => {
       setError('');
       try {
-        const publicBaseUrl = body.querySelector('#phone-public-url').value.trim();
-        const wantEnable = Boolean(publicBaseUrl) && (!status.remoteEnabled || body.querySelector('#phone-remote-enabled').checked);
-        if (!status.running && wantEnable) {
-          const address = body.querySelector('#phone-addr').value;
-          const port = Number(body.querySelector('#phone-port').value);
-          await api['phone-start']({ displayAddress: address, port });
-        }
-        await saveRemoteSettings(wantEnable ? true : null);
+        await enableRemoteAccess();
         renderDialog();
         updateLaunchButton();
         const btn = dialogEl?.querySelector('#phone-remote-save-btn');
@@ -627,15 +622,7 @@
     body.querySelector('#phone-pair-public-btn')?.addEventListener('click', async () => {
       setError('');
       try {
-        const publicBaseUrl = body.querySelector('#phone-public-url').value.trim();
-        const remoteLocationId = body.querySelector('#phone-remote-location').value;
-        if (!publicBaseUrl) throw new Error(`请先在第 1 步填写公网网关 HTTPS 域名（例如 ${HTTPS_SCHEME}mcp.example.com）。`);
-        if (!status.running) {
-          const address = body.querySelector('#phone-addr').value;
-          const port = Number(body.querySelector('#phone-port').value);
-          await api['phone-start']({ displayAddress: address, port });
-        }
-        await api['phone-settings']({ publicBaseUrl, remoteLocationId, remoteEnabled: true });
+        const publicBaseUrl = await enableRemoteAccess();
         status = await api['phone-pair']({ mode: 'public', baseUrl: publicBaseUrl });
         renderDialog();
         updateLaunchButton();

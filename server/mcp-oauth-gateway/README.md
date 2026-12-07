@@ -56,7 +56,7 @@ mcp.example.com {
 ### 步骤 3：在 AI 小队中连接并验证
 
 1. 在 AI 小队左侧「位置」中添加该服务器的 SSH 连接，开启「同步远端配置（tunnel.env）」并启动隧道。
-2. 打开左侧底部「手机连接 → 公网远程访问」，启用 `/app/` 暴露并填写你的 HTTPS 域名（如 `mcp.example.com`），生成公网 HTTPS 配对二维码扫码即可。
+2. 打开左侧底部「手机连接 → 公网远程访问」，填写 HTTPS 域名（如 `mcp.example.com`），点击「保存并启用公网访问」。手机打开显示的公网地址，使用连接密钥或一次性二维码登录。
 3. 在浏览器访问你的域名的 `/healthz` 路径，看到 `"ok": true` 与 `"phoneBridgeConfigured": true` 即表示公网链路已就绪。
 
 ## Project directory access
