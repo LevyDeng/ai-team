@@ -176,8 +176,9 @@ async function run(window,store,app,directory,services) {
         await check(desktop('window.desk["phone-status"]().then(value => value.remoteEnabled)'), true);
         await js('document.querySelector("#phone-remote-disable-btn").click()');
         await check(desktop('Boolean(document.querySelector("#phone-remote-disable-btn"))'), false);
-        assert.deepEqual(await js(`window.desk['phone-status']().then(({remoteEnabled,publicBaseUrl,running,connectedCount}) =>
-          [remoteEnabled,publicBaseUrl,running,connectedCount])`), [false, 'https://team.example.com', true, 1]);
+        assert.deepEqual(await js(`window.desk['phone-status']().then(value =>
+          [value.remoteEnabled,value.publicBaseUrl,value.running,value.port])`), [false, 'https://team.example.com', true, port]);
+        await check(onMobile(`fetch('../api/session').then(response=>response.json()).then(session=>session.authenticated)`), true);
         await js('document.querySelector("#phone-dialog-close").click()');
       }
       const reloaded = new Promise(resolve => mobile.webContents.once('did-finish-load', resolve));
