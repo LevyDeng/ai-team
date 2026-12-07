@@ -422,6 +422,7 @@ async function run({store,services,fixture,js,window}) {
 async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   const [role]=fixture.roles;
   const chat=store.createChat({name:'Pause at node boundary',projectId:fixture.project.id,roleIds:[role.id]});
+  const historyRun=id=>`$('workflow-run-history').querySelector('[data-workflow-history-run="'+${JSON.stringify(id)}+'"]')`;
   const definition=await invoke('group-save',chat.id,null,{title:'Pause fixture',structured:true,entry:'n1',nodes:[
     {id:'n1',kind:'loop',title:'Production',rounds:2,mode:'fixed',exits:[{label:'Done',to:'complete'}],
       body:{entry:'n1',nodes:[{id:'n1',kind:'role',roleId:role.id,title:'Review',instruction:'Review this batch.',
@@ -452,7 +453,9 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   assert.equal(flow.attempts[0].status,'complete');
   assert.equal(calls.length,1);
   assert.equal(flow.publishedAt,undefined);
-  await js(`$('view-running-workflow').click()`);
+  await js(`$('group-workflow-history').click()`);
+  assert.match(await js(`${historyRun(flow.id)}.closest('.queued-input').textContent`),/已暂停/);
+  await js(`${historyRun(flow.id)}.click()`);
   await eventually(()=>js(`$('workflow-records')?.querySelector('form:not([hidden]) textarea')?.value===''`));
   await js(`{
     const form=$('workflow-records').querySelector('form');
@@ -481,6 +484,23 @@ async function pauseAfterNodeSmoke({store,services,fixture,js,invoke,open}) {
   await js(`$('workflow-records').querySelector('[data-run-more]').click()`);
   await eventually(()=>js(`$('workflow-records').textContent.includes('Paging fixture 0')`));
   assert.equal((await invoke('group-records',chat.id,flow.id,{timeline:true})).records.length,24);
+
+  await js(`$('workflow-records').querySelector('.workflow-chat-back').click()`);
+  const stoppedId=await invoke('group-start',chat.id,definition.id,'End this run after the first node');
+  await eventually(()=>calls.length===3);
+  await invoke('group-stop',chat.id,stoppedId,'after-node');
+  calls[2].release();
+  const stopped=chat.workflowRuns.find(run=>run.id===stoppedId);
+  await eventually(()=>stopped.status==='paused');
+  await invoke('group-finish',chat.id,stoppedId);
+  await eventually(()=>js(`!$('view-running-workflow')`));
+  assert.equal(store.persisted().chats.find(item=>item.id===chat.id).workflowRuns.at(-1).status,'unresolved');
+  await js(`$('group-workflow-select').value='';$('group-workflow-select').dispatchEvent(new Event('change'));$('group-workflow-history').click()`);
+  assert.deepEqual(await js(`[...$('workflow-run-history').querySelectorAll('[data-workflow-history-run]')].map(button=>button.dataset.workflowHistoryRun)`),[stoppedId,flow.id]);
+  assert.match(await js(`${historyRun(stoppedId)}.closest('.queued-input').textContent`),/未解决/);
+  await js(`${historyRun(stoppedId)}.click()`);
+  await eventually(()=>js(`$('workflow-records')?.querySelector('[data-run-rows]').textContent.includes('Reviewed batch.')`));
+  assert.equal(await js(`$('workflow-records').querySelector('[data-run-rows]').textContent.includes('Paging fixture 0')`),false);
 }
 
 async function batchSmoke({store,services,fixture,js,invoke,open}) {

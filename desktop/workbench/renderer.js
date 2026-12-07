@@ -3572,6 +3572,30 @@ function renderGoalRun(c, run, active) {
   });
 }
 
+function openWorkflowRunHistory(c) {
+  const runs=(c.workflowRuns||[]).toReversed();
+  const rows=runs.map(run=>{
+    const status=run.type==='goal'?goalRunStatus(run,state.running[c.id]):workflowStatuses[run.status];
+    const at=run.createdAt??run.publishedAt;
+    const detail=[Number.isFinite(at)?scheduleDateFormat.format(at):'',status||'状态未知'].filter(Boolean).join(' · ');
+    return `<div class="queued-input">
+      <div class="queued-input-content"><p title="${esc(run.title)}">${esc(run.title)}</p><small>${esc(detail)}</small></div>
+      <div class="queued-input-actions"><button type="button" class="quiet" data-workflow-history-run="${esc(run.id)}" aria-label="查看运行记录：${esc(run.title)}，${esc(detail)}">查看运行记录</button></div>
+    </div>`;
+  }).join('');
+  dialog('<h2>工作流运行记录</h2><div id="workflow-run-history">'+(rows||'<p class="hint">本群还没有工作流运行记录。</p>')+'</div>',()=>true,'关闭');
+  for (const button of $('workflow-run-history').querySelectorAll('[data-workflow-history-run]')) {
+    button.onclick=()=>action(()=>{
+      if (chat()?.id!==c.id) return;
+      const run=chat().workflowRuns?.find(item=>item.id===button.dataset.workflowHistoryRun);
+      if (!run) throw new Error('找不到这次工作流运行，请重新选择。');
+      $('dialog').close();
+      if (getComputedStyle($('tools-panel')).position==='fixed') $('tools-close').click();
+      return openWorkflowRecords(c,run);
+    });
+  }
+}
+
 function renderGroupWorkflows() {
   const c=chat(), section=$('workflow-tools'), picker=$('group-workflow-select');
   const available=c&&!c.workflow&&!c.disbandedAt;
@@ -3581,6 +3605,7 @@ function renderGroupWorkflows() {
     return;
   }
   $('tools-title').textContent='群聊工作流';
+  $('group-workflow-history').onclick=()=>openWorkflowRunHistory(c);
   const definitions=c.workflowDefinitions||[];
   const active=c.workflowRuns?.find(run=>['queued','running'].includes(run.status));
   const goals=c.workflowRuns?.filter(run=>run.type==='goal')||[];
