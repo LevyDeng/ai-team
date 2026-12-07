@@ -355,6 +355,7 @@ function renderList() {
   renderUpdateBadges();
 }
 function showPage(next) {
+  setMobileReading(false);
   closeWorkflowRecords();
   saveDraftNow(); roleModelPicker?.destroy(); roleModelPicker = undefined; page = next; query = '';
   cliUpdatesView = claudeUpdateView = undefined;
@@ -434,7 +435,9 @@ function activateChat({ targetMessageId } = {}) {
   skillCommands.close();
   $('workflow-status')?.remove();
   $('workflow-cache-status')?.remove();
-  const c = chat(); const has = Boolean(c); $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
+  const c = chat(); const has = Boolean(c);
+  if (historyView?.id !== c?.id) setMobileReading(false);
+  $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
   closeSendOptions(); renderScheduledTasks(c); renderScheduleSelection(c);
   $('tool-workflow').hidden = !c || Boolean(c.workflow || c.disbandedAt);
   $('tool-goal').hidden = !showGoalCreation || $('tool-workflow').hidden;
@@ -3108,6 +3111,7 @@ function renderWorkflowChatMessage(view, message) {
 }
 
 function openWorkflowRecords(c,run) {
+  setMobileReading(false);
   closeWorkflowRecords();
   const toolsPanel=$('tools-panel');
   if (!toolsPanel.hidden) {
@@ -3760,6 +3764,7 @@ function renderGroupWorkflows() {
 
 async function openTools(mode, directoryIndex) {
   if (!project()) return;
+  setMobileReading(false);
   toolMode = mode;
   $('tools-panel').hidden = false;
   $('tools-rail').hidden = true;
@@ -4067,7 +4072,28 @@ $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () =
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
 $('tools-panel').append($('workflow-tools'));
-if (!api.isMobileWeb) installToolsPanelResize();
+if (api.isMobileWeb) {
+  $('chat-find').insertAdjacentHTML('afterend','<button type="button" id="mobile-reading-open" class="icon-button" aria-label="阅读模式" title="阅读模式">'+icon('book')+'</button>');
+  $('chat-view').insertAdjacentHTML('afterbegin','<div id="mobile-reading-bar" hidden><button type="button" id="mobile-reading-close" class="quiet">退出阅读</button></div>');
+  $('mobile-reading-open').onclick = () => { if (chat()) setMobileReading(true, true); };
+  $('mobile-reading-close').onclick = () => setMobileReading(false, true);
+  $('chat-view').addEventListener('keydown',event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !document.body.classList.contains('mobile-reading')) return;
+    event.preventDefault();
+    setMobileReading(false, true);
+  });
+} else installToolsPanelResize();
+
+function setMobileReading(enabled, focus = false) {
+  if (document.body.classList.contains('mobile-reading') === enabled) return;
+  const messages = $('messages');
+  const scrollTop = messages.scrollTop;
+  const atBottom = messages.scrollHeight - messages.clientHeight - scrollTop < 3;
+  $('mobile-reading-bar').hidden = !enabled;
+  document.body.classList.toggle('mobile-reading', enabled);
+  messages.scrollTop = atBottom ? messages.scrollHeight : scrollTop;
+  if (focus) $(enabled ? 'mobile-reading-close' : 'mobile-reading-open').focus({preventScroll:true});
+}
 
 function installToolsPanelResize() {
   const panel = $('tools-panel');

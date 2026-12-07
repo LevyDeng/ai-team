@@ -147,7 +147,10 @@ async function run(window,store,app,directory,services) {
     const desktop = expression => () => js(expression);
     const onMobile = expression => () => mobile.webContents.executeJavaScript(expression);
     try {
+      const chatId = await js('chat().id');
+      const readingMessage = store.message(chatId,{kind:'user',text:'Reading fixture.\n'.repeat(120),status:'accepted'});
       const { port } = await js('window.desk["phone-start"]({ port: 0, bindHost: "127.0.0.1" })');
+      assert.equal(await js('Boolean($("mobile-reading-open"))'),false);
       await js('document.querySelector("#phone-connect-open").click()');
       await check(desktop('Boolean(document.querySelector("#phone-create-key"))'), true);
       await js('document.querySelector("#phone-create-key").click()');
@@ -190,6 +193,36 @@ async function run(window,store,app,directory,services) {
       await onMobile(`${drawerMenu}.click()`)();
       await check(toggleInViewport, true);
       await onMobile(`${drawerMenu}.click()`)();
+
+      await check(onMobile(`Boolean($("msg-${readingMessage.id}"))`), true);
+      const normalHeight = await onMobile('$("messages").clientHeight')();
+      await onMobile(`window.readingList = $("messages"); readingList.scrollTop = 120;
+        $("input").value = "Draft kept while reading";
+        $("mobile-reading-open").click()`)();
+      const readingLayout = onMobile(`(() => {
+        const list = $("messages");
+        const visible = [".rail", ".sidebar", ".chat-header", "#composer", "#tools-panel", "#phone-expiry-notice"].filter(selector =>
+          getComputedStyle(document.querySelector(selector)).display !== "none");
+        const size = [list.offsetWidth, list.clientHeight];
+        const body = [document.body.clientWidth, document.body.clientHeight];
+        return list === readingList && size[0] >= body[0] - 2 && size[1] >= body[1] - 60 && !visible.length ||
+          JSON.stringify({size,body,visible,mode:document.body.className});
+      })()`);
+      await check(readingLayout, true);
+      assert(await onMobile('$("messages").clientHeight')() > normalHeight);
+      assert.equal(await onMobile('$("messages").scrollTop')(),120);
+      assert.equal(await onMobile('document.activeElement.id')(),'mobile-reading-close');
+      mobile.setContentSize(844, 390);
+      await check(readingLayout, true);
+      mobile.setContentSize(390, 844);
+      await check(readingLayout, true);
+      await onMobile('$("messages").scrollTop = 180; $("mobile-reading-close").click()')();
+      assert.equal(await onMobile('document.body.classList.contains("mobile-reading")')(),false);
+      assert.equal(await onMobile('getComputedStyle($("composer")).display === "none"')(),false);
+      assert.equal(await onMobile('$("input").value')(),'Draft kept while reading');
+      assert.equal(await onMobile('$("messages").scrollTop')(),180);
+      assert.equal(await onMobile('document.activeElement.id')(),'mobile-reading-open');
+
       mobile.setContentSize(844, 390);
       await check(onMobile('innerWidth > innerHeight && getComputedStyle(document.body).transform === "none"'), true);
       mobile.setContentSize(390, 844);
