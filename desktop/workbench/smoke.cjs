@@ -77,8 +77,10 @@ async function run(window,store,app,directory,services) {
     assert.match(await js(`${label}.querySelector('summary').textContent`),/2 .*75%/);
     await js(`${label}.querySelector('summary').click()`);
     assert.equal(await js(`${label}.open`),true);
-    assert.match(await js(`${label}.querySelector('li').textContent`),/0%.*2026/);
-    assert.match(await js(`${label}.querySelector('li:last-child').textContent`),/94%.*7,500.*\u672a\u77e5/);
+    assert.match(await js(`${label}.querySelector('li').textContent`),/0%.*\u4e0d\u65e9\u4e8e.*2026/);
+    const withoutExpiry=await js(`${label}.querySelector('li:last-child').textContent`);
+    assert.match(withoutExpiry,/94%.*7,500/);
+    assert.doesNotMatch(withoutExpiry,/\u8fc7\u671f/);
     await js(`$('msg-${message.id}').querySelector('.task-output').click()`);
     for (let i=0;i<40 && !await js("Boolean($('activity-cache')?.querySelector('li'))");i++) await wait(30);
     assert.equal(await js("$('activity-cache').querySelectorAll('li').length"),2);

@@ -2054,9 +2054,10 @@ function cachePercent(usage) {
   return usage?.inputTokens ? Math.round(100*usage.cachedInputTokens/usage.inputTokens)+'%' : '未提供';
 }
 function expiryText(entry) {
-  if (!entry?.estimatedExpiresAt) return '预计过期时间未知';
+  const at = entry?.estimatedExpiresAt;
+  if (!Number.isFinite(at) || at <= 0 || Number.isNaN(new Date(at).getTime())) return '';
   const bound = {minimum:'不早于',maximum:'最晚至'}[entry.expiryBound] || '';
-  return (entry.expiryScope==='write'?'新写入部分':'')+'预计过期'+(bound?'（'+bound+'）':'')+' '+cacheDate.format(entry.estimatedExpiresAt);
+  return (entry.expiryScope==='write'?'新写入部分':'')+'预计过期'+(bound?'（'+bound+'）':'')+' '+cacheDate.format(at);
 }
 function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
   let badge=meta.querySelector('.message-cache-usage');
@@ -2072,8 +2073,9 @@ function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
   badge._usage = key;
   const summary=badge.querySelector('summary');
   const count=requests?.length;
-  summary.textContent = count === 1 ? '缓存命中 '+cachePercent(requests[0])+' · '+expiryText(requests[0])
-    : count ? count+' 次请求 · 缓存命中 '+cachePercent(usage) : '本轮汇总 · 缓存命中 '+cachePercent(usage)+' · 预计过期时间未知';
+  const label = count === 1 ? '缓存命中 '+cachePercent(requests[0])
+    : (count ? count+' 次请求' : '本轮汇总')+' · 缓存命中 '+cachePercent(usage);
+  summary.textContent = [label, count === 1 && expiryText(requests[0])].filter(Boolean).join(' · ');
   const rows=(count ? requests : [usage]).map(entry=>{
     const row=document.createElement('li');
     const output = Number.isSafeInteger(entry?.outputTokens) && entry.outputTokens >= 0

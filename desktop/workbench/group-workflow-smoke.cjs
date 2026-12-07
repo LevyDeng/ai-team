@@ -175,7 +175,7 @@ async function run({store,services,fixture,js,window}) {
   const runMessage=`$('workflow-records').querySelector('.message.assistant')`;
   assert.match(await js(`${runMessage}.querySelector('.message-meta').textContent`),/fixture-model/);
   assert.equal(await js(`${runMessage}.querySelector('.native-session-label').title`),'fixture-session');
-  assert.match(await js(`${runMessage}.querySelector('.message-cache-usage summary').textContent`),/60%/);
+  assert.match(await js(`${runMessage}.querySelector('.message-cache-usage summary').textContent`),/60%.*2026/);
   assert.equal(await js(`${runMessage}.querySelector('.message-reasoning pre').textContent`),'Fixture reasoning summary');
   await js(`${runMessage}.querySelector('.message-tools').open=true;${runMessage}.querySelector('.message-cache-usage').open=true`);
   await eventually(()=>js(`${runMessage}.querySelector('.message-tools li')?.textContent.includes('Inspect fixture evidence')`));
@@ -184,8 +184,9 @@ async function run({store,services,fixture,js,window}) {
   const cachedReceipt=b.messages.find(message=>message.text.startsWith('Receiver evidence 1'));
   Object.assign(cachedReceipt.cacheUsage,{cachedInputTokens:75,outputTokens:1234});
   Object.assign(cachedReceipt.cacheRequests[0],{cachedInputTokens:75,outputTokens:1234});
+  delete cachedReceipt.cacheRequests[0].estimatedExpiresAt;
   services.agents.emit({chatId:b.id,message:cachedReceipt});
-  await eventually(()=>js(`${runMessage}.querySelector('.message-cache-usage[open] summary')?.textContent.includes('75%')`));
+  await eventually(()=>js(`${runMessage}.querySelector('.message-cache-usage[open] summary')?.textContent === '缓存命中 75%'`));
   assert.match(await js(requestRow),/\u8f93\u5165 100.*\u8f93\u51fa 1,234/);
   assert.equal(await js(`$('workflow-records').querySelectorAll('.message.assistant').length >= 2 && !$('workflow-records').querySelectorAll('.message.assistant')[1].querySelector('.message-cache-usage')`),true);
   assert.equal(await js(`getComputedStyle($('chat-view')).display`),'none');
