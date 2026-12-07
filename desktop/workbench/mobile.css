@@ -1276,36 +1276,36 @@ body:has(#mobile-net-banner:not([hidden])) #phone-expiry-notice {
 }
 
 /* Keep the live message list in place while the surrounding controls are hidden. */
-body.mobile-web #mobile-reading-open {
-  display: inline-flex;
+body.mobile-web .chat-header > .mobile-reading-open {
+  display: inline-flex !important;
   flex: none;
   min-width: 36px;
   min-height: 36px;
   padding: 6px;
 }
-body.mobile-web #chat-view:has(#messages[hidden]) #mobile-reading-open {
-  display: none;
-}
-body.mobile-reading > :is(.rail, .sidebar, #tools-rail, #tools-panel, #mobile-backdrop, #mobile-net-banner, #phone-expiry-notice),
-body.mobile-reading #chat-view > :not(#messages, #mobile-reading-bar),
-body.mobile-reading #messages :is(.message-footer button, .path-quote-btn) {
+body.mobile-web #chat-view:has(#messages[hidden]) .mobile-reading-open {
   display: none !important;
 }
-body.mobile-reading :is(#main, #chat-view, #messages) {
+body.mobile-reading > :is(.rail, .sidebar, #tools-rail, #tools-panel, #mobile-backdrop, #mobile-net-banner, #phone-expiry-notice),
+.mobile-reading-view > :not(.mobile-reading-content, .mobile-reading-bar),
+.mobile-reading-view .mobile-reading-content :is(.message-footer button:not([data-run-full-text]), .path-quote-btn) {
+  display: none !important;
+}
+body.mobile-reading :is(#main, .mobile-reading-view, .mobile-reading-content) {
   min-height: 0;
 }
-#mobile-reading-bar {
+.mobile-reading-bar {
   display: flex;
   flex: none;
   justify-content: flex-end;
   padding: max(4px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--line);
 }
-#mobile-reading-close {
+.mobile-reading-close {
   min-height: 36px;
   padding: 4px 10px;
   font-size: 13px;
 }
-body.mobile-reading #messages {
+.mobile-reading-view .mobile-reading-content {
   padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
 }

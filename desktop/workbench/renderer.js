@@ -19,6 +19,7 @@ const avatar = (role, extra = '', fast = hasFastMode(role)) => `<div class="avat
 const group = () => `<div class="group-avatar">${icon('users')}</div>`;
 let state, page = 'projects', projectId, chatId, roleId, locationId, filter = 'all', query = '', autoBottom = true, draftTimer, toastTimer, dialogSubmit, toolMode = 'terminal', terminals = [], terminalId;
 let refreshPriorityView;
+let exitMobileReading;
 let settingsSection = 'general';
 let fileView, fileRequest = 0;
 const terminalViews = new Map();
@@ -355,7 +356,7 @@ function renderList() {
   renderUpdateBadges();
 }
 function showPage(next) {
-  setMobileReading(false);
+  exitMobileReading?.();
   closeWorkflowRecords();
   saveDraftNow(); roleModelPicker?.destroy(); roleModelPicker = undefined; page = next; query = '';
   cliUpdatesView = claudeUpdateView = undefined;
@@ -436,7 +437,7 @@ function activateChat({ targetMessageId } = {}) {
   $('workflow-status')?.remove();
   $('workflow-cache-status')?.remove();
   const c = chat(); const has = Boolean(c);
-  if (historyView?.id !== c?.id) setMobileReading(false);
+  if (historyView?.id !== c?.id) exitMobileReading?.();
   $('composer').hidden = !has || Boolean(c.disbandedAt); $('empty-chat').hidden = has; $('messages').hidden = !has;
   closeSendOptions(); renderScheduledTasks(c); renderScheduleSelection(c);
   $('tool-workflow').hidden = !c || Boolean(c.workflow || c.disbandedAt);
@@ -934,6 +935,13 @@ $('history-newer').onclick = () => action(() => loadMessagePage({ after: history
 $('history-latest').onclick = () => action(() => loadMessagePage(undefined, { navigate: true }));
 document.addEventListener('keydown', event => {
   if (page !== 'projects' || !state || !chat() || document.querySelector('dialog[open]')) return;
+  if (exitMobileReading) {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      exitMobileReading(true);
+    }
+    return;
+  }
   if (workflowRecordView) {
     if (event.key==='Escape') {event.preventDefault();closeWorkflowRecords(true);}
     return;
@@ -2946,6 +2954,7 @@ function renderChatMarkdown(body, text, c, messageId) {
 function closeWorkflowRecords(restoreFocus=false) {
   const view=workflowRecordView;
   if (!view) return;
+  exitMobileReading?.();
   workflowRecordView=undefined;
   clearTimeout(view.refreshTimer);
   view.root.querySelectorAll('.message-images').forEach(element=>window.deskMessageImages.remove(element));
@@ -3072,7 +3081,7 @@ function renderWorkflowChatMessage(view, message) {
     (note?'<div class="message-note">'+esc(uiError(note))+'</div>':'')+
     '<div class="message-footer"><time>'+new Date(message.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</time>'+
     '<span class="message-state">'+esc(messageStatus(message,timedOut))+'</span>'+
-    '<button type="button" class="quiet" data-run-message-details>'+(message.truncated?'查看全文':'运行详情')+'</button>'+
+    '<button type="button" class="quiet" data-run-message-details'+(message.truncated?' data-run-full-text':'')+'>'+(message.truncated?'查看全文':'运行详情')+'</button>'+
     '<button type="button" class="quiet" data-run-copy>复制全文</button></div></div>';
   renderMessageSupplement(article,c.id,message);
   const body=article.querySelector('.message-bubble');
@@ -3111,7 +3120,7 @@ function renderWorkflowChatMessage(view, message) {
 }
 
 function openWorkflowRecords(c,run) {
-  setMobileReading(false);
+  exitMobileReading?.();
   closeWorkflowRecords();
   const toolsPanel=$('tools-panel');
   if (!toolsPanel.hidden) {
@@ -3143,6 +3152,7 @@ function openWorkflowRecords(c,run) {
   $('main').classList.add('workflow-chat-open');
   const back=root.querySelector('.workflow-chat-back');
   back.onclick=()=>closeWorkflowRecords(true);
+  installMobileReading(root, scroll);
   back.focus();
   background.disabled=true;
   background.onclick=()=>openWorkflowBackground(view);
@@ -3764,7 +3774,7 @@ function renderGroupWorkflows() {
 
 async function openTools(mode, directoryIndex) {
   if (!project()) return;
-  setMobileReading(false);
+  exitMobileReading?.();
   toolMode = mode;
   $('tools-panel').hidden = false;
   $('tools-rail').hidden = true;
@@ -4072,27 +4082,31 @@ $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () =
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
 $('tools-panel').append($('workflow-tools'));
-if (api.isMobileWeb) {
-  $('chat-find').insertAdjacentHTML('afterend','<button type="button" id="mobile-reading-open" class="icon-button" aria-label="阅读模式" title="阅读模式">'+icon('book')+'</button>');
-  $('chat-view').insertAdjacentHTML('afterbegin','<div id="mobile-reading-bar" hidden><button type="button" id="mobile-reading-close" class="quiet">退出阅读</button></div>');
-  $('mobile-reading-open').onclick = () => { if (chat()) setMobileReading(true, true); };
-  $('mobile-reading-close').onclick = () => setMobileReading(false, true);
-  $('chat-view').addEventListener('keydown',event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !document.body.classList.contains('mobile-reading')) return;
-    event.preventDefault();
-    setMobileReading(false, true);
-  });
-} else installToolsPanelResize();
+if (api.isMobileWeb) installMobileReading($('chat-view'), $('messages'));
+else installToolsPanelResize();
 
-function setMobileReading(enabled, focus = false) {
-  if (document.body.classList.contains('mobile-reading') === enabled) return;
-  const messages = $('messages');
-  const scrollTop = messages.scrollTop;
-  const atBottom = messages.scrollHeight - messages.clientHeight - scrollTop < 3;
-  $('mobile-reading-bar').hidden = !enabled;
-  document.body.classList.toggle('mobile-reading', enabled);
-  messages.scrollTop = atBottom ? messages.scrollHeight : scrollTop;
-  if (focus) $(enabled ? 'mobile-reading-close' : 'mobile-reading-open').focus({preventScroll:true});
+function installMobileReading(root, scroll) {
+  if (!api.isMobileWeb) return;
+  const header = root.querySelector('.chat-header');
+  header.insertAdjacentHTML('beforeend','<button type="button" class="icon-button mobile-reading-open" aria-label="阅读模式" title="阅读模式">'+icon('book')+'</button>');
+  root.insertAdjacentHTML('afterbegin','<div class="mobile-reading-bar" hidden><button type="button" class="quiet mobile-reading-close">退出阅读</button></div>');
+  scroll.classList.add('mobile-reading-content');
+  const enter = header.lastElementChild, bar = root.firstElementChild, close = bar.firstElementChild;
+  const exit = focus => setReading(false, focus);
+
+  function setReading(enabled, focus) {
+    const scrollTop = scroll.scrollTop;
+    const atBottom = scroll.scrollHeight - scroll.clientHeight - scrollTop < 3;
+    exitMobileReading = enabled ? exit : undefined;
+    bar.hidden = !enabled;
+    root.classList.toggle('mobile-reading-view', enabled);
+    document.body.classList.toggle('mobile-reading', enabled);
+    scroll.scrollTop = atBottom ? scroll.scrollHeight : scrollTop;
+    if (focus) (enabled ? close : enter).focus({preventScroll:true});
+  }
+
+  enter.onclick = () => { if (!scroll.hidden) setReading(true, true); };
+  close.onclick = () => exit(true);
 }
 
 function installToolsPanelResize() {

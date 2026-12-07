@@ -139,7 +139,11 @@ async function run(window,store,app,directory,services) {
     const mobile = new BrowserWindow({ show: false, useContentSize: true, width: 390, height: 844 });
     const check = async (probe, expected) => {
       for (let i = 0; i < 80; i++) {
-        if (await probe() === expected) return;
+        try {
+          if (await probe() === expected) return;
+        } catch (error) {
+          if (!error.message.includes('Render frame was disposed before the request completed')) throw error;
+        }
         await wait(25);
       }
       assert.equal(await probe(), expected);
@@ -149,8 +153,15 @@ async function run(window,store,app,directory,services) {
     try {
       const chatId = await js('chat().id');
       const readingMessage = store.message(chatId,{kind:'user',text:'Reading fixture.\n'.repeat(120),status:'accepted'});
+      const readingRun = {id:'phone-reading-run',type:'graph',title:'Workflow Reading Fixture',status:'complete',groupDelivery:'summary',publishedAt:Date.now(),attempts:[]};
+      const readingChat = store.get('chats',chatId);
+      readingChat.workflowRuns = [...(readingChat.workflowRuns || []), readingRun];
+      for (let i = 0; i < 25; i++) {
+        store.message(chatId,{kind:'assistant',text:'Workflow reading detail '+i,status:'complete',workflowRunId:readingRun.id});
+      }
+      const report = store.message(chatId,{kind:'assistant',text:'Workflow reading report',status:'complete',workflowRunId:readingRun.id,workflowResult:true});
       const { port } = await js('window.desk["phone-start"]({ port: 0, bindHost: "127.0.0.1" })');
-      assert.equal(await js('Boolean($("mobile-reading-open"))'),false);
+      assert.equal(await js('Boolean(document.querySelector(".mobile-reading-open"))'),false);
       await js('document.querySelector("#phone-connect-open").click()');
       await check(desktop('Boolean(document.querySelector("#phone-create-key"))'), true);
       await js('document.querySelector("#phone-create-key").click()');
@@ -168,9 +179,12 @@ async function run(window,store,app,directory,services) {
       await check(onMobile('Boolean(document.querySelector("#mobile-pair-input"))'), true);
       await mobile.webContents.executeJavaScript(`document.querySelector('#mobile-pair-input').value = ${JSON.stringify(key)};
         document.querySelector('#mobile-pair-form').requestSubmit();`);
-      await check(onMobile('document.querySelector("#phone-expiry-notice").hidden'), false);
+      await check(onMobile('Boolean(document.querySelector("#sidebar-list").children.length) && !document.querySelector("#phone-expiry-notice").hidden'), true);
       await check(desktop('window.desk["phone-status"]().then(value => value.connectedCount)'), 1);
-      const skipDrawerAnimation = () => mobile.webContents.insertCSS('.rail, .sidebar { transition: none !important; }');
+      const skipDrawerAnimation = async () => {
+        await mobile.webContents.insertCSS('.rail, .sidebar { transition: none !important; }');
+        await check(onMobile('getComputedStyle(document.querySelector(".rail")).transitionDuration'), '0s');
+      };
       await skipDrawerAnimation();
       const landscapeButton = 'document.querySelector(".rail > #mobile-landscape-toggle")';
       const drawerMenu = 'document.querySelector("#chat-view .mobile-only-btn")';
@@ -198,7 +212,7 @@ async function run(window,store,app,directory,services) {
       const normalHeight = await onMobile('$("messages").clientHeight')();
       await onMobile(`window.readingList = $("messages"); readingList.scrollTop = 120;
         $("input").value = "Draft kept while reading";
-        $("mobile-reading-open").click()`)();
+        document.querySelector("#chat-view .mobile-reading-open").click()`)();
       const readingLayout = onMobile(`(() => {
         const list = $("messages");
         const visible = [".rail", ".sidebar", ".chat-header", "#composer", "#tools-panel", "#phone-expiry-notice"].filter(selector =>
@@ -211,17 +225,43 @@ async function run(window,store,app,directory,services) {
       await check(readingLayout, true);
       assert(await onMobile('$("messages").clientHeight')() > normalHeight);
       assert.equal(await onMobile('$("messages").scrollTop')(),120);
-      assert.equal(await onMobile('document.activeElement.id')(),'mobile-reading-close');
+      assert.equal(await onMobile('document.activeElement.matches("#chat-view .mobile-reading-close")')(),true);
       mobile.setContentSize(844, 390);
       await check(readingLayout, true);
       mobile.setContentSize(390, 844);
       await check(readingLayout, true);
-      await onMobile('$("messages").scrollTop = 180; $("mobile-reading-close").click()')();
+      await onMobile('$("messages").scrollTop = 180; document.querySelector("#chat-view .mobile-reading-close").click()')();
       assert.equal(await onMobile('document.body.classList.contains("mobile-reading")')(),false);
       assert.equal(await onMobile('getComputedStyle($("composer")).display === "none"')(),false);
       assert.equal(await onMobile('$("input").value')(),'Draft kept while reading');
       assert.equal(await onMobile('$("messages").scrollTop')(),180);
-      assert.equal(await onMobile('document.activeElement.id')(),'mobile-reading-open');
+      assert.equal(await onMobile('document.activeElement.matches("#chat-view .mobile-reading-open")')(),true);
+
+      const workflowReadingButton = 'document.querySelector("#workflow-records .mobile-reading-open")';
+      const workflowReadingClose = 'document.querySelector("#workflow-records .mobile-reading-close")';
+      await onMobile(`Array.from($("msg-${report.id}").querySelectorAll(".message-footer button"))
+        .find(button => button.textContent === "\u67e5\u770b\u8fd0\u884c\u8bb0\u5f55").click()`)();
+      await check(onMobile('Boolean(document.querySelector("#workflow-records [data-run-rows] .message"))'),true);
+      await onMobile(`window.runReadingList = $("workflow-records").querySelector(".workflow-chat-messages");
+        runReadingList.scrollTop = 110; ${workflowReadingButton}.click()`)();
+      await check(onMobile(`(() => {
+        const run = $("workflow-records");
+        const hidden = selector => getComputedStyle(run.querySelector(selector)).display === "none";
+        return run.classList.contains("mobile-reading-view") && runReadingList.scrollTop === 110 &&
+          runReadingList.clientHeight >= document.body.clientHeight - 60 &&
+          hidden(".chat-header") && hidden(".workflow-chat-composer") && hidden("[data-run-copy]") && !hidden("[data-run-more]");
+      })()`),true);
+      assert.equal(await onMobile('document.activeElement.matches("#workflow-records .mobile-reading-close")')(),true);
+      await onMobile('document.querySelector("#workflow-records [data-run-more]").click()')();
+      await check(onMobile('document.querySelectorAll("#workflow-records [data-run-rows] > article").length'),26);
+      await onMobile(`runReadingList.scrollTop = 150;
+        ${workflowReadingClose}.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true,cancelable:true}))`)();
+      assert.equal(await onMobile('document.body.classList.contains("mobile-reading")')(),false);
+      assert.equal(await onMobile('runReadingList.isConnected && runReadingList.scrollTop === 150')(),true);
+      assert.equal(await onMobile('document.activeElement.matches("#workflow-records .mobile-reading-open")')(),true);
+      await onMobile(`${workflowReadingButton}.click(); ${workflowReadingClose}.click();
+        $("workflow-records").querySelector(".workflow-chat-back").click()`)();
+      assert.equal(await onMobile('!$("workflow-records") && getComputedStyle($("composer")).display !== "none"')(),true);
 
       mobile.setContentSize(844, 390);
       await check(onMobile('innerWidth > innerHeight && getComputedStyle(document.body).transform === "none"'), true);
