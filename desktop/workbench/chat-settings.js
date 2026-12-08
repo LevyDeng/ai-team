@@ -39,6 +39,17 @@
   function nativeCompactionTokens(role) {
     return nativeCompactionRange(role)&&validNativeCompaction(role,role.nativeCompactTokens)?role.nativeCompactTokens:0;
   }
+  function nativeContextProgress(role, record) {
+    if (!role || !record?.id || (record.engine && record.engine !== role.engine)) return null;
+    // The Claude setting is a window override; the OpenCode setting is a reserve.
+    // Neither is the actual trigger, and an ACP context window is not a trigger either.
+    if (!['codex','antigravity'].includes(role.engine)) return null;
+    const threshold = nativeCompactionTokens(role), used = record.lastContextTokens;
+    if (!threshold || !Number.isSafeInteger(used) || used < 0) return null;
+    const ratio = used / threshold * 100;
+    const percent = ratio >= 100 ? Math.round(ratio) : Math.min(99, Math.round(ratio));
+    return {threshold, percent, fill: Math.min(100, ratio)};
+  }
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
     const persona = chat?.rolePersonas?.[role.id];
@@ -67,7 +78,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

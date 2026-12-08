@@ -1059,21 +1059,21 @@ function updateNativeCompactionField(id,role,inherited){
   $(id+'-hint').textContent=(inherited===undefined?'留空使用 CLI 默认':'留空跟随角色（'+(inherited?inherited+' tokens':'CLI 默认')+'）')+
     '；填 0 用 CLI 默认。可设置 '+range[0]+' 至 '+range[1]+'。'+meaning;
 }
-function nativeContextLevel(record) {
+function nativeContextMeter(record, profile) {
   if(!record?.id) return null;
-  const tokens=record.lastContextTokens, observed=Number.isSafeInteger(tokens)&&tokens>0;
+  const tokens=record.lastContextTokens, observed=Number.isSafeInteger(tokens)&&tokens>=0;
+  const progress=window.deskChatSettings.nativeContextProgress(profile,record);
   if(!observed&&!record.contextCompacted)return null;
-  const level=record.contextCompacted||tokens>=150000?'high':tokens>=80000?'warn':'ok';
-  const label={ok:'轻快',warn:'偏重',high:'高耗预警'}[level];
   const amount=!observed?'':tokens>=1000000?(Math.round(tokens/100000)/10)+'M':tokens>=1000?Math.round(tokens/1000)+'k':String(tokens);
   const count=record.lastTurnRequests;
   const origin=record.contextKind==='acp_window'?'Agent 上报的上下文占用':'最近一次模型请求输入';
   const windowHint=record.contextKind==='acp_window'&&Number.isSafeInteger(record.contextWindowTokens)
     ? ' / '+Math.round(record.contextWindowTokens/1000)+'k' : '';
-  const detail=(observed?origin+'：约 '+amount+windowHint+'（'+label+'）':'未采集到上下文水位')+
-    (Number.isSafeInteger(count)&&count>0?' · 有水位记录的一轮采集到 '+count+' 次请求':'')+
+  const detail=(observed?origin+'：约 '+amount+windowHint:'未采集到上下文用量')
+    +(progress?' · 达到 CLI 压缩阈值的 '+progress.percent+'%（阈值 '+progress.threshold.toLocaleString('zh-CN')+' tokens）':'')+
+    (Number.isSafeInteger(count)&&count>0?' · 本轮采集到 '+count+' 次请求':'')+
     (record.contextCompacted?' · 此会话已触发模型内置压缩':'');
-  return {level,amount,detail};
+  return {progress,detail};
 }
 function bindChatRoleAvatars() {
   document.querySelectorAll('[data-chat-role]').forEach(button => {
@@ -1082,16 +1082,10 @@ function bindChatRoleAvatars() {
     const fast = hasFastMode(profile);
     const icon=button.querySelector('.avatar');
     icon.classList.toggle('avatar-fast',fast);
-    const meter=nativeContextLevel(chat()?.nativeSessions?.[id]);
-    icon.classList.toggle('has-context',Boolean(meter));
-    icon.querySelector('.avatar-context')?.remove();
-    if(meter){
-      const badge=document.createElement('span');
-      badge.className='avatar-context is-'+meter.level;
-      if(meter.level!=='ok')badge.textContent=meter.amount;
-      badge.setAttribute('aria-hidden','true');
-      icon.append(badge);
-    }
+    const meter=button.closest('#participants') ? nativeContextMeter(chat()?.nativeSessions?.[id],profile) : null;
+    button.classList.toggle('has-context-ring',Boolean(meter?.progress));
+    if(meter?.progress) button.style.setProperty('--context-fill',meter.progress.fill+'%');
+    else button.style.removeProperty('--context-fill');
     const base=(profile?.name || '') + (fast ? ' · 本对话已启用快速模式' : '');
     const hint=base+(meter?' · '+meter.detail:'')+' · 本对话角色设置';
     button.title=icon.title=hint;
@@ -1196,17 +1190,16 @@ function openChatRole(id) {
   if(!cursor && !supportsEffort(r.engine)){$('chat-effort').disabled=true;$('chat-effort').value='';$('chat-effort').title='此 Agent 无独立推理强度参数，请选择其模型变体或使用原生设置。';}
   if (!zcode) chatModelPicker.update();
   $('chat-role-output').onclick = () => { $('dialog').close(); activityRoleId = id; activityRunId = undefined; activityFollow = true; action(() => openTools('activity')); };
-  const native=c.nativeSessions?.[id],meter=nativeContextLevel(native);
+  const native=c.nativeSessions?.[id],meter=nativeContextMeter(native,r);
   $('chat-role-output').insertAdjacentHTML('afterend',`<section class="native-session-setting">
     <h3>原生会话</h3><p class="hint" id="chat-native-session"></p>
     <p class="hint" id="chat-context-meter" hidden></p>
-    <p class="hint native-context-warning" id="chat-context-warning" hidden>上下文较大时可调整 CLI 原生压缩设置，在同一会话中压缩。</p>
     <button type="button" class="quiet" id="chat-session-reset">重新建立原生会话</button>
     <p class="hint">重建用于更换会话，不是原生压缩。聊天记录保留，但旧会话里的工具输出不会自动带入。</p>
   </section>`);
-  const info=$('chat-native-session'),meterInfo=$('chat-context-meter'),warning=$('chat-context-warning');
+  const info=$('chat-native-session'),meterInfo=$('chat-context-meter');
   info.textContent=native?.id?'会话 ID：'+native.id+(native.status==='uncertain'?' · 上一轮状态未确认':'')+(native.disableRequestCompression?' · 已为此会话关闭请求压缩（兼容恢复）':''):'尚未建立原生会话';
-  if(meter){meterInfo.textContent=meter.detail;meterInfo.hidden=false;warning.hidden=meter.level==='ok';}
+  if(meter){meterInfo.textContent=meter.detail;meterInfo.hidden=false;}
   const reset=$('chat-session-reset');
   reset.disabled=!native;
   reset.onclick=()=>action(async()=>{
@@ -1215,7 +1208,7 @@ function openChatRole(id) {
     try{
       state=await api['chat-session-reset'](c.id,id,native?.id);
       success=true;info.textContent='下次发送将建立新的原生会话，聊天记录已保留。';
-      meterInfo.hidden=warning.hidden=true;toast('已清除本角色的原生会话绑定');
+      meterInfo.hidden=true;bindChatRoleAvatars();toast('已清除本角色的原生会话绑定');
     }finally{reset.disabled=success||!native;}
   });
 }

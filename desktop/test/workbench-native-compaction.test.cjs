@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {Store}=require('../workbench/store.cjs');
-const {effectiveRole,nativeCompactionRange}=require('../workbench/chat-settings.js');
+const {effectiveRole,nativeCompactionRange,nativeContextProgress}=require('../workbench/chat-settings.js');
 const {argumentsFor,Agents}=require('../workbench/agents.cjs');
 const {interactiveArgs}=require('../workbench/interactive-agent.cjs');
 const compact=require('../workbench/native-compaction.cjs');
@@ -23,6 +23,22 @@ test('CLI-native compaction options are per role and conversation and never chan
   assert.equal(nativeCompactionRange({...role,engine:'custom-acp'}),null);
   assert.throws(()=>store.saveRole({...role,engine:'claude',nativeCompactTokens:99999}),/CLI/);
 });
+test('avatar progress uses the effective native trigger and never invents a missing trigger',()=>{
+  const role={id:'agent',engine:'codex',provider:'native',nativeCompactTokens:200000};
+  const record={id:'session',lastContextTokens:100000,contextCompacted:true};
+  assert.deepEqual(nativeContextProgress(effectiveRole({},role),record),{threshold:200000,percent:50,fill:50});
+  const override=effectiveRole({roleSettings:{agent:{nativeCompactTokens:80000}}},role);
+  assert.deepEqual(nativeContextProgress(override,record),{threshold:80000,percent:125,fill:100});
+  const disabled=effectiveRole({roleSettings:{agent:{nativeCompactTokens:0}}},role);
+  assert.equal(nativeContextProgress(disabled,record),null);
+  assert.equal(nativeContextProgress(role,{id:'session',contextCompacted:true}),null);
+  for(const engine of ['claude','opencode','custom-acp'])
+    assert.equal(nativeContextProgress({...role,engine},{...record,contextWindowTokens:240000}),null);
+  const agy={...role,engine:'antigravity'};
+  assert.deepEqual(nativeContextProgress(agy,{...record,contextKind:'acp_window',lastContextTokens:0}),{threshold:200000,percent:0,fill:0});
+  assert.equal(nativeContextProgress(agy,{...record,engine:'codex'}),null);
+});
+
 test('Codex passes the real option through both CLI entry points without adding a fresh session',()=>{
   const role={engine:'codex',provider:'native',nativeCompactTokens:150000},session={id:'keep-native-thread',resumed:true};
   const normal=argumentsFor(role,session),interactive=interactiveArgs(role,'context.txt',session);
