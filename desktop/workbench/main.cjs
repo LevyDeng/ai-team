@@ -926,12 +926,12 @@ function configureGroupWorkflow(chat, value, goal, saving=false) {
     workflowProjectRoles(project,store.state.roles),{optionalGoal:true});
 }
 
-handle('workflow-group-save',(id,definitionId,value,expectedRevision,creationProposalId)=>{
+handle('workflow-group-save',(id,definitionId,value,expectedRevision,creationProposalId,confirmedRunIds)=>{
   const chat=groupWorkflowChat(id);
   const previous=chat.workflowDefinitions||[];
-  if (creationProposalId!==undefined) {
+  if (creationProposalId!=null) {
     const proposal=chat.messages.find(message=>message.id===creationProposalId)?.workflowProposal;
-    if (definitionId||expectedRevision!==undefined||proposal?.operation!=='create'||value?.structured!==true) {
+    if (definitionId||expectedRevision!=null||proposal?.operation!=='create'||value?.structured!==true) {
       throw new Error('找不到本群的工作流创建稿。请从原消息打开。');
     }
     const alreadySaved=previous.find(item=>item.id===creationProposalId);
@@ -939,7 +939,7 @@ handle('workflow-group-save',(id,definitionId,value,expectedRevision,creationPro
   }
   const current=previous.find(item=>item.id===definitionId);
   if (definitionId && !current) throw new Error('找不到要保存的工作流。');
-  if (expectedRevision!==undefined && (!current || !require('./workflow-edit-tools.cjs').matchesRevision(current,expectedRevision))) {
+  if (expectedRevision!=null && (!current || !require('./workflow-edit-tools.cjs').matchesRevision(current,expectedRevision))) {
     throw new Error('工作流在修改稿生成后已更新。请重新读取当前版本并请 AI 生成新的修改稿。');
   }
   if (definitionId && groupWorkflows.activeRun(chat)?.definitionId===definitionId) throw new Error('请停止工作流后再编辑。');
@@ -961,8 +961,23 @@ handle('workflow-group-save',(id,definitionId,value,expectedRevision,creationPro
   if (groupWorkflows.sourceIds(definition).some(source=>!store.state.chats.some(item=>item.id===source))) {
     throw new Error('有来源群聊已删除，请重新选择。');
   }
+  if (current && isDeepStrictEqual(current,definition)) return current;
+  const previousRuns=chat.workflowRuns;
+  const superseded=current?(previousRuns||[]).filter(run=>run.definitionId===definitionId&&groupWorkflows.resumableStatuses.has(run.status)):[];
+  if (superseded.some(run=>run.stopUnconfirmed)) throw new Error('请先确认旧版工作流进程已停止，再保存新版。');
+  if (superseded.length && (!Array.isArray(confirmedRunIds)||superseded.some(run=>!confirmedRunIds.includes(run.id)))) {
+    throw new Error('保存新版后旧运行将不能继续。请在工作流面板确认后保存。');
+  }
   chat.workflowDefinitions=definitionId?previous.map(item=>item.id===definitionId?definition:item):[...previous,definition];
-  try { store.save(); } catch (error) { chat.workflowDefinitions=previous; throw error; }
+  if (superseded.length) chat.workflowRuns=previousRuns.map(run=>superseded.includes(run)?{
+    ...run,status:'unresolved',supersededAt:Date.now(),
+    reason:['已保存新版工作流，此运行不能继续。原运行记录已保留。',run.reason].filter(Boolean).join('\n'),
+  }:run);
+  try { store.save(); } catch (error) {
+    chat.workflowDefinitions=previous;
+    if(superseded.length) chat.workflowRuns=previousRuns;
+    throw error;
+  }
   emit();
   return definition;
 });
@@ -1088,6 +1103,7 @@ handle('workflow-group-resume',(id,runId,guidance='',resolution)=>{
   const {chat,flow}=groupWorkflowRun(id,runId);
   if (flow.stopUnconfirmed) throw new Error('请先确认上一次任务的进程已停止。');
   ensureWorkflowSlot(chat);
+  if (flow.supersededAt) throw new Error('工作流已保存新版，本次旧运行不能继续。请启动新版。');
   if (!groupWorkflows.resumableStatuses.has(flow.status)) throw new Error('这次运行当前无法继续。');
   if (typeof guidance!=='string'||guidance.length>16000) throw new Error('补充说明最多 16000 字。');
   if (flow.type==='goal') {
@@ -2235,6 +2251,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
         if(chat.workflow.status!=='paused') delete chat.workflow.stopAfterNode;
       }
       for(const flow of chat.workflowRuns||[]) {
+        if (flow.supersededAt) continue;
         const pending = flow.type!=='goal' && flow.pending && chat.messages.find(message=>message.kind==='assistant'&&message.workflowAttemptId===flow.pending);
         engineForWorkflow(flow).recover({...chat,workflow:flow});
         if ((pending?.workflowSubmitted && pending.status==='interrupted') || !allowBackup(flow,pending)) {

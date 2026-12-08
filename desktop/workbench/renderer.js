@@ -1771,9 +1771,9 @@ function openWorkflow(existing,{groupTarget,definition}={}){
       const moderatorRoleId=$('wf-moderator').value;
       if(existing){await invokeWorkflow('teams',existing.id,teams,moderatorRoleId);return;}
       if(groupTarget) {
-        await saveGroupWorkflow(groupTarget,definition?.id,{type:'teams',title:$('wf-title').value,
+        const saved=await saveGroupWorkflow(groupTarget,definition?.id,{type:'teams',title:$('wf-title').value,
           criteria:$('wf-criteria').value,limit:$('wf-limit').valueAsNumber,teams,moderatorRoleId,roleSessionMode:$('wf-reuse').value});
-        return;
+        return saved?undefined:false;
       }
       const result=await invokeWorkflow('create',{projectId:activeProject.id,goal:$('wf-goal').value,criteria:$('wf-criteria').value,limit:Number($('wf-limit').value),teams,moderatorRoleId,roleSessionMode:$('wf-reuse').value,startAt:readSchedule()});
       await openConversationResult(result);filter='workflow';renderSidebar();
@@ -1946,8 +1946,9 @@ function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,group
       }
       const value={type:'generated',projectId:activeProject.id,goal:goalInput.value,title:$('wf-plan-title').value,nodes:readNodes(),reworkLimit:$('wf-rework-limit').valueAsNumber,moderatorRoleId:$('wf-plan-moderator').value};
       if (!editing) value.roleSessionMode=$('wf-plan-reuse').value;
-      if (groupTarget) await saveGroupWorkflow(groupTarget,definition?.id,value);
-      else if (editing) await invokeWorkflow('generated-update',existing.id,value);
+      if (groupTarget) {
+        if(!await saveGroupWorkflow(groupTarget,definition?.id,value))return false;
+      } else if (editing) await invokeWorkflow('generated-update',existing.id,value);
       else {
         const result=await invokeWorkflow('create',{...value,startAt:readSchedule()});
         await openConversationResult(result);filter='workflow';renderSidebar();
@@ -2996,8 +2997,11 @@ let groupWorkflowEditor;
 const groupWorkflowSelection = new Map();
 
 async function saveGroupWorkflow(c,id,value,expectedRevision,creationProposalId) {
-  const draftArgs=creationProposalId?[undefined,creationProposalId]:expectedRevision===undefined?[]:[expectedRevision];
-  const saved=await invokeWorkflow('group-save',c.id,id,value,...draftArgs);
+  const current=state.chats.find(item=>item.id===c.id)||c;
+  const oldRuns=id?(current.workflowRuns||[]).filter(run=>run.definitionId===id&&['paused','needs_check','unavailable'].includes(run.status)):[];
+  if (oldRuns.some(run=>run.stopUnconfirmed)) throw new Error('请先确认旧版工作流进程已停止，再保存新版。');
+  if (oldRuns.length && !confirm('保存新版后，旧版运行将不能继续。原运行记录会保留，下次只能启动新版。仍要保存吗？')) return false;
+  const saved=await invokeWorkflow('group-save',c.id,id,value,expectedRevision??null,creationProposalId??null,oldRuns.map(run=>run.id));
   groupWorkflowSelection.set(c.id,saved.id);
   state=await api.snapshot();
   if (chat()?.id===c.id) {
@@ -3245,7 +3249,7 @@ function openWorkflowRecords(c,run) {
   view.syncRun=()=>{
     const fresh=latestRun()||run, busy=state.running[c.id];
     const currentJob=busy?.workflowRunId===run.id?busy:undefined;
-    const status=run.type==='goal'?goalRunStatus(fresh,busy):currentJob?.stopping?'正在停止…':
+    const status=fresh.supersededAt?'已被新版替代':run.type==='goal'?goalRunStatus(fresh,busy):currentJob?.stopping?'正在停止…':
       currentJob?.stopAfterNode&&fresh.status==='running'?waitingForNode:workflowStatuses[fresh.status];
     const subtitle=root.querySelector('[data-run-subtitle]');
     const nextSubtitle=[c.name,'运行记录',status].filter(Boolean).join(' · ');
@@ -3678,7 +3682,7 @@ function renderGoalRun(c, run, active) {
 function openWorkflowRunHistory(c) {
   const runs=(c.workflowRuns||[]).toReversed();
   const rows=runs.map(run=>{
-    const status=run.type==='goal'?goalRunStatus(run,state.running[c.id]):workflowStatuses[run.status];
+    const status=run.supersededAt?'已被新版替代':run.type==='goal'?goalRunStatus(run,state.running[c.id]):workflowStatuses[run.status];
     const at=run.createdAt??run.publishedAt;
     const detail=[Number.isFinite(at)?scheduleDateFormat.format(at):'',status||'状态未知'].filter(Boolean).join(' · ');
     return `<div class="queued-input">
@@ -3774,12 +3778,13 @@ function renderGroupWorkflows() {
   const runningJob=readOnly?state.running[c.id]:undefined;
   const step=run?.attempts?.at(-1);
   const path=step?.path?.map(node=>node.title+(node.round?' · 第 '+node.round+' 轮':'')).join(' / ');
-  const status=run?[runningJob?.stopping?'正在停止…':runningJob?.stopAfterNode?waitingForNode:labels[run.status],path,
+  const status=run?[run.supersededAt?'已被新版替代':runningJob?.stopping?'正在停止…':runningJob?.stopAfterNode?waitingForNode:labels[run.status],path,
     run.reason&&(workflowMessages.get(run.reason)||uiError(run.reason)),
     run.stopUnconfirmed?'进程停止尚未确认。请先检查任务输出和相关进程。':''].filter(Boolean).join('\n'):
     definition?'已保存，等待启动。':'填写节点和连线后保存，启动时再填写任务目标。';
   const proposalStatus=creationProposalId?'AI 创建稿 · 保存后可启动':expectedRevision?'AI 修改稿 · 保存后应用':status;
   $('group-workflow-state').textContent=[proposalStatus,
+    resumable?'保存新版后，这次旧运行将不能继续。':run?.supersededAt?'旧版运行记录已保留。请启动新版。':'',
     !reviewingProposal&&definition?.maxSteps?'编排最多 '+definition.maxSteps+' 步（自动替补另计）':'',workflowCacheText(run?.cacheUsage)].filter(Boolean).join('\n');
   $('group-workflow-title').disabled=readOnly||!isGraph;
   $('group-workflow-reuse-field').hidden=!isGraph;
@@ -3791,8 +3796,8 @@ function renderGroupWorkflows() {
   $('group-workflow-independent').hidden=!definition||definition.groupDelivery==='summary'||reviewingProposal;
   $('group-workflow-independent').disabled=readOnly;
   $('group-workflow-independent').onclick=()=>action(async()=>{
-    groupWorkflowEditor=undefined;
-    await saveGroupWorkflow(c,definition.id,{...definition,roleSessionMode:'run',groupDelivery:'summary'});
+    const saved=await saveGroupWorkflow(c,definition.id,{...definition,roleSessionMode:'run',groupDelivery:'summary'});
+    if(saved){groupWorkflowEditor=undefined;renderGroupWorkflows();}
   });
   $('group-workflow-template-save').hidden=!isGraph||reviewingProposal;
   $('group-workflow-save').disabled=readOnly;

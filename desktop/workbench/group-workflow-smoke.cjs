@@ -229,7 +229,6 @@ async function run({store,services,fixture,js,window}) {
   assert.match(publicText(a),/Source finalized/);
   const changed=structuredClone(bDefinition);
   changed.nodes[1].rounds=1;
-  await invoke('group-save',b.id,bDefinition.id,changed);
   blockInitialReceiver=false;
   await eventually(()=>js(`$('stop-running-workflow')?.textContent.includes('待确认')`));
   await js(`$('stop-running-workflow').click();$('workflow-record-guidance').value='Resume fixture guidance';$('dialog-form').requestSubmit()`);
@@ -254,8 +253,10 @@ async function run({store,services,fixture,js,window}) {
   assert.equal(editedHistorical.groupDelivery,undefined);
   assert.equal(editedHistorical.roleSessionMode,undefined);
 
+  await invoke('group-save',b.id,bDefinition.id,changed);
   await invoke('group-start',b.id,bDefinition.id);
   await eventually(()=>b.workflowRuns[1]?.publishedAt);
+  assert.equal(b.workflowRuns[1].nodes[1].rounds,1);
   assert.match(transfers.at(-1),/Source finalized/);
   const priorRecords=await invoke('group-records',b.id,runId);
   const resumedAnswer=priorRecords.records.find(record=>record.preview==='Resume fixture guidance');
@@ -429,6 +430,34 @@ async function run({store,services,fixture,js,window}) {
   await goalSmoke({store,services,fixture,js,window,invoke,open});
   await batchSmoke({store,services,fixture,js,invoke,open});
   await pauseAfterNodeSmoke({store,services,fixture,js,window,invoke,open});
+  const revisedChat=store.createChat({name:'Workflow revision fixture',projectId:fixture.project.id,roleIds:[role.id]});
+  const revision=await invoke('group-save',revisedChat.id,null,{title:'Revision fixture',structured:true,entry:'n1',
+    nodes:[roleNode('n1','Old step',[{label:'Finish',to:'complete'}])]});
+  const oldRun={...structuredClone(b.workflowRuns[0]),id:randomUUID(),definitionId:revision.id,title:revision.title,
+    nodes:structuredClone(revision.nodes),status:'paused',reason:'Fixture was paused',publishedAt:undefined};
+  revisedChat.workflowRuns=[oldRun];store.save();
+  const edit={...revision,title:'Updated fixture'};
+  await assert.rejects(invoke('group-save',revisedChat.id,revision.id,edit),/确认后保存/);
+  await open({id:revisedChat.id,projectId:revisedChat.projectId});
+  assert.equal(await js("!$('group-workflow-resume').hidden"),true);
+  await js(`(async()=>{const original=window.confirm;window.confirm=note=>{window.revisionWarning=note;return false;};
+    try{await saveGroupWorkflow(chat(),${JSON.stringify(revision.id)},${JSON.stringify(edit)});}finally{window.confirm=original;}})()`);
+  assert.match(await js('window.revisionWarning'),/旧版运行将不能继续/);
+  assert.equal(revisedChat.workflowRuns[0].status,'paused');
+  const originalSave=store.save.bind(store);
+  store.save=()=>{throw new Error('Fixture revision not persisted');};
+  try{await assert.rejects(invoke('group-save',revisedChat.id,revision.id,edit,null,null,[oldRun.id]),/Fixture revision not persisted/);}
+  finally{store.save=originalSave;}
+  assert.equal(revisedChat.workflowDefinitions[0].title,revision.title);
+  assert.equal(revisedChat.workflowRuns[0].status,'paused');
+  await js(`(async()=>{const original=window.confirm;window.confirm=()=>true;
+    try{await saveGroupWorkflow(chat(),${JSON.stringify(revision.id)},${JSON.stringify(edit)});}finally{window.confirm=original;}})()`);
+  assert.equal(await js("$('group-workflow-resume').hidden"),true);
+  assert.equal(await js("$('group-workflow-start').hidden"),false);
+  assert.equal(revisedChat.workflowRuns[0].status,'unresolved');
+  assert.deepEqual(revisedChat.workflowRuns[0].attempts,oldRun.attempts);
+  await assert.rejects(invoke('group-resume',revisedChat.id,oldRun.id),/旧运行不能继续/);
+  assert.equal(store.persisted().chats.find(item=>item.id===revisedChat.id).workflowRuns[0].status,'unresolved');
 }
 
 async function pauseAfterNodeSmoke({store,services,fixture,js,window,invoke,open}) {
