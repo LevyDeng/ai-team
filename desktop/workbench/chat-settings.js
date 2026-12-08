@@ -26,7 +26,9 @@
     return '';
   }
   // A threshold is a soft checkpoint, never the model's maximum context.
-  const supportsContextRollover = role => ['codex','claude'].includes(role?.engine);
+  const canSummarizeContext = role => ['codex','claude'].includes(role?.engine);
+  const supportsContextRollover = role => canSummarizeContext(role) ||
+    ['opencode','antigravity','cursor','kimi','codebuddy','workbuddy','custom-acp'].includes(role?.engine);
   const validContextRollover = value => value===0 || Number.isSafeInteger(value)&&value>=16000&&value<=2000000;
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
@@ -56,7 +58,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, supportsContextRollover, validContextRollover, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, canSummarizeContext, supportsContextRollover, validContextRollover, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

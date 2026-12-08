@@ -1573,9 +1573,9 @@ async function startSend(value,inputQueueId) {
           if(due){
             rollovers.add(roleId);
             const rotated=await nativeHandoff.rotate({chat,role,project,agents,store,signal:controller.signal,taskId:userMessage.id,
-              onPhase:()=>{job.phase='compact';emit();}});
+              onPhase:(_phase,_round,authorId)=>{job.phase='compact';job.roleId=authorId;emit();}});
             if(rotated)previousBinding=due;
-            job.phase='participant';emit();
+            job.phase='participant';job.roleId=roleId;emit();
           }
           const restoreUnsubmitted=()=>{
             if(previousBinding&&!chat.nativeSessions?.[roleId]?.lastSubmittedAt){

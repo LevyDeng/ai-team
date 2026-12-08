@@ -1,6 +1,6 @@
 const {historyFor}=require('./conversations.cjs');
 const moderator=require('./moderator.cjs');
-const {effectiveRole,supportsContextRollover,validContextRollover}=require('./chat-settings.js');
+const {effectiveRole,canSummarizeContext,supportsContextRollover,validContextRollover}=require('./chat-settings.js');
 const retryMs=15*60*1000;
 const own=(map,key)=>map&&Object.hasOwn(map,key)?map[key]:undefined;
 const scope=(chat,role)=>({moderatorRoleId:role.id,moderatorMemory:own(chat.nativeHandoffs,role.id)});
@@ -17,10 +17,22 @@ function due(chat,role,now=Date.now()){
   const threshold=role.contextRolloverTokens,record=own(chat.nativeSessions,role.id);
   if(!supportsContextRollover(role)||!validContextRollover(threshold)||!threshold||
     !record||!require('./native-sessions.cjs').validId(record.id)||record.confirmed!==true||record.restorable===false||record.status!=='ready'||
-    !Number.isSafeInteger(record.lastContextTokens)||record.lastContextTokens<threshold||!record.contextUpdatedAt||
+    !Number.isSafeInteger(record.lastContextTokens)||record.lastContextTokens<threshold||!record.contextUpdatedAt||record.contextUpdatedAt<(record.lastSubmittedAt||0)||
     record.rolloverAttemptedAt===record.contextUpdatedAt||record.rolloverRetryAfter>now||
     (own(chat.nativeHandoffs,role.id)?.at||0)+retryMs>now)return;
   return record;
+}
+function sharedModerator(chat,project,store){
+  if(chat.relayReplies===false||chat.moderatorCompression===false||
+    !chat.moderatorRoleId||!chat.roleIds.includes(chat.moderatorRoleId))return;
+  const host=store.get('roles',chat.moderatorRoleId);
+  if(host.enabled===false||!canSummarizeContext(host)||!project.directories.some(dir=>dir.locationId===host.locationId))return;
+  return effectiveRole(chat,host);
+}
+function summarizer(chat,role,project,store){
+  // Share one summary in relay-enabled groups. Never send independent
+  // history to another role or launch a vendor without isolated tools.
+  return sharedModerator(chat,project,store) ?? (canSummarizeContext(role)?role:undefined);
 }
 async function rotate({chat,role,project,agents,store,signal,taskId,onPhase}){
   const binding=due(chat,role);
@@ -42,16 +54,21 @@ async function rotate({chat,role,project,agents,store,signal,taskId,onPhase}){
   const prior=moderator.memory(best,source);
   const planScope={...scope(chat,role),moderatorMemory:prior&&{...prior,roleId:role.id}};
   let replacement=planScope.moderatorMemory;
-  const task=moderator.plan('compact',role,planScope,{force:true,retain,sourceMessages:source});
+  // Reuse short tails verbatim instead of paying for another minor refresh.
+  const task=(!prior||source.length-retain-prior.index-1>=4)
+    ? moderator.plan('compact',role,planScope,{force:true,retain,sourceMessages:source}) : null;
   if(!task&&!prior)return false;
+  const author=task?summarizer(chat,role,project,store):null;
+  if(task&&!author)return false;
   binding.rolloverAttemptedAt=binding.contextUpdatedAt;
   binding.rolloverRetryAfter=Date.now()+retryMs;
   store.save();
-  if(task){
+  if(task&&author){
     try{
-      const result=await moderator.coordinator({agents,store,chat,role:{...role,codexDesktopTools:false,workflowRouting:true},project,signal,taskId,onPhase,manualRefresh:true,
+      const result=await moderator.coordinator({agents,store,chat,role:{...author,codexDesktopTools:false,workflowRouting:true},project,signal,taskId,onPhase,manualRefresh:true,
         commitSummary(task,result){
-          if(!check())throw new Error('会话或设置已变更，保留原生会话。');
+          if(!check()||summarizer(chat,role,project,store)?.id!==author.id)
+            throw new Error('会话或设置已变更，保留原生会话。');
           moderator.commit(planScope,task,result,role.id,raw());
           replacement=planScope.moderatorMemory;
         }}).refreshSummary(task);
@@ -59,11 +76,16 @@ async function rotate({chat,role,project,agents,store,signal,taskId,onPhase}){
     }catch{ return false; }
   }
   if(!check()||!moderator.memory({...planScope,moderatorMemory:replacement},raw()))return false;
-  const previous=chat.nativeHandoffs;
+  const previous=chat.nativeHandoffs,previousGroup=chat.moderatorMemory;
   const {index,...saved}=replacement;
   chat.nativeHandoffs={...previous,[role.id]:{...saved,at:Date.now()}};
+  if(task&&sharedModerator(chat,project,store)?.id===author.id){
+    // The designated moderator summarized shared history: let the next role
+    // reuse it instead of paying for the same prefix again.
+    chat.moderatorMemory={...saved,roleId:author.id};
+  }
   delete chat.nativeSessions[role.id];
-  try{store.save();}catch(error){chat.nativeSessions[role.id]=binding;chat.nativeHandoffs=previous;throw error;}
+  try{store.save();}catch(error){chat.nativeSessions[role.id]=binding;chat.nativeHandoffs=previous;chat.moderatorMemory=previousGroup;throw error;}
   return true;
 }
 module.exports={apply,due,rotate};

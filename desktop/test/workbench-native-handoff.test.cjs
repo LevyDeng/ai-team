@@ -88,3 +88,46 @@ test('A current group summary can seed the replacement without paying for a seco
   assert.equal(chat.moderatorMemory,existing);
   assert.equal(chat.nativeHandoffs[role.id].sourceHash,existing.sourceHash);
 });
+
+test('OpenCode and reporting ACP roles use only an eligible group moderator for new shared summaries',async t=>{
+  for (const engine of ['opencode','codebuddy','custom-acp']){
+    const f=fixture(t,{relay:true}),{chat,store,role,peer,old}=f;
+    f.role=store.saveRole({...role,engine,provider:'native',...(engine==='custom-acp'?{executable:'node'}:{})});
+    const host=store.saveRole({...peer,engine:'claude',locationId:'local',provider:'native'});
+    // An appointed but unsupported host does not receive the transcript.
+    store.saveChat({...chat,moderatorRoleId:''});
+    assert.equal(await run(f,()=>assert.fail('Do not call an unselected role')),false);
+    assert.equal(chat.nativeSessions[role.id],old.record);
+    store.saveChat({...chat,moderatorRoleId:host.id});
+    chat.relayReplies=false;
+    assert.equal(await run(f,()=>assert.fail('Independent context cannot go to the host')),false);
+    chat.relayReplies=true;
+    let authorId;
+    const agents={emit(){},async run(_chat,author,_project,_signal,_summary,{moderatorTask:task}){
+      authorId=author.id;assert.equal(author.workflowRouting,true);
+      return store.message(chat.id,{kind:'assistant',moderatorTask:'compact',status:'complete',text:reply(task)});
+    }};
+    assert.equal(await handoff.rotate({...f,agents,signal:new AbortController().signal,taskId:'fixture'}),true);
+    assert.equal(authorId,host.id);
+    assert.equal(chat.nativeSessions[role.id],undefined);
+    assert.equal(chat.moderatorMemory.roleId,host.id);
+    assert.equal(chat.nativeHandoffs[role.id].sourceHash,chat.moderatorMemory.sourceHash);
+  }
+});
+
+test('A Codex role prefers the appointed moderator in a shared group, and the next role reuses that summary',async t=>{
+  const f=fixture(t,{relay:true}),{chat,store,role,peer}=f;
+  const host=store.saveRole({...peer,engine:'claude',locationId:'local',provider:'native'});
+  const next=store.saveRole({...store.state.roles[2],engine:'opencode',contextRolloverTokens:80000});
+  store.saveChat({...chat,roleIds:[role.id,host.id,next.id],moderatorRoleId:host.id});
+  chat.nativeSessions[next.id]={id:'next-fixture',confirmed:true,status:'ready',contextUpdatedAt:Date.now(),lastContextTokens:95000};
+  let count=0;
+  const agents={emit(){},async run(_chat,author,_project,_signal,_summary,{moderatorTask:task}){
+    count++;assert.equal(author.id,host.id);
+    return store.message(chat.id,{kind:'assistant',moderatorTask:'compact',status:'complete',text:reply(task)});
+  }};
+  const signal=new AbortController().signal;
+  assert.equal(await handoff.rotate({...f,agents,signal,taskId:'fixture'}),true);
+  assert.equal(await handoff.rotate({...f,role:next,agents,signal,taskId:'fixture'}),true);
+  assert.equal(count,1);
+});

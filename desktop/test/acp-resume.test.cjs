@@ -68,3 +68,23 @@ test('An unexpected restored ID is rejected before submitting any prompt',async(
   await assert.rejects(f.client.session('D:/fixture',{}, {id:'expected-session'}),error=>error.code==='NATIVE_SESSION_MISMATCH');
   assert.deepEqual(f.requests.map(r=>r.method),['session/resume']);assert.equal(f.client.sessionId,undefined);f.client.close();
 });
+
+test('ACP context readings require a live matching resumable session, not billing aggregates',async()=>{
+  const f=fixture({loadSession:true});
+  f.client.sessionId='exact-session';
+  const sample=(sessionId,used,size)=>f.client.notification({method:'session/update',
+    params:{sessionId,update:{sessionUpdate:'usage_update',used,size,cost:{amount:99,currency:'USD'}}}});
+  sample('exact-session',30000,100000);assert.equal(f.state.contextUsage,undefined);
+  f.client.contextPromptActive=true;
+  f.client.replaying=true;sample('exact-session',70000,100000);assert.equal(f.state.contextUsage,undefined);
+  f.client.replaying=false;
+  sample('other-session',90000,100000);sample('exact-session',100001,100000);
+  assert.equal(f.state.contextUsage,undefined);
+  sample('exact-session',75000,100000);
+  assert.deepEqual(f.state.contextUsage,{lastContextTokens:75000,contextKind:'acp_window',contextWindowTokens:100000});
+  sample('exact-session',0,100000);
+  assert.equal(f.state.contextUsage.lastContextTokens,0);
+  f.client.capabilities={};sample('exact-session',90000,100000);
+  assert.equal(f.state.contextUsage.lastContextTokens,0);
+  f.client.close();
+});

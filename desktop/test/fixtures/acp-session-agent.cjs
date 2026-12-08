@@ -11,6 +11,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   if(['session/resume','session/load'].includes(message.method)){if(!/^[a-f0-9-]{36}$/.test(params.sessionId)||!fs.existsSync(path.join(directory,params.sessionId+'.json')))return send({id:message.id,error:{code:-32002,message:'Unknown session'}});active=params.sessionId;return send({id:message.id,result:view()});}
   if(message.method==='session/set_config_option'){const value=data();value[params.configId]=params.value;save(value);return send({id:message.id,result:{configOptions:view().configOptions}});}
   if(message.method==='session/set_mode')return send({id:message.id,result:{}});
-  if(message.method==='session/prompt'){const value=data(),text=params.prompt.map(p=>p.text||'').join('\n');value.inputs.push(text);save(value);send({method:'session/update',params:{sessionId:active,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'SESSION_REUSE_FIXTURE_REPLY '+value.inputs.length+' '+value.model}}}});return send({id:message.id,result:{stopReason:'end_turn'}});}
+  if(message.method==='session/prompt'){const value=data(),text=params.prompt.map(p=>p.text||'').join('\n');value.inputs.push(text);save(value);
+    if(process.env.RELAY_NATIVE_SESSION_FIXTURE_REPORT_CONTEXT==='1'){
+      send({method:'session/update',params:{sessionId:'unrelated',update:{sessionUpdate:'usage_update',used:99000,size:100000}}});
+      send({method:'session/update',params:{sessionId:active,update:{sessionUpdate:'usage_update',used:70000,size:100000}}});
+    }
+    send({method:'session/update',params:{sessionId:active,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'SESSION_REUSE_FIXTURE_REPLY '+value.inputs.length+' '+value.model}}}});return send({id:message.id,result:{stopReason:'end_turn'}});}
   if(message.id!==undefined)send({id:message.id,error:{code:-32601,message:'Unsupported fixture request'}});
 });

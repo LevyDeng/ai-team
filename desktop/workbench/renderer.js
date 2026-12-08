@@ -1042,11 +1042,12 @@ function updateCacheTtlField(id, role, inheritedValue) {
       : family==='retention' ? '延长保鲜允许保留最长 24 小时，实际时长由平台决定。'
         : '当前模型的缓存保鲜时长由平台管理。';
 }
-function contextRolloverField(id,value,inherited) {
+function contextRolloverField(id,value,inherited,engine) {
   const label=inherited===undefined?'留空关闭':'留空跟随角色（'+(inherited?inherited+' tokens':'关闭')+'），填 0 则仅在本对话关闭';
+  const extra=engine&&window.deskChatSettings.canSummarizeContext({engine})?'':' 其他引擎需上报可验证水位；没有可复用摘要时，需启用 Codex 或 Claude 群聊主持人。';
   return '<label id="'+id+'-field">自动换会话阈值（tokens）<input id="'+id+
     '" type="number" min="0" max="2000000" step="1" value="'+esc(value??'')+
-    '" inputmode="numeric"><small class="hint">'+label+'。启用范围 16000 至 2000000。达到阈值后在下次发言前交接，可能额外调用一次模型；没有可靠水位或摘要失败时保留旧会话。</small></label>';
+    '" inputmode="numeric"><small class="hint">'+label+'。启用范围 16000 至 2000000。达到阈值后在下次发言前交接，可能额外调用一次模型；没有可靠水位或摘要失败时保留旧会话。'+extra+'</small></label>';
 }
 function nativeContextLevel(record) {
   if(!record?.id) return null;
@@ -1056,7 +1057,10 @@ function nativeContextLevel(record) {
   const label={ok:'轻快',warn:'偏重',high:'高耗预警'}[level];
   const amount=!observed?'':tokens>=1000000?(Math.round(tokens/100000)/10)+'M':tokens>=1000?Math.round(tokens/1000)+'k':String(tokens);
   const count=record.lastTurnRequests;
-  const detail=(observed?'最近一次模型请求输入：约 '+amount+'（'+label+'）':'未采集到单次请求输入量')+
+  const origin=record.contextKind==='acp_window'?'Agent 上报的上下文占用':'最近一次模型请求输入';
+  const windowHint=record.contextKind==='acp_window'&&Number.isSafeInteger(record.contextWindowTokens)
+    ? ' / '+Math.round(record.contextWindowTokens/1000)+'k' : '';
+  const detail=(observed?origin+'：约 '+amount+windowHint+'（'+label+'）':'未采集到上下文水位')+
     (Number.isSafeInteger(count)&&count>0?' · 有水位记录的一轮采集到 '+count+' 次请求':'')+
     (record.contextCompacted?' · 此会话已触发模型内置压缩':'');
   return {level,amount,detail};
@@ -1156,7 +1160,7 @@ function openChatRole(id) {
   }
   $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('chat-cache-ttl',selection.promptCacheTtl));
   if(window.deskChatSettings.supportsContextRollover(r))
-    $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('chat-context-rollover',selection.contextRolloverTokens,role(id)?.contextRolloverTokens||0));
+    $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('chat-context-rollover',selection.contextRolloverTokens,role(id)?.contextRolloverTokens||0,r.engine));
   const syncCacheTtl = () => {
     const base=role(id);
     updateCacheTtlField('chat-cache-ttl',{...r,model:chatModelPicker.value().trim()||base?.model},base?.promptCacheTtl||'');

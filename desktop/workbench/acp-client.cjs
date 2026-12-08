@@ -116,6 +116,13 @@ class AcpClient {
     if(message.method==='session/update') {
       if(this.replaying)return;
       const item=message.params?.update || {},kind=item.sessionUpdate;
+      if(kind==='usage_update'){
+        if(this.contextPromptActive && this.sessionId && message.params.sessionId===this.sessionId &&
+          (this.capabilities?.sessionCapabilities?.resume || this.capabilities?.loadSession) &&
+          tokenCount(item.used)&&tokenCount(item.size)&&item.size>0&&item.size>=item.used)
+          this.state.contextUsage={lastContextTokens:item.used,contextKind:'acp_window',contextWindowTokens:item.size};
+        return;
+      }
       if(kind==='agent_message_chunk' && item.content?.type==='text'){this.state.text+=item.content.text || '';terminal(this.state,item.content.text || '');}
       else if(kind==='agent_thought_chunk' && item.content?.type==='text'){this.state.thinking=((this.state.thinking || '')+(item.content.text || '')).slice(-65536);}
       else if(kind==='tool_call' || kind==='tool_call_update'){
@@ -404,7 +411,10 @@ class AcpClient {
     }
   }
   async promptTurn(text) {
-    const result=await this.call('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text}]},0);
+    this.contextPromptActive=true;
+    let result;
+    try{ result=await this.call('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text}]},0); }
+    finally{this.contextPromptActive=false;}
     const meta=result?._meta || {};
     if(meta['codebuddy.ai/errorMessage']||/^FAILED_/.test(meta['codebuddy.ai/outcome'] || '')){
       const raw=meta['codebuddy.ai/errorMessage'];let detail;try{detail=typeof raw==='string'?JSON.parse(raw):raw;}catch{}

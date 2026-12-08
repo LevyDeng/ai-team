@@ -394,7 +394,7 @@ class Agents {
           : providerUsage.length ? providerUsage : nativeRequests;
         // Measure before accounting can discard partial cache rows.
         contextMetrics = nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)
-          ? promptCache.latestContext(requests) : undefined;
+          ? (state.contextUsage ?? promptCache.latestContext(requests)) : undefined;
         const turnUsage = role.engine === 'codex' && nativeSession?.resumed
           ? promptCache.since(previousCodexTotal,state.cacheUsage) : state.cacheUsage;
         const sum = promptCache.total(requests);
