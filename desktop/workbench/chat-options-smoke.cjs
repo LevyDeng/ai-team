@@ -32,7 +32,7 @@ async function run({app, store, fixture, services, js, errors}) {
   await until(()=>js(`Boolean($('chat-effort').querySelector('[value="ultra"]'))`));
   assert.equal(await js(`Boolean($('quick-effort').querySelector('[value="ultra"]'))`),true);
   assert.equal(await js(`$('chat-codex-speed').value`),'');
-  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('chat-codex-speed').value='fast';$('chat-native-compact').value='120000';$('dialog-form').requestSubmit()`);
+  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('chat-codex-speed').value='fast';$('chat-native-compact').value='120';$('dialog-form').requestSubmit()`);
   await until(()=>chat.roleSettings[first.id].effort==='ultra');
   await until(()=>hasBadge(memberBadge));
   assert.equal(await hasBadge(otherChatBadge),false);
@@ -77,8 +77,10 @@ async function run({app, store, fixture, services, js, errors}) {
   await js(`showPage('roles');editRole(role(${JSON.stringify(first.id)}));`);
   await until(()=>js(`Boolean($('r-effort').querySelector('[value="ultra"]'))`));
   assert.equal(await js(`$('r-codex-speed-field').hidden`),false);
-  await js(`$('r-model').value='deep-fixture';$('r-effort').value='ultra';$('r-codex-speed').value='fast';$('r-native-compact').value='150000';$('role-form').requestSubmit()`);
+  await js(`$('r-model').value='deep-fixture';$('r-effort').value='ultra';$('r-codex-speed').value='fast';$('r-native-compact-preset').value='150';$('r-native-compact-preset').dispatchEvent(new Event('change'));$('role-form').requestSubmit()`);
   await until(()=>store.get('roles',first.id).codexSpeed==='fast');
+  assert.equal(store.get('roles',first.id).nativeCompactTokens,150000);
+  assert.equal(await js("$('r-native-compact').value"),'150');
   await until(()=>js(`role(${JSON.stringify(first.id)}).codexSpeed==='fast'`));
   await until(()=>hasBadge(roleBadge));
   assert.equal(await hasBadge('#avatar-picker .avatar-fast'),true);
@@ -173,10 +175,20 @@ async function run({app, store, fixture, services, js, errors}) {
   const agyChat=store.createChat({projectId:fixture.project.id,roleIds:[agy.id]});
   await js(`(async()=>{state=await api.snapshot();chatId=${JSON.stringify(agyChat.id)};activateChat();openChatRole(${JSON.stringify(agy.id)});})()`);
   assert.equal(await js("$('chat-native-compact-field').hidden"),false);
-  assert.match(await js("$('chat-native-compact-hint').textContent"),/150000.*1\.5\.15/u);
-  await js("$('chat-native-compact').value='180000';$('dialog-form').requestSubmit()");
-  try{await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===180000);}
+  assert.match(await js("$('chat-native-compact-hint').textContent"),/150k.*1\.5\.15/u);
+  assert.deepEqual(await js("Array.from($('chat-native-compact-preset').options).slice(1).map(option=>option.textContent)"),
+    ['100k','150k','200k','250k','300k','350k','400k','450k','500k']);
+  await js("$('chat-native-compact').value='180.125';$('dialog-form').requestSubmit()");
+  try{await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===180125);}
   catch(error){throw new Error('Antigravity settings save did not complete: '+await js("JSON.stringify({toast:$('toast').textContent,valid:$('dialog-form').checkValidity(),open:$('dialog').open,invalid:[...$('dialog-form').querySelectorAll(':invalid')].map(e=>e.id)})"),{cause:error});}
+  await until(()=>js("!$('dialog').open"));
+  await js(`openChatRole(${JSON.stringify(agy.id)});`);
+  assert.equal(await js("$('chat-native-compact').value"),'180.125');
+  await js("$('chat-native-compact').value='0';$('dialog-form').requestSubmit()");
+  await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===0);
+  await until(()=>js("!$('dialog').open"));
+  await js(`openChatRole(${JSON.stringify(agy.id)});$('chat-native-compact').value='';$('dialog-form').requestSubmit();`);
+  await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===undefined);
   assert.deepEqual(errors,[]);
   app.exit(0);
 }

@@ -623,6 +623,8 @@ body.tools-wide #workflow-tools .graph-inspector { border-top:0;border-left:1px 
 .path-reference-candidate span { overflow-wrap:anywhere; }
 .path-reference-candidate small { display:block; }
 
+.native-compact-field { display:grid;gap:6px; }
+.native-compact-inputs { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px; }
 #participants .has-context-ring { position:relative; }
 #participants .has-context-ring::before {
   content:"";position:absolute;inset:-3px;border-radius:50%;pointer-events:none;

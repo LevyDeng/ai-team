@@ -1043,21 +1043,37 @@ function updateCacheTtlField(id, role, inheritedValue) {
         : '当前模型的缓存保鲜时长由平台管理。';
 }
 function nativeCompactionField(id,value) {
-  return '<label id="'+id+'-field" hidden><span id="'+id+'-label"></span>'+
-    '<input id="'+id+'" type="number" min="0" max="2000000" step="1" value="'+esc(value??'')+
-    '" inputmode="numeric"><small class="hint" id="'+id+'-hint"></small></label>';
+  const presets=Array.from({length:9},(_,i)=>100+i*50);
+  return '<div id="'+id+'-field" class="native-compact-field" hidden>'+
+    '<label for="'+id+'" id="'+id+'-label"></label>'+
+    '<div class="native-compact-inputs"><input id="'+id+'" type="number" min="0" max="2000" step="0.001" value="'+esc(value == null || value==='' ? '' : value/1000)+
+    '" inputmode="decimal" aria-describedby="'+id+'-hint" placeholder="例如 150">'+
+    '<select id="'+id+'-preset" aria-label="压缩设置快捷值"><option value="">快捷选值</option>'+
+    presets.map(n=>'<option value="'+n+'">'+n+'k</option>').join('')+
+    '</select></div><small class="hint" id="'+id+'-hint"></small></div>';
+}
+function readNativeCompactionField(id, blank=0) {
+  const field=$(id);
+  if (field.value==='') return blank;
+  return Math.round(field.valueAsNumber*1000);
 }
 function updateNativeCompactionField(id,role,inherited){
   const range=window.deskChatSettings.nativeCompactionRange(role);
   $(id+'-field').hidden=!range;
   if(!range)return;
   const engine=role.engine,buffer=engine==='opencode';
-  $(id+'-label').textContent=buffer?'CLI 原生压缩预留（tokens）':engine==='claude'?'CLI 原生压缩窗口（tokens）':'CLI 原生压缩阈值（tokens）';
+  $(id+'-label').textContent=buffer?'CLI 原生压缩预留（k）':engine==='claude'?'CLI 原生压缩窗口（k）':'CLI 原生压缩阈值（k）';
+  const preset=$(id+'-preset');
+  preset.value='';
+  preset.onchange=()=>{
+    if (preset.value) $(id).value=preset.value;
+    preset.value='';
+  };
   const meaning=buffer?'预留越大，OpenCode 越早在原会话中压缩。'
     : engine==='antigravity'?'需 Antigravity CLI 1.5.15 或更新版本及支持该设置的模型。压缩不更换会话。'
     : '由 CLI 在原会话内执行压缩，不更换会话。';
-  $(id+'-hint').textContent=(inherited===undefined?'留空使用 CLI 默认':'留空跟随角色（'+(inherited?inherited+' tokens':'CLI 默认')+'）')+
-    '；填 0 用 CLI 默认。可设置 '+range[0]+' 至 '+range[1]+'。'+meaning;
+  $(id+'-hint').textContent=(inherited===undefined?'留空使用 CLI 默认':'留空跟随角色（'+(inherited?inherited/1000+'k':'CLI 默认')+'）')+
+    '；填 0 用 CLI 默认。可手动输入 '+range[0]/1000+'k 至 '+range[1]/1000+'k（1k = 1,000 tokens）。'+meaning;
 }
 function nativeContextMeter(record, profile) {
   if(!record?.id) return null;
@@ -1155,7 +1171,7 @@ function openChatRole(id) {
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
     const compact=$('chat-native-compact');
-    await api['chat-role-settings'](c.id, id, {model,effort,...(compact&&!$('chat-native-compact-field').hidden&&{nativeCompactTokens:compact.value===''?'':Number(compact.value)}),...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
+    await api['chat-role-settings'](c.id, id, {model,effort,...(compact&&!$('chat-native-compact-field').hidden&&{nativeCompactTokens:readNativeCompactionField('chat-native-compact','')}),...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
       ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...readRole()});
     quickSettings(); toast('已保存本对话的角色设置');
   });
@@ -2525,7 +2541,7 @@ function editRole(r) {
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
     const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
       ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}),
-      ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:Number($('r-native-compact').value)}) });
+      ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:readNativeCompactionField('r-native-compact')}) });
     $('r-slack-token').value='';
     savedRoleId = next.id;
     roleId = next.id;
