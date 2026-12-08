@@ -100,4 +100,42 @@ function codexUsageReader(root, existingId, createdAt) {
     return requests;
   };
 }
-module.exports={NativeHistory,displayEvent,eventKey,codexUsageReader};
+// Read the latest single-request context size and context window from the tail of a Codex rollout file.
+async function codexLastContext(root, sessionId, createdAt) {
+  if (!root || !sessionId) return;
+  const files = candidates(root, 'codex', sessionId, '', createdAt, true);
+  if (files.length !== 1) return;
+  const file = files[0];
+  const stat = await fs.promises.stat(file);
+  if (!stat.size) return;
+  const tailBytes = Math.min(stat.size, 512 * 1024);
+  const start = stat.size - tailBytes;
+  const handle = await fs.promises.open(file, 'r');
+  let text;
+  try {
+    const buffer = Buffer.alloc(tailBytes);
+    const { bytesRead } = await handle.read(buffer, 0, tailBytes, start);
+    text = buffer.subarray(0, bytesRead).toString('utf8');
+  } finally {
+    await handle.close();
+  }
+  const lines = text.split('\n');
+  if (start > 0) lines.shift();
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index];
+    if (!line || !line.includes('"token_count"')) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const event = row?.payload;
+    if (row.type !== 'event_msg' || event?.type !== 'token_count') continue;
+    const info = event.info;
+    const inputTokens = info?.last_token_usage?.input_tokens;
+    if (!Number.isSafeInteger(inputTokens) || inputTokens <= 0) continue;
+    const windowSize = info?.model_context_window;
+    return {
+      inputTokens,
+      ...(Number.isSafeInteger(windowSize) && windowSize > 0 ? { modelContextWindow: windowSize } : {}),
+    };
+  }
+}
+module.exports={NativeHistory,displayEvent,eventKey,codexUsageReader,codexLastContext};

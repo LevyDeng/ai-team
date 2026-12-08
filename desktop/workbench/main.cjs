@@ -292,7 +292,29 @@ handle('snapshot', snapshot);
 handle('project-select', id => store.selectProject(id));
 handle('project-order', (order, direction) => store.sortProjects(order, direction));
 handle('project-search', (id, query) => store.searchProject(id, query));
-handle('chat-messages', (id, cursor) => store.messagePage(id, cursor));
+const checkedCodexContext = new WeakMap();
+async function restoreChatCodexContext(chat) {
+  const {codexLastContext}=require('./native-history.cjs');
+  let changed=false;
+  await Promise.all(chat.roleIds.map(async id=>{
+    const record=chat.nativeSessions?.[id], sessionId=record?.id;
+    const role=store.state.roles.find(item=>item.id===id);
+    if (!sessionId || record.confirmed!==true || record.engine!=='codex' || record.lastContextTokens>0 ||
+        checkedCodexContext.get(record)===sessionId || role?.engine!=='codex' || role.provider!=='native' || role.locationId!=='local') return;
+    checkedCodexContext.set(record,sessionId);
+    const root=usesDesktopLogin(role)?agents.desktopHome():path.join(data,'profiles',id,'codex');
+    const sample=await codexLastContext(root,sessionId,record.createdAt).catch(()=>undefined);
+    if (!sample || chat.nativeSessions?.[id]!==record || record.id!==sessionId || record.lastContextTokens>0) return;
+    record.lastContextTokens=sample.inputTokens;
+    changed=true;
+  }));
+  if(changed){store.scheduleSave();emit();}
+}
+handle('chat-messages', (id, cursor) => {
+  const page=store.messagePage(id,cursor);
+  if(!cursor)void restoreChatCodexContext(store.get('chats',id)).catch(()=>{});
+  return page;
+});
 handle('chat-search', (id, query, offset) => store.searchMessages(id, query, offset));
 handle('other-chats-search', (id, query, offset) => store.searchOtherChats(id, query, offset));
 handle('message-details', (id, messageId, field) => {

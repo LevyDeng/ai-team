@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
 const {findExecutable,cleanEnv}=require('../workbench/agents.cjs');
 const {startBridge}=require('../workbench/api/bridge.cjs');
-const {NativeHistory,displayEvent,codexUsageReader}=require('../workbench/native-history.cjs');
+const {NativeHistory,displayEvent,codexUsageReader,codexLastContext}=require('../workbench/native-history.cjs');
 test('Installed Codex writes an owned native transcript that the bubble synchronizer can read without desktop credentials',{timeout:50000},async t=>{
   let executable;try{executable=findExecutable({engine:'codex'});}catch{t.skip('No native Codex installed.');return;}
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'relay-owned-rollout-'));t.after(()=>{try{fs.rmSync(directory,{recursive:true,force:true,maxRetries:8,retryDelay:100});}catch{}});
@@ -46,4 +46,8 @@ test('Native usage reader finds an exact older rollout and reads only new per-re
   fs.appendFileSync(file,event('task_started')+usage(71000,70000)+usage(236000,165000)+usage(236000,165000));
   assert.deepEqual((await read(id)).map(request=>request.inputTokens),[70000,165000]);
   assert.deepEqual(await read('another-session'),[]);
+  fs.appendFileSync(file,event('token_count',{info:{total_token_usage:{input_tokens:900000},
+    last_token_usage:{input_tokens:113180},model_context_window:475000}}));
+  assert.deepEqual(await codexLastContext(home,id,date.getTime()),{inputTokens:113180,modelContextWindow:475000});
+  assert.equal(await codexLastContext(home,'another-session',date.getTime()),undefined);
 });

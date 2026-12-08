@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path');
 const { argumentsFor } = require('./agents.cjs');
 
 async function run({app, store, fixture, services, js, errors}) {
@@ -192,6 +193,21 @@ async function run({app, store, fixture, services, js, errors}) {
   assert.match(await js("$('chat-native-compact-hint').textContent"),/0.*150k/u);
   await js("$('chat-native-compact').value='';$('dialog-form').requestSubmit()");
   await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===undefined);
+  const oldRole=store.saveRole({...first,id:undefined,name:'Older Codex fixture',codexLoginSource:'isolated',nativeCompactTokens:250000});
+  const oldChat=store.createChat({projectId:fixture.project.id,roleIds:[oldRole.id],name:'Older context fixture'});
+  const sessionId='historical-fixture-session', date=new Date();
+  oldChat.nativeSessions={[oldRole.id]:{id:sessionId,engine:'codex',confirmed:true,createdAt:date.getTime()}};
+  const folder=path.join(store.directory,'profiles',oldRole.id,'codex','sessions',
+    String(date.getFullYear()),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0'));
+  fs.mkdirSync(folder,{recursive:true});
+  fs.writeFileSync(path.join(folder,'rollout-fixture-'+sessionId+'.jsonl'),[
+    {type:'session_meta',payload:{id:sessionId}},
+    {type:'event_msg',payload:{type:'token_count',info:{last_token_usage:{input_tokens:150000}}}},
+  ].map(item=>JSON.stringify(item)).join('\n')+'\n');
+  await js(`(async()=>{state=await api.snapshot();chatId=${JSON.stringify(oldChat.id)};activateChat();await api['chat-messages'](chatId);})()`);
+  const restoredRing=`#participants [data-chat-role="${oldRole.id}"].has-context-ring`;
+  await until(()=>hasBadge(restoredRing));
+  assert.equal(await js(`document.querySelector(${JSON.stringify(restoredRing)}).style.getPropertyValue('--context-fill')`),'60%');
   assert.deepEqual(errors,[]);
   app.exit(0);
 }

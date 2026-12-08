@@ -383,6 +383,7 @@ class Agents {
     const providerTokens = [];
     const nativeRequests = [];
     let contextMetrics;
+    let codexContext;
     const publish = (force = false) => {
       const complete = message.status === 'complete';
       const view = discussion.project(state.text, context.discussion, complete);
@@ -400,7 +401,8 @@ class Agents {
           : providerUsage.length ? providerUsage : nativeRequests;
         // Measure before accounting can discard partial cache rows.
         contextMetrics = nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)
-          ? (state.contextUsage ?? promptCache.latestContext(requests)) : undefined;
+          ? (state.contextUsage ?? (codexContext ? {lastContextTokens:codexContext.inputTokens,
+              ...(requests.length>0 && {lastTurnRequests:requests.length})} : promptCache.latestContext(requests))) : undefined;
         const turnUsage = role.engine === 'codex' && nativeSession?.resumed
           ? promptCache.since(previousCodexTotal,state.cacheUsage) : state.cacheUsage;
         const sum = promptCache.total(requests);
@@ -570,6 +572,11 @@ class Agents {
             if (readUsage && state.nativeSessionId) {
               const entries = await readUsage(state.nativeSessionId).catch(()=>[]);
               for (const entry of entries) nativeRequests.push(entry);
+            }
+            if (role.engine === 'codex' && role.provider === 'native' && state.nativeSessionId && nativeSession) {
+              codexContext = await require('./native-history.cjs').codexLastContext(
+                prepared.env.CODEX_HOME, state.nativeSessionId, nativeSession.record.createdAt
+              ).catch(() => undefined);
             }
           }
           if(state.error)throw new Error(state.error);
