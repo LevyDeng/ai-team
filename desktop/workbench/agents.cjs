@@ -211,7 +211,7 @@ class Agents {
     if (shared && !String(role.model || '').trim()) { const error = new Error('Choose a model for this role or chat before reusing desktop Codex login. Its desktop default is not used.'); error.code = 'CODEX_MODEL_REQUIRED'; throw error; }
     if (this.network) env = await this.network.environmentFor(role, env);
     Object.assign(env,promptCache.claudeCacheEnv(role));
-    if(role.engine==='claude')nativeCompaction.environment(role,env);
+    if(['claude','antigravity'].includes(role.engine))nativeCompaction.environment(role,env);
     if (!shared) fs.mkdirSync(env.CODEX_HOME, { recursive: true }); fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
     if (role.engine === 'codex' && role.provider === 'native') await requireCodexLogin(executable, env, { authArgs: shared ? [] : fileAuthArgs, desktop: shared });
     const nativeArgs = shared || role.engine === 'codex' && role.workflowRouting

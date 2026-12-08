@@ -159,6 +159,14 @@ async function run({app, store, fixture, services, js, errors}) {
   assert.equal(await js(`$('input').value`),'@'+guest.name+' Keep this draft');
   assert.equal(group.messages.length,2);
   await assert.rejects(js(`api.send({chatId,text:'Blocked guest',roleIds:[${JSON.stringify(guest.id)}]})`),/当前无法在此群聊发言/);
+  const agy=store.saveRole({...first,id:undefined,engine:'antigravity',provider:'native',name:'Antigravity compact fixture',effort:'',nativeCompactTokens:150000});
+  const agyChat=store.createChat({projectId:fixture.project.id,roleIds:[agy.id]});
+  await js(`(async()=>{state=await api.snapshot();chatId=${JSON.stringify(agyChat.id)};activateChat();openChatRole(${JSON.stringify(agy.id)});})()`);
+  assert.equal(await js("$('chat-native-compact-field').hidden"),false);
+  assert.match(await js("$('chat-native-compact-hint').textContent"),/150000.*1\.5\.15/u);
+  await js("$('chat-native-compact').value='180000';$('dialog-form').requestSubmit()");
+  try{await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===180000);}
+  catch(error){throw new Error('Antigravity settings save did not complete: '+await js("JSON.stringify({toast:$('toast').textContent,valid:$('dialog-form').checkValidity(),open:$('dialog').open,invalid:[...$('dialog-form').querySelectorAll(':invalid')].map(e=>e.id)})"),{cause:error});}
   assert.deepEqual(errors,[]);
   app.exit(0);
 }

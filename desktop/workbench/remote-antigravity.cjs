@@ -4,6 +4,7 @@ const { AcpClient } = require('./acp-client.cjs');
 const { environment } = require('./proxy.cjs');
 const { openRemoteCommand, waitForRemoteExit, waitForRemotePreparation } = require('./remote-exit.cjs');
 const { args, supportsRemote } = require('./vendor-agents.cjs');
+const { nativeCompactionTokens } = require('./chat-settings.js');
 
 const proxyNames = 'HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy';
 const accountVariables = ['AGY_ADC_AUTH', 'GOOGLE_APPLICATION_CREDENTIALS', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'];
@@ -96,7 +97,7 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
   signal.addEventListener('abort', abort, { once: true });
   try {
     stream.write(JSON.stringify({ acp: true, engine: 'antigravity', cwd, jobId, proxy,
-      command: [remote.executable, ...args(role)] }) + '\n');
+      nativeCompactTokens: role.moderatorTask ? 0 : nativeCompactionTokens(role), command: [remote.executable, ...args(role)] }) + '\n');
     if (signal.aborted) cancel();
   } catch (error) {
     signal.removeEventListener('abort', abort);

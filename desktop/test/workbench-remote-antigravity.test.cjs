@@ -110,11 +110,14 @@ test('Remote Antigravity uses the VPS catalog and project directory and resumes 
   const first = await agents.run(chat.id, role, project, signal);
   assert.equal(first.status, 'complete', first.note);
   assert.equal(first.text, 'Remote reply');
+  store.saveChatRole(chat.id, role.id, { model: '', effort: '', nativeCompactTokens: 150000 });
   store.message(chat.id, { kind: 'user', text: 'Continue.', status: 'accepted' });
-  const second = await agents.run(chat.id, role, project, signal);
+  const second = await agents.run(chat.id, require('../workbench/chat-settings.js').effectiveRole(chat, role), project, signal);
   assert.equal(second.status, 'complete', second.note);
   assert.equal(second.agentSessionId, first.agentSessionId);
   assert.deepEqual(starts.slice(1).map(start => start.cwd), ['/home/fixture/project', '/home/fixture/project']);
+  assert.deepEqual(starts.slice(1).map(start => start.nativeCompactTokens), [0, 150000]);
+  assert(starts.at(-1).command.includes('acp'));
   assert.equal(sessions.at(-1).method, 'session/resume');
   assert.equal(sessions.at(-1).params.sessionId, first.agentSessionId);
 });

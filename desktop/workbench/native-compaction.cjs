@@ -19,6 +19,7 @@ function openCodeConfig(previous, tokens, mcp){
 function environment(role,env,mcp){
   const tokens=role.moderatorTask?0:nativeCompactionTokens(role);
   if(role.engine==='claude'&&tokens)env.CLAUDE_CODE_AUTO_COMPACT_WINDOW=String(tokens);
+  if(role.engine==='antigravity'&&tokens)env.AGY_CLI_AUTO_COMPACT_OVERRIDE=String(tokens);
   if(role.engine==='opencode'&&(tokens||mcp)){
     env.OPENCODE_CONFIG_CONTENT=openCodeConfig(tokens?env.OPENCODE_CONFIG_CONTENT:undefined,tokens,mcp);
   }

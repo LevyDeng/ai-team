@@ -122,6 +122,8 @@ def main():
         compact = 0
     if request['engine'] == 'claude' and compact >= 100000:
         env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = str(compact)
+    if acp and request['engine'] == 'antigravity' and compact >= 16000:
+        env['AGY_CLI_AUTO_COMPACT_OVERRIDE'] = str(compact)
     mcp = {}
     for index, target in enumerate(request.get('mcpTargets', [])):
         name = 'location_' + str(index)

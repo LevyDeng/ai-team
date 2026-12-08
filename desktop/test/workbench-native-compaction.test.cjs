@@ -58,3 +58,16 @@ test('The Claude CLI launch builder actually receives the per-role auto-compact 
   const moderator=await agents.prepareLocal({...role,moderatorTask:true},dir,store.state.projects[0]);
   assert.equal(moderator.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,undefined);
 });
+
+test('Antigravity passes the documented threshold to its local ACP process only for regular turns',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-agy-native-compact-'));
+  const store=new Store(dir,dir);t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const role=store.saveRole({...store.state.roles[0],engine:'antigravity',executable:process.execPath,
+    provider:'native',nativeCompactTokens:150000,allowLocationTools:false});
+  const project=store.state.projects[0],agents=new Agents(store,{get:()=>''},{},()=>{});
+  t.after(()=>agents.close());
+  assert.equal((await agents.prepareLocal(role,dir,project)).env.AGY_CLI_AUTO_COMPACT_OVERRIDE,'150000');
+  assert.equal((await agents.prepareLocal({...role,nativeCompactTokens:0},dir,project)).env.AGY_CLI_AUTO_COMPACT_OVERRIDE,undefined);
+  assert.equal((await agents.prepareLocal({...role,moderatorTask:true},dir,project)).env.AGY_CLI_AUTO_COMPACT_OVERRIDE,undefined);
+  assert.deepEqual(argumentsFor(role),['acp','--process-per-session']);
+});

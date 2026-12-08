@@ -27,7 +27,7 @@
   }
   function nativeCompactionRange(role) {
     if(!role||(role.provider||'native')!=='native')return null;
-    if(role.engine==='codex')return [16000,2000000];
+    if(['codex','antigravity'].includes(role.engine))return [16000,2000000];
     if(role.engine==='claude')return [100000,2000000];
     if(role.engine==='opencode')return [1000,2000000];
     return null;

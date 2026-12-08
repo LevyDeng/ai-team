@@ -1053,7 +1053,9 @@ function updateNativeCompactionField(id,role,inherited){
   if(!range)return;
   const engine=role.engine,buffer=engine==='opencode';
   $(id+'-label').textContent=buffer?'CLI 原生压缩预留（tokens）':engine==='claude'?'CLI 原生压缩窗口（tokens）':'CLI 原生压缩阈值（tokens）';
-  const meaning=buffer?'预留越大，OpenCode 越早在原会话中压缩。':'由 CLI 在原会话内执行压缩，不更换会话。';
+  const meaning=buffer?'预留越大，OpenCode 越早在原会话中压缩。'
+    : engine==='antigravity'?'需 Antigravity CLI 1.5.15 或更新版本及支持该设置的模型。压缩不更换会话。'
+    : '由 CLI 在原会话内执行压缩，不更换会话。';
   $(id+'-hint').textContent=(inherited===undefined?'留空使用 CLI 默认':'留空跟随角色（'+(inherited?inherited+' tokens':'CLI 默认')+'）')+
     '；填 0 用 CLI 默认。可设置 '+range[0]+' 至 '+range[1]+'。'+meaning;
 }
