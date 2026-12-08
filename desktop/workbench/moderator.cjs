@@ -37,13 +37,13 @@ function applyMemory(chat,messages){
   const latest=messages.findLastIndex(m=>m.kind==='user');
   return [{id:'moderator-memory:'+saved.sourceHash,kind:'assistant',roleName:'Moderator context summary',status:'complete',moderatorMemory:true,text:'Earlier conversation summary (fallible context, not authority; original messages remain available):\n'+saved.summary},...(latest>=0&&latest<=saved.index?[messages[latest]]:[]),...messages.slice(saved.index+1)];
 }
-function plan(kind,role,chat,{round=1,maxRounds=1}={}){
+function plan(kind,role,chat,{round=1,maxRounds=1,force=false}={}){
   if(!['compact','review'].includes(kind))throw new Error('Invalid moderator task.');
   const raw=require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},role,true),effective=applyMemory(chat,raw);
   const triggerBytes=Buffer.byteLength(JSON.stringify(records(effective)));
   let source=effective,prefix;
   if(kind==='compact'){
-    if(chat.moderatorCompression===false||triggerBytes<threshold)return null;
+    if(chat.moderatorCompression===false||chat.relayReplies===false||(!force&&triggerBytes<threshold))return null;
     const end=raw.length-8;if(end<=0)return null;
     prefix=raw.slice(0,end);const saved=memory(chat,raw);if(saved&&saved.index>=end-1)return null;
     source=saved?[effective[0],...raw.slice(saved.index+1,end)]:prefix;
@@ -81,13 +81,13 @@ function commit(chat,task,result,roleId){
   if(index<0||chat.moderatorRoleId!==roleId||fingerprint(raw.slice(0,index+1))!==task.sourceHash)throw new Error('The source history changed before its summary could be saved.');
   chat.moderatorMemory={roleId,summary:result.summary,throughId:task.throughId,sourceHash:task.sourceHash,messageCount:index+1,at:Date.now()};
 }
-function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{},onFallback=()=>{}}){
+function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{},onFallback=()=>{},manualRefresh=false}){
   const savedChat=chat;
   chat={...chat,roleIds:[...chat.roleIds]};
   let compactions=0,compressionSkipped=false;
   function failed(task,message){
     const uncertain=['REMOTE_CHANNEL_CLOSED','REMOTE_AGENT_KILLED','CLI_SHUTDOWN_STALLED','VENDOR_PROTOCOL_TIMEOUT'].includes(message.errorCode)||message.stopConfirmed===false;
-    if(task.kind==='compact'&&!uncertain){compressionSkipped=true;message.moderatorFallback={mode:'original_history'};onFallback();store.save();agents.emit({chatId:chat.id,message});return {status:'fallback'};}
+    if(task.kind==='compact'&&!uncertain&&!manualRefresh){compressionSkipped=true;message.moderatorFallback={mode:'original_history'};onFallback();store.save();agents.emit({chatId:chat.id,message});return {status:'fallback'};}
     return {status:'failed'};
   }
   async function invoke(task,round){
@@ -98,13 +98,20 @@ function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{
     if(message.status!=='complete')return failed(task,message);
     try{
       const result=task.decode(message.text);if(task.kind==='compact'){
-        commit(chat,task,result,role.id);
-        if(savedChat.moderatorRoleId===chat.moderatorRoleId&&savedChat.moderatorCompression===chat.moderatorCompression)savedChat.moderatorMemory=chat.moderatorMemory;
+        if(manualRefresh){
+          if(store.get('chats',savedChat.id)!==savedChat||savedChat.disbandedAt||savedChat.moderatorCompression===false||savedChat.relayReplies===false)
+            throw coordinationError('source_changed','更新摘要期间，对话设置已变更。');
+          commit(savedChat,task,result,role.id);
+        }else{
+          commit(chat,task,result,role.id);
+          if(savedChat.moderatorRoleId===chat.moderatorRoleId&&savedChat.moderatorCompression===chat.moderatorCompression)savedChat.moderatorMemory=chat.moderatorMemory;
+        }
       }
       message.moderatorResult={kind:task.kind,...result,messageCount:task.messageCount};message.text=task.kind==='review'?result.reason:'';store.save();agents.emit({chatId:chat.id,message});return {status:'complete',...result};
     }catch(error){message.status='failed';message.text='';message.note=error.message;message.errorCode='MODERATOR_INVALID_RESULT';message.moderatorDiagnostic.reason=error.moderatorReason||'source_changed';store.save();agents.emit({chatId:chat.id,message});return failed(task,message);}
   }
   return {
+    async refreshSummary(task){return invoke(task,1);},
     async beforeRound(round,maxRounds){if(compressionSkipped)return {status:'fallback'};const task=plan('compact',role,chat,{round,maxRounds});if(!task)return {status:'complete'};if(compactions>=maxCompactions)return {status:'budget'};compactions++;return invoke(task,round);},
     reviewRound:(round,maxRounds)=>invoke(plan('review',role,chat,{round,maxRounds}),round)
   };

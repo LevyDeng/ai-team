@@ -622,3 +622,12 @@ body.tools-wide #workflow-tools .graph-inspector { border-top:0;border-left:1px 
 #dialog label.path-reference-candidate { display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px;padding:8px;margin:4px 0;border-radius:8px;background:var(--surface); }
 .path-reference-candidate span { overflow-wrap:anywhere; }
 .path-reference-candidate small { display:block; }
+
+#participants .avatar.has-context { position:relative;overflow:visible; }
+.avatar-context { position:absolute;right:-2px;bottom:-2px;min-width:8px;height:8px;border-radius:8px;box-shadow:0 0 0 1.5px var(--canvas);pointer-events:none; }
+.avatar-context.is-ok { background:#3ea76b; }
+.avatar-context.is-warn,.avatar-context.is-high { height:auto;line-height:12px;padding:0 3px;font-size:9px;font-weight:700; }
+.avatar-context.is-warn { color:#422b00;background:#ffcf62; }
+.avatar-context.is-high { color:#fff;background:#b53645; }
+.native-session-actions { display:flex;flex-wrap:wrap;gap:6px; }
+.native-context-warning { color:var(--text);font-weight:600; }

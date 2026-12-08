@@ -29,3 +29,21 @@ test('Installed Codex writes an owned native transcript that the bubble synchron
   assert.equal(usage.input_tokens,9600);
   assert.deepEqual(cache.since(initial[0],cache.usage('codex',usage)),initial[0]);
 });
+
+test('Native usage reader finds an exact older rollout and reads only new per-request entries',async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'relay-old-rollout-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const date=new Date(2024,1,8,12),id='old-fixture-session',root=path.join(home,'sessions','2024','02','08');
+  fs.mkdirSync(root,{recursive:true});
+  const file=path.join(root,'rollout-2024-02-08-'+id+'.jsonl');
+  const line=(type,payload)=>JSON.stringify({type,payload})+'\n';
+  const event=(type,props)=>line('event_msg',{type,...props});
+  const usage=(total,input)=>event('token_count',{info:{total_token_usage:{total_tokens:total},last_token_usage:{input_tokens:input,cached_input_tokens:0,output_tokens:1}}});
+  fs.writeFileSync(file,line('session_meta',{id})+event('task_started')+usage(1000,950));
+  const read=codexUsageReader(home,id,date.getTime());
+  assert(read);
+  assert.deepEqual(await read(id),[]);
+  fs.appendFileSync(file,event('task_started')+usage(71000,70000)+usage(236000,165000)+usage(236000,165000));
+  assert.deepEqual((await read(id)).map(request=>request.inputTokens),[70000,165000]);
+  assert.deepEqual(await read('another-session'),[]);
+});

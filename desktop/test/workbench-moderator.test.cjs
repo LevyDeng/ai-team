@@ -84,3 +84,35 @@ test('Real ACP adapter uses a separate read-only moderator task and validates al
   const result=await coordinator.beforeRound(1,3);assert.equal(result.status,'complete',chat.messages.at(-1).note);assert.equal(chat.messages.at(-1).permission,'read-only');assert.equal(chat.messages.at(-1).moderatorTask,'compact');assert(chat.moderatorMemory.summary.includes('Fixture summary'));assert.equal(role.permission,'danger-full-access');
   assert.equal((await coordinator.reviewRound(1,3)).decision,'complete');assert(!historyFor({...chat,ignoreModeratorMemory:true},role,true).some(m=>m.moderatorTask));
 });
+
+test('Forced refresh summarizes only the new older prefix and skips a current summary',async t=>{
+  const {store,chat,roles,project}=fixture(t);
+  const role=roles[0];
+  const add=i=>store.message(chat.id,{kind:'user',text:'Short fixture message '+i,status:'accepted'});
+  for(let i=0;i<8;i++)add(i);
+  assert.equal(moderator.plan('compact',role,chat,{force:true}),null);
+  add(8);
+  assert.equal(moderator.plan('compact',role,chat),null);
+  const task=moderator.plan('compact',role,chat,{force:true});
+  assert.equal(task.messageCount,1);
+  assert.equal(task.retainedMessages,8);
+  const before=JSON.stringify(chat.messages);
+  moderator.commit(chat,task,task.decode(answer(task)),role.id);
+  assert.equal(JSON.stringify(chat.messages),before);
+  assert.equal(moderator.plan('compact',role,chat,{force:true}),null);
+  add(9);
+  const next=moderator.plan('compact',role,chat,{force:true});
+  assert(next.prompt.includes(chat.moderatorMemory.summary));
+  assert(next.prompt.includes('Short fixture message 1'));
+  assert(!next.prompt.includes('Short fixture message 0'));
+  assert.equal(moderator.plan('compact',role,{...chat,moderatorCompression:false},{force:true}),null);
+  assert.equal(moderator.plan('compact',role,{...chat,relayReplies:false},{force:true}),null);
+  const saved=chat.moderatorMemory;
+  const agents={emit(){},async run(){
+    chat.messages[1].text='Edited while moderator is running';
+    return store.message(chat.id,{kind:'assistant',moderatorTask:'compact',status:'complete',text:answer(next)});
+  }};
+  const run=moderator.coordinator({agents,store,chat,role,project,signal:new AbortController().signal,taskId:'fixture',manualRefresh:true});
+  assert.equal((await run.refreshSummary(next)).status,'failed');
+  assert.equal(chat.moderatorMemory,saved);
+});

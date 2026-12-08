@@ -113,4 +113,9 @@ function workflowTotals(messages, revision) {
   return byRun;
 }
 
-module.exports = {usage, total, since, requestUsage, workflowTotals, claudeCacheEnv, reportedTokens};
+// Never infer context size from aggregated turn usage.
+function latestContext(requests) {
+  const last = requests.findLast(entry => Number.isSafeInteger(entry?.inputTokens) && entry.inputTokens > 0);
+  return last ? {lastContextTokens:last.inputTokens,lastTurnRequests:requests.length} : undefined;
+}
+module.exports = {latestContext,usage, total, since, requestUsage, workflowTotals, claudeCacheEnv, reportedTokens};

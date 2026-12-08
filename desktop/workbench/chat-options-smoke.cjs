@@ -36,6 +36,13 @@ async function run({app, store, fixture, services, js, errors}) {
   await until(()=>chat.roleSettings[first.id].effort==='ultra');
   await until(()=>hasBadge(memberBadge));
   assert.equal(await hasBadge(otherChatBadge),false);
+  chat.nativeSessions={[first.id]:{id:'badge-fixture',lastContextTokens:165000}};
+  await js('(async()=>{state=await api.snapshot();activateChat();})()');
+  const warningBadge=memberBadge+' .avatar-context.is-high';
+  assert.equal(await hasBadge(warningBadge),true);
+  assert.equal(await js(`getComputedStyle(document.querySelector(${JSON.stringify(warningBadge)})).bottom`),'-2px');
+  assert.equal(await js(`getComputedStyle(document.querySelector(${JSON.stringify(memberBadge)}),'::after').top`),'-2px');
+  delete chat.nativeSessions[first.id];
   await js(`api.send({chatId,text:'Fixture request',roleIds:[${JSON.stringify(first.id)}]})`);
   await until(()=>chat.lastDiscussion?.state==='answered');
   assert.deepEqual(runs,[['deep-fixture','ultra']]);

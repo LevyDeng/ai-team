@@ -95,6 +95,8 @@ test('One multi-request Codex reply preserves distinct cache readings through st
   const saved=store.persisted().chats.find(item=>item.id===chat.id).messages.at(-1);
   assert.deepEqual(saved.cacheRequests.map(item=>item.cachedInputTokens/item.inputTokens),[0,0.75]);
   assert.equal(saved.cacheUsage.hitRate,0.5);
+  assert.equal(chat.nativeSessions[role.id].lastContextTokens,2000);
+  assert.equal(chat.nativeSessions[role.id].lastTurnRequests,2);
   assert(saved.cacheRequests.every(item=>item.estimatedExpiresAt>=started+1800000 && item.expiryBound==='minimum'));
 });
 test('ACP role resumes after Store reload, applies the new model, transfers peer deltas and safely rebuilds a missing session',async t=>{
@@ -376,4 +378,23 @@ test('Remote interruption and force stop require a confirmed runner exit',async 
     else {assert.equal(writes.length,2);assert.equal(writes[1],mode==='forced'?'force\n':'cancel\n');}
     if(mode==='lost-channel')assert.equal(result.errorCode,'REMOTE_CHANNEL_CLOSED');
   }
+});
+
+test('Single-request context survives reload, never guesses from totals, and clears on fallback',t=>{
+  const {make,store,chat,roles,directory}=fixture(t);
+  const {latestContext}=require('../workbench/prompt-cache.cjs');
+  const session=make(),reply={id:'observed-reply',kind:'assistant',status:'complete',text:'Done'};
+  session.identify('observed-thread');session.submit();
+  assert.equal(latestContext([]),undefined);
+  assert.equal(latestContext([{}, {inputTokens:0}, {inputTokens:1.5}]),undefined);
+  session.finish(reply,{contextMetrics:latestContext([{inputTokens:70000},{inputTokens:165000},{}]),contextCompacted:true});
+  const summary=new Store(directory,directory).summary().chats.find(c=>c.id===chat.id).nativeSessions[roles[0].id];
+  assert.equal(summary.lastContextTokens,165000);assert.equal(summary.lastTurnRequests,3);
+  assert.equal(summary.contextCompacted,true);assert(Number.isSafeInteger(summary.contextUpdatedAt));
+  const next=make();next.submit();next.finish({...reply,id:'unmeasured',cacheUsage:{inputTokens:35000000}});
+  assert.equal(next.record.lastContextTokens,165000);assert.equal(next.record.contextUpdatedAt,summary.contextUpdatedAt);
+  next.record.codexTotal={inputTokens:35000000};next.record.contextMeter={estimated:true};
+  next.fallback('fixture');
+  for(const field of ['lastContextTokens','lastTurnRequests','contextCompacted','contextUpdatedAt','codexTotal','contextMeter'])
+    assert.equal(store.get('chats',chat.id).nativeSessions[roles[0].id][field],undefined);
 });

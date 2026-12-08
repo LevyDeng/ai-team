@@ -376,6 +376,7 @@ class Agents {
     const providerUsage = [];
     const providerTokens = [];
     const nativeRequests = [];
+    let contextMetrics;
     const publish = (force = false) => {
       const complete = message.status === 'complete';
       const view = discussion.project(state.text, context.discussion, complete);
@@ -391,6 +392,9 @@ class Agents {
       if (message.status !== 'running') {
         let requests = state.stepRequests ? Array.from(state.stepRequests.values(), item=>item.entry)
           : providerUsage.length ? providerUsage : nativeRequests;
+        // Measure before accounting can discard partial cache rows.
+        contextMetrics = nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)
+          ? promptCache.latestContext(requests) : undefined;
         const turnUsage = role.engine === 'codex' && nativeSession?.resumed
           ? promptCache.since(previousCodexTotal,state.cacheUsage) : state.cacheUsage;
         const sum = promptCache.total(requests);
@@ -691,7 +695,7 @@ class Agents {
       if (message.status !== 'running') for (const item of state.activities || []) if (item.status === 'running') item.status = message.status === 'complete' ? 'complete' : 'interrupted';
       terminal(state, '\r\n[' + message.status + ']' + (message.note ? ' ' + message.note : '') + '\r\n');
       signal.removeEventListener('abort', cancel); clearTimeout(cancelTimer); clearTimeout(flushTimer); this.jobs.delete(jobId); bridge?.close(); tools?.close();skillBridge?.close(); publish(true);
-      if(nativeSession){nativeSession.finish(message,{contextCompacted:state.contextCompacted});this.emit({chatId,message});}
+      if(nativeSession){nativeSession.finish(message,{contextCompacted:state.contextCompacted,contextMetrics});this.emit({chatId,message});}
       try { fs.rmSync(runHome, { recursive: true, force: true }); } catch {}
     }
     return invitationRequests?.length ? {...message, invitationRequests} : message;

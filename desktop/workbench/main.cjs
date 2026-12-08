@@ -1238,17 +1238,50 @@ handle('chat-role-settings', (chatId, roleId, value) => {
   const chat = store.saveChatRole(chatId, roleId, value);
   emit(); return chat;
 });
-handle('chat-session-reset', (chatId, roleId, expectedSessionId) => {
-  const chat = store.get('chats', chatId);
-  const binding = Object.hasOwn(chat.nativeSessions || {}, roleId) ? chat.nativeSessions[roleId] : undefined;
-  if (chat.disbandedAt || (!chat.roleIds.includes(roleId) && !binding)) throw new Error('此角色在该对话中没有可重建的原生会话。');
-  if (running.has(chatId) || interactiveAgents.active(chatId)) throw new Error('请先暂停讨论并结束本对话的交互终端，再重建原生会话。');
-  if (expectedSessionId !== undefined && binding?.id !== expectedSessionId) throw new Error('原生会话已变更，请重新确认后再重建。');
-  if (binding) {
-    delete chat.nativeSessions[roleId];
-    store.save();
-    emit();
+handle('chat-session-reset', async (chatId, roleId, expectedSessionId, options = {}) => {
+  // The stale-session link already passes the expected ID as the third argument.
+  if(expectedSessionId && typeof expectedSessionId==='object'){
+    options=expectedSessionId;expectedSessionId=options.expectedSessionId;
   }
+  const chat = activeChat(chatId);
+  const current = () => Object.hasOwn(chat.nativeSessions || {}, roleId) ? chat.nativeSessions[roleId] : undefined;
+  const binding = current();
+  if (!chat.roleIds.includes(roleId) && !binding) throw new Error('此角色在该对话中没有可重建的原生会话。');
+  if (inputBusy(chatId,true) || interactiveAgents.active(chatId) || inputQueue.dispatching.has(chatId))
+    throw new Error('请先暂停讨论并结束本对话的交互终端，再重建原生会话。');
+  if (expectedSessionId !== undefined && binding?.id !== expectedSessionId) throw new Error('原生会话已变更，请重新确认后再重建。');
+  const reset = () => {
+    if(activeChat(chatId)!==chat || current()!==binding || (expectedSessionId!==undefined && binding?.id!==expectedSessionId))
+      throw new Error('原生会话已变更，请重新确认后再重建。');
+    if (!binding) return;
+    delete chat.nativeSessions[roleId];
+    try{store.save();}catch(error){chat.nativeSessions[roleId]=binding;throw error;}
+  };
+  if(binding && options?.refreshSummary===true){
+    if(!chat.moderatorRoleId || chat.moderatorCompression===false || chat.relayReplies===false)
+      throw new Error('请先配置群聊主持人并开启摘要压缩和消息转发，或选择仅重建会话。');
+    const moderator=require('./moderator.cjs');
+    const role=effectiveRole(chat,store.get('roles',chat.moderatorRoleId));
+    const task=moderator.plan('compact',role,chat,{force:true});
+    if(task){
+      requireEnabledRoles([role.id]);
+      if(running.size+interactiveAgents.list().filter(entry=>entry.state!=='ended').length>=store.state.settings.maxJobs)
+        throw new Error('并行任务已满，请等其他任务结束后再更新摘要。');
+      const controller=new AbortController(),project=store.get('projects',chat.projectId);
+      const job={controller,roleId:role.id,roleIds:[role.id],phase:'compact',round:1,rounds:1};
+      running.set(chatId,job);emit();
+      try{
+        const result=await moderator.coordinator({agents,store,chat,role,project,signal:controller.signal,taskId:task.token,manualRefresh:true}).refreshSummary(task);
+        if(result.status!=='complete' || controller.signal.aborted)
+          throw new Error('群聊摘要未更新，原生会话已保留。可查看主持人输出后重试，或选择仅重建会话。');
+        reset();
+      }finally{
+        running.delete(chatId);emit();inputQueue.kick(chatId);setImmediate(pumpWorkflows);
+      }
+      return snapshot();
+    }
+  }
+  reset();emit();
   return snapshot();
 });
 handle('chat-flow', (chatId, value) => { activeChat(chatId);const chat = store.saveChatFlow(chatId, value); emit(); return chat; });

@@ -13,7 +13,14 @@ async function run({window,store,app,directory,services,js,errors}){
   await until(()=>js('document.querySelector("#messages").textContent.includes("沿用原生会话")'));
   fs.writeFileSync(path.join(directory,'native-session-chat.png'),(await window.webContents.capturePage()).toPNG());
   await js(`openChatRole(${JSON.stringify(roleA.id)});document.querySelector('#chat-session-reset').scrollIntoView({block:'center'});`);await wait(150);assert((await js('document.querySelector("#chat-native-session").textContent')).includes(idA));fs.writeFileSync(path.join(directory,'native-session-settings.png'),(await window.webContents.capturePage()).toPNG());
-  services.running.set(chat.id,{controller:new AbortController(),roleIds:[roleA.id],roleId:roleA.id,round:1,rounds:1});assert.equal(await js(`api['chat-session-reset'](${JSON.stringify(chat.id)},${JSON.stringify(roleA.id)}).then(()=>false,e=>e.message.includes('Pause'))`),true);services.running.delete(chat.id);
+  services.running.set(chat.id,{controller:new AbortController(),roleIds:[roleA.id],roleId:roleA.id,round:1,rounds:1});assert.equal(await js(`api['chat-session-reset'](${JSON.stringify(chat.id)},${JSON.stringify(roleA.id)}).then(()=>false,e=>e.message.includes('请先暂停讨论'))`),true);services.running.delete(chat.id);
+  Object.assign(chat.nativeSessions[roleA.id],{lastContextTokens:165000,lastTurnRequests:42,contextCompacted:true});
+  store.saveChat({...chat,moderatorRoleId:roleB.id});
+  await js('(async()=>{state=await api.snapshot();activateChat();})()');
+  assert.equal(await js(`document.querySelector('#participants [data-chat-role="${roleA.id}"] .avatar-context.is-high').textContent`),'165k');
+  await js(`openChatRole(${JSON.stringify(roleA.id)})`);
+  assert.match(await js('document.querySelector("#chat-context-meter").textContent'),/165k.*42.*内置压缩/u);
+  assert.equal(await js('document.querySelector("#chat-session-slim").disabled'),false);
   const count=chat.messages.length;await js('document.querySelector("#chat-session-reset").click()');await until(()=>!chat.nativeSessions[roleA.id]);assert.equal(chat.messages.length,count);assert.equal(chat.nativeSessions[roleB.id].id,idB);await js('document.querySelector("#dialog-close").click()');
   const rebuilt=await send(roleA,'SESSION_GUI_REBUILD_MARKER');assert.notEqual(rebuilt.agentSessionId,idA);assert(fs.existsSync(path.join(backend,idA+'.json')));assert.equal(chat.nativeSessions[roleB.id].id,idB);assert.deepEqual(errors,[]);
   fs.writeFileSync(path.join(directory,'native-session-checks.json'),JSON.stringify({passed:true,checks:['same native ID reused','peer delta delivered without old task duplication','separate roles isolated','visible session reuse badge','manual reset retains history and other role session','reset blocked during active job','rebuild preserves original native files','no real model request'],consoleErrors:errors},null,2));app.exit(0);

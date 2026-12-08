@@ -1042,13 +1042,40 @@ function updateCacheTtlField(id, role, inheritedValue) {
       : family==='retention' ? '延长保鲜允许保留最长 24 小时，实际时长由平台决定。'
         : '当前模型的缓存保鲜时长由平台管理。';
 }
+function nativeContextLevel(record) {
+  if(!record?.id) return null;
+  const tokens=record.lastContextTokens, observed=Number.isSafeInteger(tokens)&&tokens>0;
+  if(!observed&&!record.contextCompacted)return null;
+  const level=record.contextCompacted||tokens>=150000?'high':tokens>=80000?'warn':'ok';
+  const label={ok:'轻快',warn:'偏重',high:'高耗预警'}[level];
+  const amount=!observed?'':tokens>=1000000?(Math.round(tokens/100000)/10)+'M':tokens>=1000?Math.round(tokens/1000)+'k':String(tokens);
+  const count=record.lastTurnRequests;
+  const detail=(observed?'最近一次模型请求输入：约 '+amount+'（'+label+'）':'未采集到单次请求输入量')+
+    (Number.isSafeInteger(count)&&count>0?' · 有水位记录的一轮采集到 '+count+' 次请求':'')+
+    (record.contextCompacted?' · 此会话已触发模型内置压缩':'');
+  return {level,amount,detail};
+}
 function bindChatRoleAvatars() {
   document.querySelectorAll('[data-chat-role]').forEach(button => {
     const id = button.dataset.chatRole;
     const profile = chatRole(id);
     const fast = hasFastMode(profile);
-    button.querySelector('.avatar').classList.toggle('avatar-fast', fast);
-    button.title = (profile?.name || '') + (fast ? ' · 本对话已启用快速模式' : '') + ' · 本对话角色设置';
+    const icon=button.querySelector('.avatar');
+    icon.classList.toggle('avatar-fast',fast);
+    const meter=nativeContextLevel(chat()?.nativeSessions?.[id]);
+    icon.classList.toggle('has-context',Boolean(meter));
+    icon.querySelector('.avatar-context')?.remove();
+    if(meter){
+      const badge=document.createElement('span');
+      badge.className='avatar-context is-'+meter.level;
+      if(meter.level!=='ok')badge.textContent=meter.amount;
+      badge.setAttribute('aria-hidden','true');
+      icon.append(badge);
+    }
+    const base=(profile?.name || '') + (fast ? ' · 本对话已启用快速模式' : '');
+    const hint=base+(meter?' · '+meter.detail:'')+' · 本对话角色设置';
+    button.title=icon.title=hint;
+    button.setAttribute('aria-label',hint);
     button.onclick = () => openChatRole(id);
   });
 }
@@ -1146,9 +1173,39 @@ function openChatRole(id) {
   if(!cursor && !supportsEffort(r.engine)){$('chat-effort').disabled=true;$('chat-effort').value='';$('chat-effort').title='此 Agent 无独立推理强度参数，请选择其模型变体或使用原生设置。';}
   if (!zcode) chatModelPicker.update();
   $('chat-role-output').onclick = () => { $('dialog').close(); activityRoleId = id; activityRunId = undefined; activityFollow = true; action(() => openTools('activity')); };
-  const native=c.nativeSessions?.[id];$('chat-role-output').insertAdjacentHTML('afterend','<section class="native-session-setting"><h3>原生会话</h3><p class="hint" id="chat-native-session"></p><button type="button" class="quiet" id="chat-session-reset">重新建立原生会话</button><p class="hint">重建后下次发送使用新会话，聊天记录保留。</p></section>');
-  $('chat-native-session').textContent=native?.id?'会话 ID：'+native.id+(native.status==='uncertain'?' · 上一轮状态未确认':'')+(native.disableRequestCompression?' · 已为此会话关闭请求压缩（兼容恢复）':''):'尚未建立原生会话';$('chat-session-reset').disabled=!native;
-  $('chat-session-reset').onclick=()=>action(async()=>{state=await api['chat-session-reset'](c.id,id);$('chat-native-session').textContent='下次发送将建立新的原生会话，聊天记录已保留。';$('chat-session-reset').disabled=true;toast('已清除本角色的原生会话绑定');});
+  const native=c.nativeSessions?.[id],meter=nativeContextLevel(native);
+  const canRefresh=c.roleIds.length>1&&c.moderatorRoleId&&roleEnabled(c.moderatorRoleId)&&c.moderatorCompression!==false&&c.relayReplies!==false;
+  $('chat-role-output').insertAdjacentHTML('afterend',`<section class="native-session-setting">
+    <h3>原生会话</h3><p class="hint" id="chat-native-session"></p>
+    <p class="hint" id="chat-context-meter" hidden></p>
+    <p class="hint native-context-warning" id="chat-context-warning" hidden>沿用较大的会话时，多次模型请求可能反复处理大量历史。重建会话不会删除聊天记录，但旧会话中的工具输出不会自动带入。</p>
+    <div class="native-session-actions"><button type="button" class="quiet" id="chat-session-reset">重新建立原生会话</button>
+    ${canRefresh?'<button type="button" class="quiet" id="chat-session-slim">更新摘要并重建会话</button>':''}</div>
+    <p class="hint">重建后，下次发送使用新会话。更新摘要仅在有未摘要的较早消息时调用主持人，可能产生一次额外费用。</p>
+  </section>`);
+  const info=$('chat-native-session'), meterInfo=$('chat-context-meter'), warning=$('chat-context-warning');
+  info.textContent=native?.id?'会话 ID：'+native.id+(native.status==='uncertain'?' · 上一轮状态未确认':'')+(native.disableRequestCompression?' · 已为此会话关闭请求压缩（兼容恢复）':''):'尚未建立原生会话';
+  if(meter){meterInfo.textContent=meter.detail;meterInfo.hidden=false;warning.hidden=meter.level==='ok';}
+  const reset=$('chat-session-reset'),slim=$('chat-session-slim');
+  const buttons=[reset,slim].filter(Boolean);
+  for(const button of buttons)button.disabled=!native;
+  const rebuild=refreshSummary=>action(async()=>{
+    for(const button of buttons)button.disabled=true;
+    if(refreshSummary)slim.textContent='正在更新群聊摘要…';
+    let success=false;
+    try{
+      state=await api['chat-session-reset'](c.id,id,{expectedSessionId:native?.id,refreshSummary});
+      success=true;
+      info.textContent='下次发送将建立新的原生会话，聊天记录已保留。';
+      meterInfo.hidden=warning.hidden=true;
+      toast(refreshSummary?'已处理群聊摘要并重建原生会话':'已清除本角色的原生会话绑定');
+    }finally{
+      if(slim)slim.textContent='更新摘要并重建会话';
+      for(const button of buttons)button.disabled=success||!native;
+    }
+  });
+  reset.onclick=()=>rebuild(false);
+  if(slim)slim.onclick=()=>rebuild(true);
 }
 function renderSpeakingOrder() {
   const ids = composerRecipients().roleIds, moderatorId = chat()?.moderatorRoleId;
