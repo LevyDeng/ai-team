@@ -514,10 +514,19 @@ class Agents {
         buffer='';errors='';decoder=new StringDecoder('utf8');stderrDecoder=new StringDecoder('utf8');expectedSessionId=launchSession?.resumed?launchSession.id:'';
         diagnostics?.begin({sessionId:launchSession?.id,resumed:launchSession?.resumed,compression:launchSession?.disableRequestCompression||launchSession?.record?.disableRequestCompression?'disabled_by_override':'cli_default',appPromptBytes:Buffer.byteLength(recoveryInput===undefined?prompt:recoveryInput),cliVersion});let attemptError,observedExitCode=null;
         const args = role.engine === 'zcode' ? zcode.taskArgs(role,launchSession,prompt) : argumentsFor(role,launchSession,openCodeFlags);
-        // Isolated profiles have no saved Windows sandbox selection; otherwise exec can fall back to read-only.
-        if (process.platform === 'win32' && role.engine === 'codex' && (role.permission || 'workspace-write') === 'workspace-write') args.unshift('-c', 'features.prefer_mxc=true', '-c', 'windows.sandbox="unelevated"');
-        if (role.engine === 'codex' && moderation?.kind === 'model-fingerprint') args.splice(-1, 0, ...prepared.extra);
-        else if (role.engine === 'codex') args.unshift(...prepared.extra); else args.push(...prepared.extra);
+        if (role.engine === 'codex') {
+          // Some Codex releases ignore root config flags when launching exec.
+          const overrides = [];
+          while (args[0] === '-c') overrides.push(...args.splice(0, 2));
+          const resumeOverride = args.indexOf('exec') - 2;
+          if (args[resumeOverride] === '-c') overrides.push(...args.splice(resumeOverride, 2));
+          args.splice(-1, 0, ...prepared.extra, ...overrides);
+          // Keep the existing Windows sandbox backend selection. On 0.152, moving
+          // these backend flags into exec can hang a workspace-write shell command.
+          if (process.platform === 'win32' && (role.permission || 'workspace-write') === 'workspace-write') {
+            args.unshift('-c', 'features.prefer_mxc=true', '-c', 'windows.sandbox="unelevated"');
+          }
+        } else args.push(...prepared.extra);
         if (role.engine === 'opencode') args.push(prompt);
         const command = prepared.executable;
         if (/\.cmd$/i.test(command)) throw new Error('Select the native .exe agent binary; command shims are not executed by this adapter.');

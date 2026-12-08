@@ -1,16 +1,16 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const {findExecutable,cleanEnv}=require('../workbench/agents.cjs');
 const {startBridge}=require('../workbench/api/bridge.cjs');
 const {NativeHistory,displayEvent,codexUsageReader,codexLastContext}=require('../workbench/native-history.cjs');
 test('Installed Codex writes an owned native transcript that the bubble synchronizer can read without desktop credentials',{timeout:50000},async t=>{
   let executable;try{executable=findExecutable({engine:'codex'});}catch{t.skip('No native Codex installed.');return;}
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'relay-owned-rollout-'));t.after(()=>{try{fs.rmSync(directory,{recursive:true,force:true,maxRetries:8,retryDelay:100});}catch{}});
+  const directory=require('./fixtures/runtime-directory.cjs').createRuntimeDirectory('relay-owned-rollout-');t.after(()=>{try{fs.rmSync(directory,{recursive:true,force:true,maxRetries:8,retryDelay:100});}catch{}});
   let requests=0;const bridge=await startBridge({settings:{mode:'chat',baseUrl:'https://fixture.invalid',label:'Fixture'},apiKey:'fixture-only',upstreamFetch:async()=>{requests++;return new Response('data: '+JSON.stringify({choices:[{delta:{content:'OWNED_NATIVE_REPLY'},finish_reason:'stop'}],usage:{prompt_tokens:4800,prompt_tokens_details:{cached_tokens:3600},completion_tokens:20,total_tokens:4820}})+'\n\ndata: [DONE]\n\n');}});t.after(()=>bridge.close());
   const home=path.join(directory,'home');fs.mkdirSync(home);
   fs.writeFileSync(path.join(home,'config.toml'),'model="fixture-model"\nmodel_provider="fixture"\nweb_search="disabled"\ncheck_for_update_on_startup=false\n[features]\nplugins=false\nremote_plugin=false\n[model_providers.fixture]\nname="Fixture"\nbase_url='+JSON.stringify(bridge.url)+'\nwire_api="responses"\nenv_key="FIXTURE_KEY"\nrequires_openai_auth=false\nsupports_websockets=false\n');
   const originator='relay_desk_fixture_'+Date.now(),events=[],tail=new NativeHistory({engine:'codex',root:home,originator,event:row=>{const e=displayEvent('codex',row);if(e)events.push(e);}});
   const result=await new Promise((resolve,reject)=>{
-    const child=spawn(executable,['--no-daemon','exec','--skip-git-repo-check','--json','-s','read-only','Fixture transcript request'],{cwd:directory,env:{...cleanEnv(directory),CODEX_HOME:home,CODEX_INTERNAL_ORIGINATOR_OVERRIDE:originator,FIXTURE_KEY:bridge.token},windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const child=spawn(executable,['exec','--skip-git-repo-check','--json','-s','read-only','Fixture transcript request'],{cwd:directory,env:{...cleanEnv(directory),CODEX_HOME:home,CODEX_INTERNAL_ORIGINATOR_OVERRIDE:originator,FIXTURE_KEY:bridge.token},windowsHide:true,stdio:['ignore','pipe','pipe']});
     let error='';child.stdout.resume();child.stderr.on('data',data=>error=(error+data.toString()).slice(-3000));const timeout=setTimeout(()=>{child.kill();reject(new Error('Native transcript fixture timed out.'));},40000);
     child.once('error',e=>{clearTimeout(timeout);reject(e);});child.once('close',code=>{clearTimeout(timeout);resolve({code,error});});
   });
@@ -21,7 +21,7 @@ test('Installed Codex writes an owned native transcript that the bubble synchron
   const next=codexUsageReader(home,sessionId,tail.start);
   assert.deepEqual(await next(sessionId),[]);
   const nextTurn=await require('node:util').promisify(require('node:child_process').execFile)(executable,
-    ['--no-daemon','exec','resume',sessionId,'--skip-git-repo-check','--json','Next fixture request'],
+    ['exec','resume',sessionId,'--skip-git-repo-check','--json','Next fixture request'],
     {cwd:directory,env:{...cleanEnv(directory),CODEX_HOME:home,FIXTURE_KEY:bridge.token},windowsHide:true,timeout:20000});
   assert.deepEqual(await next(sessionId),initial);
   const usage=nextTurn.stdout.trim().split('\n').map(line=>JSON.parse(line)).find(event=>event.type==='turn.completed').usage;
@@ -31,7 +31,7 @@ test('Installed Codex writes an owned native transcript that the bubble synchron
 });
 
 test('Native usage reader finds an exact older rollout and reads only new per-request entries',async t=>{
-  const home=fs.mkdtempSync(path.join(os.tmpdir(),'relay-old-rollout-'));
+  const home=require('./fixtures/runtime-directory.cjs').createRuntimeDirectory('relay-old-rollout-');
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const date=new Date(2024,1,8,12),id='old-fixture-session',root=path.join(home,'sessions','2024','02','08');
   fs.mkdirSync(root,{recursive:true});

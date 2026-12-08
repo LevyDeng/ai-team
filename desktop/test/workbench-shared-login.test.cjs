@@ -1,3 +1,4 @@
+const { routeNativeCodexFixture } = require('./fixtures/native-codex-transport.cjs');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -94,7 +95,7 @@ test('An explicit inheritance opt-out excludes desktop tools and hooks while ret
   agents.prepareLocal=async(...args)=>{
     const prepared=await prepare(...args);assert.equal(prepared.env.CODEX_HOME,desktop);
     assert(prepared.extra.some(value=>value.includes('desktop_only')&&value.includes('enabled=false')));
-    prepared.extra.push('-c','model_providers.relay_native_http.base_url='+q(gateway.url));return prepared;
+    routeNativeCodexFixture(prepared,gateway);return prepared;
   };
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
   try {
@@ -127,7 +128,7 @@ test('Real Codex inherits enabled desktop MCP, honors disabled entries, and relo
   fs.writeFileSync(path.join(desktop,'config.toml'),config);const auth=JSON.stringify({auth_mode:'apikey',OPENAI_API_KEY:gateway.token});fs.writeFileSync(path.join(desktop,'auth.json'),auth);
   fs.writeFileSync(path.join(desktop,'hooks.json'),JSON.stringify({hooks:{SessionStart:[{hooks:[{type:'command',command:q(process.execPath)+' '+q(trap)}]}]}}));
   let role=store.saveRole({...store.state.roles[0],codexLoginSource:'desktop',model:'fixture-model',permission:'read-only'});const chat=store.createChat({projectId:project.id,roleIds:[role.id]});
-  const prepare=agents.prepareLocal.bind(agents);agents.prepareLocal=async(...args)=>{const prepared=await prepare(...args);if(args[0].codexDesktopTools!==false){assert.equal(prepared.desktopToolPolicy,'inherit');assert(!prepared.extra.some(value=>value.includes('desktop_enabled')&&value.includes('enabled=false')));assert(!prepared.extra.includes('features.plugins=false'));}prepared.extra.push('-c','model_providers.relay_native_http.base_url='+q(gateway.url));return prepared;};
+  const prepare=agents.prepareLocal.bind(agents);agents.prepareLocal=async(...args)=>{const prepared=await prepare(...args);if(args[0].codexDesktopTools!==false){assert.equal(prepared.desktopToolPolicy,'inherit');assert(!prepared.extra.some(value=>value.includes('desktop_enabled')&&value.includes('enabled=false')));assert(!prepared.extra.includes('features.plugins=false'));}routeNativeCodexFixture(prepared,gateway);return prepared;};
   store.message(chat.id,{kind:'user',text:'Call the inherited desktop fixture tool once.',status:'accepted'});const first=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(first.status,'complete',first.note);assert(first.text.includes('DESKTOP_INHERIT_OK'));assert(returned);assert(fs.existsSync(called));assert(!fs.existsSync(unexpected));assert.equal(first.desktopToolPolicy,'inherit');
   const sharedSession=first.agentSessionId;inherit=false;role=store.saveRole({...role,codexDesktopTools:false});store.message(chat.id,{kind:'user',text:'Answer after desktop tool inheritance is disabled.',status:'accepted'});
   const second=await agents.run(chat.id,role,project,AbortSignal.timeout(45000));assert.equal(second.status,'complete',second.note);assert(second.text.includes('DESKTOP_OPT_OUT_OK'));assert.equal(second.agentSessionId,sharedSession);assert.equal(second.desktopToolPolicy,'isolated');assert(catalogs.some(c=>c.inherit)&&catalogs.some(c=>!c.inherit));

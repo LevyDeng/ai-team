@@ -30,7 +30,7 @@ function interactiveArgs(role, contextFile, session) {
   result.pop(); // The final stdin prompt marker belongs to exec, not the TUI.
   result[result.indexOf('-a') + 1] = role.permission === 'danger-full-access' ? 'never' : 'on-request';
   if(role.provider==='native'&&binding?.record?.disableRequestCompression)result.unshift('-c','features.enable_request_compression=false');
-  return [...result,...(binding?.resumed?['resume',binding.id]:[]), '--no-alt-screen','--no-daemon', '-c', 'developer_instructions=' + JSON.stringify(context)];
+  return [...result,...(binding?.resumed?['resume',binding.id]:[]), '--no-alt-screen', '-c', 'developer_instructions=' + JSON.stringify(context)];
 }
 
 class InteractiveAgents {

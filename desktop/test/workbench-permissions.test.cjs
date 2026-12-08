@@ -5,9 +5,10 @@ const path = require('node:path');
 const { Store } = require('../workbench/store.cjs');
 const { Agents, argumentsFor } = require('../workbench/agents.cjs');
 const { startBridge } = require('../workbench/api/bridge.cjs');
+const { createRuntimeDirectory } = require('./fixtures/runtime-directory.cjs');
 
 test('Codex permission choices persist independently and reject unsupported modes', () => {
-  const directory = fs.mkdtempSync(path.resolve(__dirname, '../../.runtime/permission-store-'));
+  const directory = createRuntimeDirectory('permission-store-');
   try {
     const store = new Store(directory, directory);
     const first = store.state.roles[0]; const other = store.state.roles[2];
@@ -24,7 +25,7 @@ test('Codex permission choices persist independently and reject unsupported mode
 
 test('Real isolated Codex enforces read-only, workspace write and full-access file operations', { timeout: 180000 }, async t => {
   for (const mode of ['read-only', 'workspace-write', 'danger-full-access']) await t.test(mode, { timeout: 55000 }, async () => {
-    const directory = fs.mkdtempSync(path.resolve(__dirname, '../../.runtime/permission-cli-'));
+    const directory = createRuntimeDirectory('permission-cli-');
     const workspace = path.join(directory, 'project'); const outside = path.join(directory, 'outside');
     fs.mkdirSync(workspace); fs.mkdirSync(outside);
     const target = path.join(mode === 'danger-full-access' ? outside : workspace, 'permission-marker.txt');

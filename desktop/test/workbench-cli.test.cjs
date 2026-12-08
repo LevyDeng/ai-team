@@ -1,3 +1,4 @@
+const { routeNativeCodexFixture } = require('./fixtures/native-codex-transport.cjs');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -54,7 +55,8 @@ test('Native Codex uses HTTP streaming without a WebSocket connection', {timeout
   const prepare=agents.prepareLocal.bind(agents);
   agents.prepareLocal=async(...args)=>{
     const result=await prepare(...args);
-    result.extra.push('-c','model_providers.relay_native_http.base_url='+JSON.stringify(gateway.url),'-c','cli_auth_credentials_store="file"','-c','web_search="disabled"','-c','features.plugins=false','-c','features.remote_plugin=false');
+    routeNativeCodexFixture(result,gateway);
+    result.extra.push('-c','cli_auth_credentials_store="file"','-c','web_search="disabled"','-c','features.plugins=false','-c','features.remote_plugin=false');
     return result;
   };
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),45000);

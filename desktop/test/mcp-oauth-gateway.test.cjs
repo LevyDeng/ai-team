@@ -190,8 +190,8 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
 });
 
 test('remote directory access requires a local grant, survives token refresh and can be revoked', async t => {
-  const fixtures = path.resolve(__dirname, '../../.tmp');
-  fs.mkdirSync(fixtures, { recursive: true });
+  // Approval fixtures need an ordinary project path, not AppData/Temp on Windows.
+  const fixtures = fs.realpathSync(os.homedir());
   const dir = fs.mkdtempSync(path.join(fixtures, 'ai-team-directory-access-'));
   const project = path.join(dir, 'project');
   const external = path.join(dir, 'external');
@@ -296,8 +296,8 @@ test('remote directory access requires a local grant, survives token refresh and
 });
 
 test('remote project commands require a separate approval, replay only approved arguments and cancel on revocation', async t => {
-  const fixtures = path.resolve(__dirname, '../../.tmp');
-  fs.mkdirSync(fixtures, { recursive: true });
+  // Approval fixtures need an ordinary project path, not AppData/Temp on Windows.
+  const fixtures = fs.realpathSync(os.homedir());
   const project = fs.mkdtempSync(path.join(fixtures, 'ai-team-project-command-'));
   const changed = () => {};
   const wait = () => new Promise(resolve => setImmediate(resolve));
