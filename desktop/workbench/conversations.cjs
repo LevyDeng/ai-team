@@ -38,7 +38,9 @@ function historyFor(chat, role, summary = false) {
     const time = message => published.get(message.workflowRunId) || message.at || 0;
     messages.sort((a,b)=>time(a)-time(b));
   }
-  return chat.ignoreModeratorMemory?messages:require('./moderator.cjs').applyMemory(chat,messages);
+  if(chat.ignoreModeratorMemory)return messages;
+  if(chat.useNativeHandoff)return require('./native-handoff.cjs').apply(chat,role,messages);
+  return require('./moderator.cjs').applyMemory(chat,messages);
 }
 function defaultReplies(value, roleIds, previous) {
   if (value !== undefined) {

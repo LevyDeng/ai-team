@@ -54,7 +54,8 @@ function plan({store,chatId,role,project,location,directory,executable='',deskto
   if(!record.seen||typeof record.seen!=='object'||Array.isArray(record.seen))record.seen={};
   let resumed=validId(record.id)&&record.confirmed!==false&&record.status!=='new'&&record.restorable!==false,submitted=false;
   const previousUncertain=record.status==='uncertain';
-  const all=()=>historyFor({...history,relayReplies:flow},role),raw=()=>historyFor({...history,relayReplies:flow,ignoreModeratorMemory:true},role,true);
+  const useNativeHandoff=!sessionRun&&!historyContext&&Boolean(chat.nativeHandoffs&&Object.hasOwn(chat.nativeHandoffs,role.id));
+  const all=()=>historyFor({...history,relayReplies:flow,useNativeHandoff},role),raw=()=>historyFor({...history,relayReplies:flow,ignoreModeratorMemory:true},role,true);
   const hash=message=>messageHash(message,chat.omitHistoryNotes);
   let pending=resumed?historyFor({...history,relayReplies:flow,ignoreModeratorMemory:true},role)
     .filter(m=>record.seen[m.id]!==hash(m)):all();
@@ -63,7 +64,7 @@ function plan({store,chatId,role,project,location,directory,executable='',deskto
   function same(){return owner.nativeSessions?.[role.id]===record;}
   const value={record,runtime,apiKey,namespace,get resumed(){return resumed;},get id(){return record.id;},
     info(){return {id:record.id,mode:resumed?'resumed':record.restorable===false?'compatibility':'new',reason,uncertainPrevious:previousUncertain};},
-    context(base){return resumed?{...base,messages:pending,ignoreModeratorMemory:true,sessionHistorySource:history}:base;},
+    context(base){return resumed?{...base,messages:pending,ignoreModeratorMemory:true,sessionHistorySource:history}:useNativeHandoff?{...base,useNativeHandoff:true,pageLongHistory:true}:base;},
     preambleUnchanged(hash){return resumed&&!previousUncertain&&record.preambleHash===hash;},
     markPreamble(hash){pendingPreamble=hash;},
     includeLessons(text){pendingLessons=digest(text);return !resumed||previousUncertain||record.lessonDigest!==pendingLessons;},
@@ -76,7 +77,7 @@ function plan({store,chatId,role,project,location,directory,executable='',deskto
       delete record.codexTotal;
       // A fresh session that received a summary already has coverage of that prefix.
       if(!resumed&&pending[0]?.moderatorMemory){
-        const original=raw(), end=original.findIndex(message=>message.id===history.moderatorMemory?.throughId);
+        const original=raw(), end=original.findIndex(message=>message.id===pending[0].throughId);
         for(const message of original.slice(0,end+1)) record.seen[message.id]=hash(message);
       }
       for(const message of pending)record.seen[message.id]=hash(message);

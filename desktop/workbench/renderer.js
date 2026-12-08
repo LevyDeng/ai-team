@@ -1042,6 +1042,12 @@ function updateCacheTtlField(id, role, inheritedValue) {
       : family==='retention' ? '延长保鲜允许保留最长 24 小时，实际时长由平台决定。'
         : '当前模型的缓存保鲜时长由平台管理。';
 }
+function contextRolloverField(id,value,inherited) {
+  const label=inherited===undefined?'留空关闭':'留空跟随角色（'+(inherited?inherited+' tokens':'关闭')+'），填 0 则仅在本对话关闭';
+  return '<label id="'+id+'-field">自动换会话阈值（tokens）<input id="'+id+
+    '" type="number" min="0" max="2000000" step="1" value="'+esc(value??'')+
+    '" inputmode="numeric"><small class="hint">'+label+'。启用范围 16000 至 2000000。达到阈值后在下次发言前交接，可能额外调用一次模型；没有可靠水位或摘要失败时保留旧会话。</small></label>';
+}
 function nativeContextLevel(record) {
   if(!record?.id) return null;
   const tokens=record.lastContextTokens, observed=Number.isSafeInteger(tokens)&&tokens>0;
@@ -1139,8 +1145,9 @@ function openChatRole(id) {
     const model=chatModelPicker.value().trim();
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
+    const rollover=$('chat-context-rollover');
     await api['chat-role-settings'](c.id, id, {model,effort,...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
-      ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...readRole()});
+      ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...(rollover && {contextRolloverTokens:rollover.value===''?'':Number(rollover.value)}),...readRole()});
     quickSettings(); toast('已保存本对话的角色设置');
   });
   if (codexSpeed) {
@@ -1148,6 +1155,8 @@ function openChatRole(id) {
       codexSpeedField('chat-codex-speed',selection.codexSpeed,role(id)?.codexSpeed||''));
   }
   $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('chat-cache-ttl',selection.promptCacheTtl));
+  if(window.deskChatSettings.supportsContextRollover(r))
+    $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('chat-context-rollover',selection.contextRolloverTokens,role(id)?.contextRolloverTokens||0));
   const syncCacheTtl = () => {
     const base=role(id);
     updateCacheTtlField('chat-cache-ttl',{...r,model:chatModelPicker.value().trim()||base?.model},base?.promptCacheTtl||'');
@@ -2292,6 +2301,7 @@ function editRole(r) {
   $('r-provider').closest('label').insertAdjacentHTML('afterend', `<label id="r-login-source-field">Codex 登录来源<select id="r-login-source">${options([['isolated','独立登录（此角色专用）'],['desktop','复用桌面版 Codex 登录']],value.codexLoginSource || 'isolated')}</select><small class="hint" id="r-login-source-hint"></small></label>`);
   $('role-model-picker').closest('label').insertAdjacentHTML('afterend',codexSpeedField('r-codex-speed',value.codexSpeed));
   $('role-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('r-cache-ttl',value.promptCacheTtl));
+  $('role-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('r-context-rollover',value.contextRolloverTokens));
   $('r-login-source-field').insertAdjacentHTML('afterend','<div id="r-desktop-tools-field" class="wide"><div class="desktop-tool-inheritance"><strong id="r-desktop-tools-status"></strong><button type="button" id="r-desktop-tools-toggle" aria-describedby="r-desktop-tools-status"></button></div><input type="checkbox" id="r-desktop-tools" '+(value.codexDesktopTools===false?'':'checked')+' hidden><small class="hint">继承桌面版已启用的 MCP 和插件，适用于发言和主持人。关闭后仅使用本工具提供的工具。</small></div>');
   const remoteAntigravity = () => $('r-engine').value === 'antigravity' && $('r-location').value !== 'local';
   const customAcp = () => $('r-engine').value === 'custom-acp';
@@ -2407,6 +2417,7 @@ function editRole(r) {
       if($('role-connection').open)action(detectRuntime);
     } else if(vendor){$('agent-runtime-title').textContent=vendorKinds[engine]+(remote ? ' · ' + locationOf($('r-location').value).name : ' · 官方账号优先');$('agent-runtime-help').textContent=engine==='antigravity'?(remote ? '一键检测和安装官方 agy，然后在本机浏览器授权。登录归这个 VPS 的 SSH 用户使用。' : '使用 Google 账号登录；模型以列表为准，额度可用 /usage 查看。'):engine==='workbuddy'?'桌面引擎登录尚未兼容，请改用官方 CLI，以 WorkBuddy 同站点、同账号登录。':engine==='kimi'?'使用 Kimi Code 账号登录，首次需浏览器授权。':engine==='cursor'?'使用 Cursor 账号登录，可能需单独完成浏览器授权。':'使用 WorkBuddy 同站点、同账号登录 CLI；各角色共用登录，额度按站点和套餐计算。';if(!remote&&$('role-connection').open)action(detectRuntime);}
     refreshLoginSource();
+    $('r-context-rollover-field').hidden = !window.deskChatSettings.supportsContextRollover({engine});
     $('r-codex-speed-field').hidden = !window.deskChatSettings.supportsCodexSpeed({engine,provider:$('r-provider').value});
   }
   $('r-engine').addEventListener('change',refreshAgentKind);$('r-provider').addEventListener('change',refreshAgentKind);$('r-location').addEventListener('change',refreshAgentKind);refreshAgentKind();
@@ -2516,7 +2527,8 @@ function editRole(r) {
     assertEffort(editorOffering(),effort);
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
     const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
-      ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}) });
+      ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}),
+      ...(!$('r-context-rollover-field').hidden && {contextRolloverTokens:Number($('r-context-rollover').value)}) });
     $('r-slack-token').value='';
     savedRoleId = next.id;
     roleId = next.id;

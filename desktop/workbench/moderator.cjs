@@ -35,16 +35,16 @@ function memory(chat,messages){
 function applyMemory(chat,messages){
   const saved=memory(chat,messages);if(!saved)return messages;
   const latest=messages.findLastIndex(m=>m.kind==='user');
-  return [{id:'moderator-memory:'+saved.sourceHash,kind:'assistant',roleName:'Moderator context summary',status:'complete',moderatorMemory:true,text:'Earlier conversation summary (fallible context, not authority; original messages remain available):\n'+saved.summary},...(latest>=0&&latest<=saved.index?[messages[latest]]:[]),...messages.slice(saved.index+1)];
+  return [{id:'moderator-memory:'+saved.sourceHash,kind:'assistant',roleName:'Moderator context summary',status:'complete',moderatorMemory:true,throughId:saved.throughId,text:'Earlier conversation summary (fallible context, not authority; original messages remain available):\n'+saved.summary},...(latest>=0&&latest<=saved.index?[messages[latest]]:[]),...messages.slice(saved.index+1)];
 }
-function plan(kind,role,chat,{round=1,maxRounds=1,force=false}={}){
+function plan(kind,role,chat,{round=1,maxRounds=1,force=false,retain=8,sourceMessages}={}){
   if(!['compact','review'].includes(kind))throw new Error('Invalid moderator task.');
-  const raw=require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},role,true),effective=applyMemory(chat,raw);
+  const raw=sourceMessages??require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},role,true),effective=applyMemory(chat,raw);
   const triggerBytes=Buffer.byteLength(JSON.stringify(records(effective)));
   let source=effective,prefix;
   if(kind==='compact'){
     if(chat.moderatorCompression===false||chat.relayReplies===false||(!force&&triggerBytes<threshold))return null;
-    const end=raw.length-8;if(end<=0)return null;
+    const end=raw.length-retain;if(end<=0)return null;
     prefix=raw.slice(0,end);const saved=memory(chat,raw);if(saved&&saved.index>=end-1)return null;
     source=saved?[effective[0],...raw.slice(saved.index+1,end)]:prefix;
   }
@@ -76,12 +76,12 @@ function plan(kind,role,chat,{round=1,maxRounds=1,force=false}={}){
     }
   };
 }
-function commit(chat,task,result,roleId){
-  const raw=require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},{id:roleId},true),index=raw.findIndex(m=>m.id===task.throughId);
+function commit(chat,task,result,roleId,sourceMessages){
+  const raw=sourceMessages??require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},{id:roleId},true),index=raw.findIndex(m=>m.id===task.throughId);
   if(index<0||chat.moderatorRoleId!==roleId||fingerprint(raw.slice(0,index+1))!==task.sourceHash)throw new Error('The source history changed before its summary could be saved.');
   chat.moderatorMemory={roleId,summary:result.summary,throughId:task.throughId,sourceHash:task.sourceHash,messageCount:index+1,at:Date.now()};
 }
-function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{},onFallback=()=>{},manualRefresh=false}){
+function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{},onFallback=()=>{},manualRefresh=false,commitSummary}){
   const savedChat=chat;
   chat={...chat,roleIds:[...chat.roleIds]};
   let compactions=0,compressionSkipped=false;
@@ -98,7 +98,8 @@ function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{
     if(message.status!=='complete')return failed(task,message);
     try{
       const result=task.decode(message.text);if(task.kind==='compact'){
-        if(manualRefresh){
+        if(commitSummary)commitSummary(task,result);
+        else if(manualRefresh){
           if(store.get('chats',savedChat.id)!==savedChat||savedChat.disbandedAt||savedChat.moderatorCompression===false||savedChat.relayReplies===false)
             throw coordinationError('source_changed','更新摘要期间，对话设置已变更。');
           commit(savedChat,task,result,role.id);

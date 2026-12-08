@@ -25,6 +25,9 @@
     if (/^gpt-(?:4\.1|5(?:-codex)?|5\.[245]|5\.5-pro|5\.1(?:-codex(?:-max|-mini)?|-chat-latest)?)$/.test(model)) return 'retention';
     return '';
   }
+  // A threshold is a soft checkpoint, never the model's maximum context.
+  const supportsContextRollover = role => ['codex','claude'].includes(role?.engine);
+  const validContextRollover = value => value===0 || Number.isSafeInteger(value)&&value>=16000&&value<=2000000;
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
     const persona = chat?.rolePersonas?.[role.id];
@@ -34,6 +37,7 @@
       persona: persona?.persona ?? role.persona,
       examples: persona?.examples ?? role.examples,
       model: text(settings.model) || text(role.model),
+      contextRolloverTokens: supportsContextRollover(role) ? settings.contextRolloverTokens ?? role.contextRolloverTokens ?? 0 : 0,
       effort: supportsEffort(role.engine) && chosen !== modelDefault ? chosen : '',
       ...(supportsCodexSpeed(role) && {codexSpeed: settings.codexSpeed || role.codexSpeed || ''}),
       ...(cacheTtlValues(role).length && {promptCacheTtl:resolveCacheTtl(role,settings.promptCacheTtl) || resolveCacheTtl(role,role.promptCacheTtl)}),
@@ -52,7 +56,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, supportsContextRollover, validContextRollover, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);
