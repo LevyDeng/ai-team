@@ -69,7 +69,7 @@
       persona: persona?.persona ?? role.persona,
       examples: persona?.examples ?? role.examples,
       model: text(settings.model) || text(role.model),
-      nativeCompactTokens:nativeCompactionTokens({...role,nativeCompactTokens:settings.nativeCompactTokens ?? role.nativeCompactTokens}),
+      nativeCompactTokens:nativeCompactionTokens({...role,nativeCompactTokens:settings.nativeCompactTokens}) || nativeCompactionTokens(role),
       effort: supportsEffort(role.engine) && chosen !== modelDefault ? chosen : '',
       ...(supportsCodexSpeed(role) && {codexSpeed: settings.codexSpeed || role.codexSpeed || ''}),
       ...(cacheTtlValues(role).length && {promptCacheTtl:resolveCacheTtl(role,settings.promptCacheTtl) || resolveCacheTtl(role,role.promptCacheTtl)}),

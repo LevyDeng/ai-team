@@ -1355,7 +1355,8 @@ function submitChat(value) {
   const input=queueInput(prepared,value);
   if (value.mode === 'steer') {
     if(roleIds.length!==1||input.files.length||value.summary||prepared.invocation)throw new Error('插话只能向一位正在运行的 Codex 角色发送文字。输入内容已保留。');
-    const result = interactiveAgents.submit(chat.id,roleIds[0],{text,settings:input.roleSettings[roleIds[0]],steer:true});
+    const target=roleIds[0], {nativeCompactTokens}=effectiveRole(chat,store.get('roles',target));
+    const result = interactiveAgents.submit(chat.id,target,{text,settings:{...input.roleSettings[target],nativeCompactTokens},steer:true});
     if (chat.draft === text) chat.draft = '';
     store.save(); emit();
     return result;

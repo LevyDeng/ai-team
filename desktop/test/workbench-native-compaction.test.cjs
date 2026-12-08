@@ -15,8 +15,17 @@ test('CLI-native compaction options are per role and conversation and never chan
   assert.equal(effectiveRole(chat,{...role,nativeCompactTokens:undefined,contextRolloverTokens:75000}).nativeCompactTokens,0);
   const save=n=>store.saveChatRole(chat.id,role.id,{model:'',effort:'',nativeCompactTokens:n});
   save(120000);assert.equal(effectiveRole(chat,role).nativeCompactTokens,120000);
-  save(0);assert.equal(effectiveRole(chat,role).nativeCompactTokens,0);
-  save('');assert.equal(effectiveRole(chat,role).nativeCompactTokens,150000);
+  save(undefined);assert.equal(effectiveRole(chat,role).nativeCompactTokens,120000);
+  for(const unset of [0, '', null]){
+    save(120000);save(unset);
+    assert.equal(chat.roleSettings[role.id].nativeCompactTokens,undefined);
+    assert.equal(effectiveRole(chat,role).nativeCompactTokens,150000);
+  }
+  // Older rows may still contain a zero or null; resolve them without requiring a resave.
+  for(const unset of [0,'',null,undefined]){
+    chat.roleSettings[role.id].nativeCompactTokens=unset;
+    assert.equal(effectiveRole(chat,role).nativeCompactTokens,150000);
+  }
   assert.throws(()=>save(1),/CLI/);
   assert.equal(chat.nativeSessions[role.id].id,'keep-native-thread');
   assert.equal(nativeCompactionRange({...role,provider:'gemini'}),null);
@@ -30,7 +39,7 @@ test('avatar progress distinguishes configured triggers from configured and repo
   const override=effectiveRole({roleSettings:{agent:{nativeCompactTokens:80000}}},role);
   assert.deepEqual(nativeContextProgress(override,record),{limit:80000,basis:'threshold',percent:125,fill:100});
   const disabled=effectiveRole({roleSettings:{agent:{nativeCompactTokens:0}}},role);
-  assert.equal(nativeContextProgress(disabled,record),null);
+  assert.deepEqual(nativeContextProgress(disabled,record),{limit:200000,basis:'threshold',percent:50,fill:50});
   assert.equal(nativeContextProgress(role,{id:'session',contextCompacted:true}),null);
   const claude={...role,engine:'claude'};
   assert.deepEqual(nativeContextProgress(claude,record),{limit:200000,basis:'configured_window',percent:50,fill:50});

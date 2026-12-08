@@ -4,7 +4,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {historyFor} = require('./conversations.cjs');
 const {prepare} = require('./chat-context.cjs');
-const {buildPrompt} = require('./agents.cjs');
+const {argumentsFor,buildPrompt} = require('./agents.cjs');
 
 async function eventually(check) {
   for (let i=0;i<150;i++) {
@@ -16,9 +16,15 @@ async function eventually(check) {
 
 async function run({store,services,fixture,js,window}) {
   const [role,backup,another]=fixture.roles;
+  assert.equal(role.engine,'codex');
+  assert.equal(role.provider,'native');
+  store.saveRole({...role,nativeCompactTokens:150000});
   const a=store.createChat({name:'Source fixture',projectId:fixture.project.id,roleIds:[role.id]});
   const b=store.createChat({name:'Receiver fixture',projectId:fixture.project.id,roleIds:[role.id]});
   const c=store.createChat({name:'Second source fixture',projectId:fixture.project.id,roleIds:[role.id]});
+  store.saveChatRole(a.id,role.id,{model:'',effort:'',nativeCompactTokens:100000});
+  // Exercise a saved legacy zero from before zero became an inheritance marker.
+  b.roleSettings[role.id].nativeCompactTokens=0;
   const invoke=(command,...args)=>js(`api[${JSON.stringify('workflow-'+command)}](...${JSON.stringify(args)})`);
   const open=chat=>js(`(async()=>{await openConversationResult(${JSON.stringify(chat)});await openTools('workflow');})()`);
   const publicText=chat=>historyFor(chat,{},true).map(message=>message.text).join('\n');
@@ -93,6 +99,11 @@ async function run({store,services,fixture,js,window}) {
       ]})};
     }
     const chat=store.get('chats',id);
+    if (participant.id===role.id && [a.id,b.id].includes(id)) {
+      const limit=id===a.id?100000:150000;
+      assert.equal(participant.nativeCompactTokens,limit);
+      assert(argumentsFor(participant).includes('model_auto_compact_token_limit='+limit));
+    }
     const transfer=prepare(participant,project,{...chat,...context},false,buildPrompt);
     const message=store.message(id,{kind:'assistant',roleId:participant.id,roleName:participant.name,
       workflowRunId:context.workflowContextRunId,workflowTitle:context.workflowTitle,

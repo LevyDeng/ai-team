@@ -467,11 +467,12 @@ class Store {
     const promptCacheTtl = value.promptCacheTtl ?? chat.roleSettings[roleId].promptCacheTtl ?? '';
     if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
         !resolveCacheTtl(this.get('roles',roleId),value.promptCacheTtl)) throw new Error('请选择有效的缓存保鲜时长。');
-    const role=this.get('roles',roleId),compact=value.nativeCompactTokens??chat.roleSettings[roleId].nativeCompactTokens;
-    if(value.nativeCompactTokens!==undefined&&value.nativeCompactTokens!==''&&!validNativeCompaction(role,value.nativeCompactTokens))
-      throw new Error('请输入此 CLI 支持范围内的整数，0 为 CLI 默认。');
+    const role=this.get('roles',roleId), requested=value.nativeCompactTokens;
+    const compact=requested===undefined?chat.roleSettings[roleId].nativeCompactTokens:requested;
+    if(requested!=null&&requested!==''&&!validNativeCompaction(role,requested))
+      throw new Error('请输入此 CLI 支持范围内的压缩设置，留空或填 0 跟随角色默认。');
     chat.roleSettings[roleId] = { model: value.model.trim(), effort: value.effort };
-    if(compact!==undefined&&compact!==''&&validNativeCompaction(role,compact))chat.roleSettings[roleId].nativeCompactTokens=compact;
+    if(compact>0&&validNativeCompaction(role,compact))chat.roleSettings[roleId].nativeCompactTokens=compact;
     if (codexSpeed) chat.roleSettings[roleId].codexSpeed = codexSpeed;
     if (promptCacheTtl) chat.roleSettings[roleId].promptCacheTtl = promptCacheTtl;
     if (value.persona !== undefined) chat.rolePersonas[roleId] = conversations.copyPersona({

@@ -185,9 +185,12 @@ async function run({app, store, fixture, services, js, errors}) {
   await js(`openChatRole(${JSON.stringify(agy.id)});`);
   assert.equal(await js("$('chat-native-compact').value"),'180.125');
   await js("$('chat-native-compact').value='0';$('dialog-form').requestSubmit()");
-  await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===0);
+  await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===undefined);
   await until(()=>js("!$('dialog').open"));
-  await js(`openChatRole(${JSON.stringify(agy.id)});$('chat-native-compact').value='';$('dialog-form').requestSubmit();`);
+  await js(`openChatRole(${JSON.stringify(agy.id)});`);
+  assert.equal(await js("$('chat-native-compact').value"),'');
+  assert.match(await js("$('chat-native-compact-hint').textContent"),/0.*150k/u);
+  await js("$('chat-native-compact').value='';$('dialog-form').requestSubmit()");
   await until(()=>agyChat.roleSettings[agy.id].nativeCompactTokens===undefined);
   assert.deepEqual(errors,[]);
   app.exit(0);
