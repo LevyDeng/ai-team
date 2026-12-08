@@ -25,11 +25,20 @@
     if (/^gpt-(?:4\.1|5(?:-codex)?|5\.[245]|5\.5-pro|5\.1(?:-codex(?:-max|-mini)?|-chat-latest)?)$/.test(model)) return 'retention';
     return '';
   }
-  // A threshold is a soft checkpoint, never the model's maximum context.
-  const canSummarizeContext = role => ['codex','claude'].includes(role?.engine);
-  const supportsContextRollover = role => canSummarizeContext(role) ||
-    ['opencode','antigravity','cursor','kimi','codebuddy','workbuddy','custom-acp'].includes(role?.engine);
-  const validContextRollover = value => value===0 || Number.isSafeInteger(value)&&value>=16000&&value<=2000000;
+  function nativeCompactionRange(role) {
+    if(!role||(role.provider||'native')!=='native')return null;
+    if(role.engine==='codex')return [16000,2000000];
+    if(role.engine==='claude')return [100000,2000000];
+    if(role.engine==='opencode')return [1000,2000000];
+    return null;
+  }
+  function validNativeCompaction(role,value) {
+    const range=nativeCompactionRange(role);
+    return value===0||Boolean(range&&Number.isSafeInteger(value)&&value>=range[0]&&value<=range[1]);
+  }
+  function nativeCompactionTokens(role) {
+    return nativeCompactionRange(role)&&validNativeCompaction(role,role.nativeCompactTokens)?role.nativeCompactTokens:0;
+  }
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};
     const persona = chat?.rolePersonas?.[role.id];
@@ -39,7 +48,7 @@
       persona: persona?.persona ?? role.persona,
       examples: persona?.examples ?? role.examples,
       model: text(settings.model) || text(role.model),
-      contextRolloverTokens: supportsContextRollover(role) ? settings.contextRolloverTokens ?? role.contextRolloverTokens ?? 0 : 0,
+      nativeCompactTokens:nativeCompactionTokens({...role,nativeCompactTokens:settings.nativeCompactTokens ?? role.nativeCompactTokens}),
       effort: supportsEffort(role.engine) && chosen !== modelDefault ? chosen : '',
       ...(supportsCodexSpeed(role) && {codexSpeed: settings.codexSpeed || role.codexSpeed || ''}),
       ...(cacheTtlValues(role).length && {promptCacheTtl:resolveCacheTtl(role,settings.promptCacheTtl) || resolveCacheTtl(role,role.promptCacheTtl)}),
@@ -58,7 +67,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, canSummarizeContext, supportsContextRollover, validContextRollover, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

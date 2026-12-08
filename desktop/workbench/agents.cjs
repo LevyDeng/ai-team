@@ -18,6 +18,8 @@ const { desktopHome, usesDesktopLogin, usesDesktopTools, sharedTaskArgs } = requ
 const { waitForCliExit } = require('./cli-exit.cjs');
 const {waitForRemoteExit,connectionClosed,openRemoteCommand,waitForRemotePreparation}=require('./remote-exit.cjs');
 const vendors = require('./vendor-agents.cjs');
+const {nativeCompactionTokens}=require('./chat-settings.js');
+const nativeCompaction=require('./native-compaction.cjs');
 const { AcpClient } = require('./acp-client.cjs');
 const remoteAntigravity = require('./remote-antigravity.cjs');
 const zcode = require('./zcode-cli.cjs');
@@ -79,6 +81,8 @@ function argumentsFor(role,session,openCodeFlags) {
     // Native account WebSockets may bypass HTTP proxy handling. Use the supported HTTP/SSE transport per invocation.
     if (!role.provider || role.provider === 'native') args.unshift('-c', 'model_provider="relay_native_http"', '-c', 'model_providers.relay_native_http.name="OpenAI"', '-c', 'model_providers.relay_native_http.requires_openai_auth=true', '-c', 'model_providers.relay_native_http.wire_api="responses"', '-c', 'model_providers.relay_native_http.supports_websockets=false');
     if(role.provider==='native'&&(session?.disableRequestCompression||session?.record?.disableRequestCompression))args.unshift('-c','features.enable_request_compression=false');
+    const compact=role.moderatorTask?0:nativeCompactionTokens(role);
+    if(compact)args.unshift('-c','model_auto_compact_token_limit='+compact);
     if (role.model) args.push('-m', role.model);
     if (role.effort) args.push('-c', 'model_reasoning_effort=' + JSON.stringify(role.effort));
     if (supportsCodexSpeed(role) && ['default', 'fast'].includes(role.codexSpeed)) {
@@ -207,6 +211,7 @@ class Agents {
     if (shared && !String(role.model || '').trim()) { const error = new Error('Choose a model for this role or chat before reusing desktop Codex login. Its desktop default is not used.'); error.code = 'CODEX_MODEL_REQUIRED'; throw error; }
     if (this.network) env = await this.network.environmentFor(role, env);
     Object.assign(env,promptCache.claudeCacheEnv(role));
+    if(role.engine==='claude')nativeCompaction.environment(role,env);
     if (!shared) fs.mkdirSync(env.CODEX_HOME, { recursive: true }); fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
     if (role.engine === 'codex' && role.provider === 'native') await requireCodexLogin(executable, env, { authArgs: shared ? [] : fileAuthArgs, desktop: shared });
     const nativeArgs = shared || role.engine === 'codex' && role.workflowRouting
@@ -264,8 +269,9 @@ class Agents {
       for (const name of Object.keys(mcp)) extra.push('--allowedTools', 'mcp__' + name + '__*');
     } else if (Object.keys(mcp).length && role.engine === 'opencode') {
       const entries = Object.fromEntries(Object.entries(mcp).map(([name, config]) => [name, config.command ? { type: 'local', command: [config.command, ...config.args], environment: config.env, enabled: true } : { type: 'remote', url: config.url, headers: { Authorization: config.headers.Authorization.replace(/\$\{([^}]+)\}/g, (_m, key) => env[key]) }, enabled: true }]));
-      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ mcp: entries });
+      nativeCompaction.environment(role,env,entries);
     }
+    if(role.engine==='opencode'&&!Object.keys(mcp).length)nativeCompaction.environment(role,env);
     if((role.moderatorTask||role.workflowRouting)&&role.engine==='claude'){
       extra.push('--strict-mcp-config','--tools','','--settings','{"disableAllHooks":true}');if(!Object.keys(mcp).length)extra.push('--mcp-config','{"mcpServers":{}}');
     }
@@ -645,7 +651,7 @@ class Agents {
         this.jobs.set(jobId, transport); stream.on('data', consume); stream.stderr.on('data', consumeError);
         for (const target of mcpTargets) if (target.token) secrets.push(target.token);
         const completion=waitForRemoteExit(stream,()=>state.error||state.warning||errors,{signal:stop.signal});
-        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, managed: Boolean(location.managed), mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
+        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, nativeCompactTokens:moderation?0:nativeCompactionTokens(role), managed: Boolean(location.managed), mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
         catch(error){attemptError=error;shutdownConfirmed=stop.signal.aborted?error.exitCode===130:Number.isInteger(error.exitCode)&&error.exitCode!==137;throw error;}
         finally{diagnostics?.end(attemptError,state,observedExitCode);stream.removeListener('data',consume);stream.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);}
         if(state.error)throw new Error(state.error);

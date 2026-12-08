@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { settings: proxySettings } = require('./proxy.cjs');
 const conversations = require('./conversations.cjs');
-const {resolveCacheTtl,supportsCodexSpeed,supportsContextRollover,validContextRollover} = require('./chat-settings.js');
+const {resolveCacheTtl,supportsCodexSpeed,validNativeCompaction,nativeCompactionTokens} = require('./chat-settings.js');
 const {workflowTotals} = require('./prompt-cache.cjs');
 const {isVendor,supportsRemote,customSettings}=require('./vendor-agents.cjs');
 const {engine:geminiWebEngine}=require('./gemini-web.cjs');
@@ -314,11 +314,11 @@ class Store {
         value.codexSpeed && !supportsCodexSpeed(next))) throw new Error('请选择有效的 Codex 速度。');
     if (supportsCodexSpeed(next) && codexSpeed) next.codexSpeed = codexSpeed;
     else delete next.codexSpeed;
-    if(value.contextRolloverTokens!==undefined && !validContextRollover(value.contextRolloverTokens))
-      throw new Error('自动换会话阈值请输入 16000 至 2000000 的整数，0 为关闭。');
-    const rollover=value.contextRolloverTokens??previous.contextRolloverTokens;
-    if(supportsContextRollover(next)&&rollover)next.contextRolloverTokens=rollover;
-    else delete next.contextRolloverTokens;
+    delete next.contextRolloverTokens;
+    if(value.nativeCompactTokens!==undefined&&!validNativeCompaction(next,value.nativeCompactTokens))
+      throw new Error('请输入此 CLI 支持范围内的整数，0 为 CLI 默认。');
+    next.nativeCompactTokens=nativeCompactionTokens({...next,nativeCompactTokens:value.nativeCompactTokens??previous.nativeCompactTokens});
+    if (!next.nativeCompactTokens) delete next.nativeCompactTokens;
     if (next.baseUrl) { const u = new URL(next.baseUrl); if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('Use an HTTPS API base URL without credentials.'); }
     const cacheTtl = resolveCacheTtl(next,value.promptCacheTtl ?? previous.promptCacheTtl);
     if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
@@ -467,11 +467,11 @@ class Store {
     const promptCacheTtl = value.promptCacheTtl ?? chat.roleSettings[roleId].promptCacheTtl ?? '';
     if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
         !resolveCacheTtl(this.get('roles',roleId),value.promptCacheTtl)) throw new Error('请选择有效的缓存保鲜时长。');
-    const rollover=value.contextRolloverTokens??chat.roleSettings[roleId].contextRolloverTokens;
-    if(value.contextRolloverTokens!==undefined && value.contextRolloverTokens!=='' && !validContextRollover(value.contextRolloverTokens))
-      throw new Error('自动换会话阈值请输入 16000 至 2000000 的整数，0 为关闭。');
+    const role=this.get('roles',roleId),compact=value.nativeCompactTokens??chat.roleSettings[roleId].nativeCompactTokens;
+    if(value.nativeCompactTokens!==undefined&&value.nativeCompactTokens!==''&&!validNativeCompaction(role,value.nativeCompactTokens))
+      throw new Error('请输入此 CLI 支持范围内的整数，0 为 CLI 默认。');
     chat.roleSettings[roleId] = { model: value.model.trim(), effort: value.effort };
-    if(rollover!==undefined&&rollover!==''&&supportsContextRollover(this.get('roles',roleId)))chat.roleSettings[roleId].contextRolloverTokens=rollover;
+    if(compact!==undefined&&compact!==''&&validNativeCompaction(role,compact))chat.roleSettings[roleId].nativeCompactTokens=compact;
     if (codexSpeed) chat.roleSettings[roleId].codexSpeed = codexSpeed;
     if (promptCacheTtl) chat.roleSettings[roleId].promptCacheTtl = promptCacheTtl;
     if (value.persona !== undefined) chat.rolePersonas[roleId] = conversations.copyPersona({

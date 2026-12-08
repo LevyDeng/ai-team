@@ -1,0 +1,60 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {Store}=require('../workbench/store.cjs');
+const {effectiveRole,nativeCompactionRange}=require('../workbench/chat-settings.js');
+const {argumentsFor,Agents}=require('../workbench/agents.cjs');
+const {interactiveArgs}=require('../workbench/interactive-agent.cjs');
+const compact=require('../workbench/native-compaction.cjs');
+
+test('CLI-native compaction options are per role and conversation and never change the bound session',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-native-compact-'));
+  const store=new Store(dir,dir);t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const role=store.saveRole({...store.state.roles[0],engine:'codex',provider:'native',nativeCompactTokens:150000});
+  const chat=store.createChat({projectId:store.state.projects[0].id,roleIds:[role.id]});
+  chat.nativeSessions={[role.id]:{id:'keep-native-thread',confirmed:true,status:'ready'}};
+  assert.equal(effectiveRole(chat,role).nativeCompactTokens,150000);
+  assert.equal(effectiveRole(chat,{...role,nativeCompactTokens:undefined,contextRolloverTokens:75000}).nativeCompactTokens,0);
+  const save=n=>store.saveChatRole(chat.id,role.id,{model:'',effort:'',nativeCompactTokens:n});
+  save(120000);assert.equal(effectiveRole(chat,role).nativeCompactTokens,120000);
+  save(0);assert.equal(effectiveRole(chat,role).nativeCompactTokens,0);
+  save('');assert.equal(effectiveRole(chat,role).nativeCompactTokens,150000);
+  assert.throws(()=>save(1),/CLI/);
+  assert.equal(chat.nativeSessions[role.id].id,'keep-native-thread');
+  assert.equal(nativeCompactionRange({...role,provider:'gemini'}),null);
+  assert.equal(nativeCompactionRange({...role,engine:'custom-acp'}),null);
+  assert.throws(()=>store.saveRole({...role,engine:'claude',nativeCompactTokens:99999}),/CLI/);
+});
+test('Codex passes the real option through both CLI entry points without adding a fresh session',()=>{
+  const role={engine:'codex',provider:'native',nativeCompactTokens:150000},session={id:'keep-native-thread',resumed:true};
+  const normal=argumentsFor(role,session),interactive=interactiveArgs(role,'context.txt',session);
+  for(const args of [normal,interactive]){
+    assert(args.includes('model_auto_compact_token_limit=150000'));
+    assert.equal(args[args.indexOf('resume')+1],session.id);
+    assert(!args.includes('--ephemeral'));
+  }
+  for(const settings of [{nativeCompactTokens:0},{provider:'openai'},{moderatorTask:true}]){
+    assert(!argumentsFor({...role,...settings},session).some(arg=>arg.startsWith('model_auto_compact_token_limit=')));
+  }
+});
+test('Claude uses its native launch window; OpenCode uses reserved room, not a fabricated context limit',()=>{
+  const claude={engine:'claude',provider:'native',nativeCompactTokens:150000},env={};
+  compact.environment(claude,env);assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,'150000');
+  const noEnv={};compact.environment({...claude,nativeCompactTokens:99999},noEnv);assert.deepEqual(noEnv,{});
+  const openCode={engine:'opencode',provider:'native',nativeCompactTokens:24000};
+  const ocEnv={OPENCODE_CONFIG_CONTENT:JSON.stringify({compaction:{auto:false,buffer:'20%',keep:{tokens:9000}},mcp:{existing:{enabled:false}}})};
+  compact.environment(openCode,ocEnv,{fixture:{enabled:true}});
+  assert.deepEqual(JSON.parse(ocEnv.OPENCODE_CONFIG_CONTENT),{
+    compaction:{auto:false,reserved:24000,keep:{tokens:9000}},mcp:{existing:{enabled:false},fixture:{enabled:true}}
+  });
+  assert.throws(()=>compact.environment(openCode,{OPENCODE_CONFIG_CONTENT:'unparseable'}),/OpenCode/);
+  const none={};compact.environment({engine:'cursor',provider:'native',nativeCompactTokens:150000},none);assert.deepEqual(none,{});
+});
+test('The Claude CLI launch builder actually receives the per-role auto-compact window',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-claude-native-compact-'));
+  const store=new Store(dir,dir);t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const role={...store.state.roles[1],engine:'claude',executable:process.execPath,provider:'native',nativeCompactTokens:150000,allowLocationTools:false};
+  const agents=new Agents(store,{get:()=>''},{},()=>{});t.after(()=>agents.close());
+  const prepared=await agents.prepareLocal(role,dir,store.state.projects[0]);
+  assert.equal(prepared.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,'150000');
+  const moderator=await agents.prepareLocal({...role,moderatorTask:true},dir,store.state.projects[0]);
+  assert.equal(moderator.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,undefined);
+});

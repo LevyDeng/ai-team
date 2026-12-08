@@ -117,6 +117,11 @@ def main():
     cache_keys = ('FORCE_PROMPT_CACHING_5M', 'ENABLE_PROMPT_CACHING_1H')
     if request['engine'] == 'claude' and cache_ttl in ('5m', '1h'):
         env.update(zip(cache_keys, ('1', '0') if cache_ttl == '5m' else ('0', '1')))
+    compact = request.get('nativeCompactTokens')
+    if type(compact) is not int or not 1 <= compact <= 2000000:
+        compact = 0
+    if request['engine'] == 'claude' and compact >= 100000:
+        env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'] = str(compact)
     mcp = {}
     for index, target in enumerate(request.get('mcpTargets', [])):
         name = 'location_' + str(index)
@@ -135,8 +140,19 @@ def main():
         command += ['--mcp-config', config]
         for name in mcp:
             command += ['--allowedTools', 'mcp__' + name + '__*']
-    if mcp and request['engine'] == 'opencode':
-        env['OPENCODE_CONFIG_CONTENT'] = json.dumps({'mcp': {name: {'type': 'remote', 'url': config['url'], 'headers': {'Authorization': 'Bearer ' + env['RELAY_MCP_' + name.split('_')[-1]]}, 'enabled': True} for name, config in mcp.items()}})
+    if request['engine'] == 'opencode' and (mcp or compact >= 1000):
+        config = json.loads(env.get('OPENCODE_CONFIG_CONTENT') or '{}') if compact >= 1000 else {}
+        if not isinstance(config, dict):
+            raise ValueError('OpenCode inline config is not a JSON object.')
+        if mcp:
+            config.setdefault('mcp', {}).update({name: {'type': 'remote', 'url': entry['url'], 'headers': {
+                'Authorization': 'Bearer ' + env['RELAY_MCP_' + name.split('_')[-1]]}, 'enabled': True}
+                for name, entry in mcp.items()})
+        if compact >= 1000:
+            settings = config.setdefault('compaction', {})
+            settings.pop('buffer', None)
+            settings['reserved'] = compact
+        env['OPENCODE_CONFIG_CONTENT'] = json.dumps(config)
     if request.get('managed'):
         engine = request['engine']
         if engine not in ('claude', 'codex'):
@@ -152,6 +168,8 @@ def main():
         forwarded_env = [arg for name in allowed_env if name in env for arg in ('--env', name)]
         if engine == 'claude' and cache_ttl in ('5m', '1h'):
             forwarded_env += [arg for name in cache_keys for arg in ('--env', name + '=' + env[name])]
+        if engine == 'claude' and compact >= 100000:
+            forwarded_env += ['--env', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=' + str(compact)]
         forwarded_env += [arg for index in range(len(mcp)) for arg in ('--env', 'RELAY_MCP_' + str(index))]
         command = docker + ['run', '--rm', '-i', '--init', '--name', container, '--network', 'host',
                             '--memory=896m', '--memory-swap=1088m', '--pids-limit=256', '--log-driver=none',

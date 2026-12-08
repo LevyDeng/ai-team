@@ -32,7 +32,7 @@ async function run({app, store, fixture, services, js, errors}) {
   await until(()=>js(`Boolean($('chat-effort').querySelector('[value="ultra"]'))`));
   assert.equal(await js(`Boolean($('quick-effort').querySelector('[value="ultra"]'))`),true);
   assert.equal(await js(`$('chat-codex-speed').value`),'');
-  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('chat-codex-speed').value='fast';$('dialog-form').requestSubmit()`);
+  await js(`$('chat-model-picker').querySelector('input').value='deep-fixture';$('chat-effort').value='ultra';$('chat-codex-speed').value='fast';$('chat-native-compact').value='120000';$('dialog-form').requestSubmit()`);
   await until(()=>chat.roleSettings[first.id].effort==='ultra');
   await until(()=>hasBadge(memberBadge));
   assert.equal(await hasBadge(otherChatBadge),false);
@@ -47,6 +47,7 @@ async function run({app, store, fixture, services, js, errors}) {
   await until(()=>chat.lastDiscussion?.state==='answered');
   assert.deepEqual(runs,[['deep-fixture','ultra']]);
   assert(speedArgs[0].includes('service_tier="fast"'));
+  assert(speedArgs[0].includes('model_auto_compact_token_limit=120000'));
   assert.equal(chat.roleSettings[first.id].codexSpeed, 'fast');
   const replyBadge=`#msg-${chat.messages.find(message=>message.kind==='assistant').id} .avatar-fast`;
   await until(()=>hasBadge(replyBadge));
@@ -66,7 +67,7 @@ async function run({app, store, fixture, services, js, errors}) {
   await js(`showPage('roles');editRole(role(${JSON.stringify(first.id)}));`);
   await until(()=>js(`Boolean($('r-effort').querySelector('[value="ultra"]'))`));
   assert.equal(await js(`$('r-codex-speed-field').hidden`),false);
-  await js(`$('r-model').value='deep-fixture';$('r-effort').value='ultra';$('r-codex-speed').value='fast';$('r-context-rollover').value='120000';$('role-form').requestSubmit()`);
+  await js(`$('r-model').value='deep-fixture';$('r-effort').value='ultra';$('r-codex-speed').value='fast';$('r-native-compact').value='150000';$('role-form').requestSubmit()`);
   await until(()=>store.get('roles',first.id).codexSpeed==='fast');
   await until(()=>js(`role(${JSON.stringify(first.id)}).codexSpeed==='fast'`));
   await until(()=>hasBadge(roleBadge));
@@ -158,49 +159,6 @@ async function run({app, store, fixture, services, js, errors}) {
   assert.equal(await js(`$('input').value`),'@'+guest.name+' Keep this draft');
   assert.equal(group.messages.length,2);
   await assert.rejects(js(`api.send({chatId,text:'Blocked guest',roleIds:[${JSON.stringify(guest.id)}]})`),/当前无法在此群聊发言/);
-  const rollover=store.createChat({projectId:fixture.project.id,roleIds:[first.id],name:'Auto rollover fixture'});
-  assert.equal(store.get('roles',first.id).contextRolloverTokens,120000);
-  await js(`(async()=>{state=await api.snapshot();chatId=${JSON.stringify(rollover.id)};activateChat();openChatRole(${JSON.stringify(first.id)});})()`);
-  assert.match(await js("$('chat-context-rollover-field').textContent"),/跟随角色（120000 tokens）/u);
-  await js("$('chat-context-rollover').value='80000';$('dialog-form').requestSubmit()");
-  await until(()=>rollover.roleSettings[first.id].contextRolloverTokens===80000);
-  store.message(rollover.id,{kind:'user',status:'accepted',text:'EARLY_LOCAL_ONLY'});
-  store.message(rollover.id,{kind:'assistant',status:'complete',roleId:first.id,text:'Artifact path: report.txt'});
-  rollover.nativeSessions={[first.id]:{id:'old-token-session',confirmed:true,status:'ready',lastContextTokens:90000,contextUpdatedAt:Date.now()}};
-  const calls=[];
-  let target=rollover, failBeforeSubmit=false;
-  services.agents.run=async (chatId,profile,_project,_signal,_summary,context)=>{
-    assert.equal(chatId,target.id);
-    const task=context.moderatorTask;
-    if(task){
-      calls.push('handoff');
-      assert.equal(profile.codexDesktopTools,false);
-      assert.match(task.prompt,/EARLY_LOCAL_ONLY/u);
-      assert.doesNotMatch(task.prompt,/NEXT_USER\b/u);
-      return store.message(chatId,{kind:'assistant',moderatorTask:'compact',status:'complete',text:JSON.stringify({
-        kind:task.kind,token:task.token,sourceHash:task.sourceHash,summary:'EARLY_LOCAL_ONLY. Artifact: report.txt.'
-      })});
-    }
-    calls.push('participant');
-    assert.equal(target.nativeSessions[first.id],undefined);
-    const source=require('./conversations.cjs').historyFor({...target,useNativeHandoff:true},profile);
-    assert(source[0]?.moderatorMemory);assert.match(source[0].text,/report\.txt/u);assert.equal(source.at(-1).text,'NEXT_USER');
-    return store.message(chatId,{kind:'assistant',status:failBeforeSubmit?'failed':'complete',roleId:profile.id,text:'Fixture reply'});
-  };
-  await js("api.send({chatId,text:'NEXT_USER'})");
-  await until(()=>!services.running.has(rollover.id)&&rollover.lastDiscussion?.state==='answered');
-  assert.deepEqual(calls,['handoff','participant']);
-  assert(rollover.messages.some(message=>message.kind==='system'&&message.text.includes('带入交接摘要')));
-  target=store.createChat({projectId:fixture.project.id,roleIds:[first.id],name:'Rollover rollback fixture'});
-  failBeforeSubmit=true;
-  store.message(target.id,{kind:'user',status:'accepted',text:'EARLY_LOCAL_ONLY'});
-  store.message(target.id,{kind:'assistant',roleId:first.id,status:'complete',text:'Artifact: report.txt'});
-  const original={id:'unsubmitted-old-session',confirmed:true,status:'ready',lastContextTokens:130000,contextUpdatedAt:Date.now()};
-  target.nativeSessions={[first.id]:original};
-  await js(`api.send({chatId:${JSON.stringify(target.id)},text:'NEXT_USER'})`);
-  await until(()=>!services.running.has(target.id)&&target.lastDiscussion?.state==='failed');
-  assert.equal(target.nativeSessions[first.id],original);
-  assert.deepEqual(calls,['handoff','participant','handoff','participant']);
   assert.deepEqual(errors,[]);
   app.exit(0);
 }

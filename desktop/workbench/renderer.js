@@ -1042,12 +1042,20 @@ function updateCacheTtlField(id, role, inheritedValue) {
       : family==='retention' ? '延长保鲜允许保留最长 24 小时，实际时长由平台决定。'
         : '当前模型的缓存保鲜时长由平台管理。';
 }
-function contextRolloverField(id,value,inherited,engine) {
-  const label=inherited===undefined?'留空关闭':'留空跟随角色（'+(inherited?inherited+' tokens':'关闭')+'），填 0 则仅在本对话关闭';
-  const extra=engine&&window.deskChatSettings.canSummarizeContext({engine})?'':' 其他引擎需上报可验证水位；没有可复用摘要时，需启用 Codex 或 Claude 群聊主持人。';
-  return '<label id="'+id+'-field">自动换会话阈值（tokens）<input id="'+id+
-    '" type="number" min="0" max="2000000" step="1" value="'+esc(value??'')+
-    '" inputmode="numeric"><small class="hint">'+label+'。启用范围 16000 至 2000000。达到阈值后在下次发言前交接，可能额外调用一次模型；没有可靠水位或摘要失败时保留旧会话。'+extra+'</small></label>';
+function nativeCompactionField(id,value) {
+  return '<label id="'+id+'-field" hidden><span id="'+id+'-label"></span>'+
+    '<input id="'+id+'" type="number" min="0" max="2000000" step="1" value="'+esc(value??'')+
+    '" inputmode="numeric"><small class="hint" id="'+id+'-hint"></small></label>';
+}
+function updateNativeCompactionField(id,role,inherited){
+  const range=window.deskChatSettings.nativeCompactionRange(role);
+  $(id+'-field').hidden=!range;
+  if(!range)return;
+  const engine=role.engine,buffer=engine==='opencode';
+  $(id+'-label').textContent=buffer?'CLI 原生压缩预留（tokens）':engine==='claude'?'CLI 原生压缩窗口（tokens）':'CLI 原生压缩阈值（tokens）';
+  const meaning=buffer?'预留越大，OpenCode 越早在原会话中压缩。':'由 CLI 在原会话内执行压缩，不更换会话。';
+  $(id+'-hint').textContent=(inherited===undefined?'留空使用 CLI 默认':'留空跟随角色（'+(inherited?inherited+' tokens':'CLI 默认')+'）')+
+    '；填 0 用 CLI 默认。可设置 '+range[0]+' 至 '+range[1]+'。'+meaning;
 }
 function nativeContextLevel(record) {
   if(!record?.id) return null;
@@ -1149,9 +1157,9 @@ function openChatRole(id) {
     const model=chatModelPicker.value().trim();
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
-    const rollover=$('chat-context-rollover');
-    await api['chat-role-settings'](c.id, id, {model,effort,...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
-      ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...(rollover && {contextRolloverTokens:rollover.value===''?'':Number(rollover.value)}),...readRole()});
+    const compact=$('chat-native-compact');
+    await api['chat-role-settings'](c.id, id, {model,effort,...(compact&&!$('chat-native-compact-field').hidden&&{nativeCompactTokens:compact.value===''?'':Number(compact.value)}),...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
+      ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...readRole()});
     quickSettings(); toast('已保存本对话的角色设置');
   });
   if (codexSpeed) {
@@ -1159,8 +1167,8 @@ function openChatRole(id) {
       codexSpeedField('chat-codex-speed',selection.codexSpeed,role(id)?.codexSpeed||''));
   }
   $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('chat-cache-ttl',selection.promptCacheTtl));
-  if(window.deskChatSettings.supportsContextRollover(r))
-    $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('chat-context-rollover',selection.contextRolloverTokens,role(id)?.contextRolloverTokens||0,r.engine));
+  $('chat-model-picker').closest('label').insertAdjacentHTML('afterend',nativeCompactionField('chat-native-compact',selection.nativeCompactTokens));
+  updateNativeCompactionField('chat-native-compact',r,role(id)?.nativeCompactTokens||0);
   const syncCacheTtl = () => {
     const base=role(id);
     updateCacheTtlField('chat-cache-ttl',{...r,model:chatModelPicker.value().trim()||base?.model},base?.promptCacheTtl||'');
@@ -1187,38 +1195,27 @@ function openChatRole(id) {
   if (!zcode) chatModelPicker.update();
   $('chat-role-output').onclick = () => { $('dialog').close(); activityRoleId = id; activityRunId = undefined; activityFollow = true; action(() => openTools('activity')); };
   const native=c.nativeSessions?.[id],meter=nativeContextLevel(native);
-  const canRefresh=c.roleIds.length>1&&c.moderatorRoleId&&roleEnabled(c.moderatorRoleId)&&c.moderatorCompression!==false&&c.relayReplies!==false;
   $('chat-role-output').insertAdjacentHTML('afterend',`<section class="native-session-setting">
     <h3>原生会话</h3><p class="hint" id="chat-native-session"></p>
     <p class="hint" id="chat-context-meter" hidden></p>
-    <p class="hint native-context-warning" id="chat-context-warning" hidden>沿用较大的会话时，多次模型请求可能反复处理大量历史。重建会话不会删除聊天记录，但旧会话中的工具输出不会自动带入。</p>
-    <div class="native-session-actions"><button type="button" class="quiet" id="chat-session-reset">重新建立原生会话</button>
-    ${canRefresh?'<button type="button" class="quiet" id="chat-session-slim">更新摘要并重建会话</button>':''}</div>
-    <p class="hint">重建后，下次发送使用新会话。更新摘要仅在有未摘要的较早消息时调用主持人，可能产生一次额外费用。</p>
+    <p class="hint native-context-warning" id="chat-context-warning" hidden>上下文较大时可调整 CLI 原生压缩设置，在同一会话中压缩。</p>
+    <button type="button" class="quiet" id="chat-session-reset">重新建立原生会话</button>
+    <p class="hint">重建用于更换会话，不是原生压缩。聊天记录保留，但旧会话里的工具输出不会自动带入。</p>
   </section>`);
-  const info=$('chat-native-session'), meterInfo=$('chat-context-meter'), warning=$('chat-context-warning');
+  const info=$('chat-native-session'),meterInfo=$('chat-context-meter'),warning=$('chat-context-warning');
   info.textContent=native?.id?'会话 ID：'+native.id+(native.status==='uncertain'?' · 上一轮状态未确认':'')+(native.disableRequestCompression?' · 已为此会话关闭请求压缩（兼容恢复）':''):'尚未建立原生会话';
   if(meter){meterInfo.textContent=meter.detail;meterInfo.hidden=false;warning.hidden=meter.level==='ok';}
-  const reset=$('chat-session-reset'),slim=$('chat-session-slim');
-  const buttons=[reset,slim].filter(Boolean);
-  for(const button of buttons)button.disabled=!native;
-  const rebuild=refreshSummary=>action(async()=>{
-    for(const button of buttons)button.disabled=true;
-    if(refreshSummary)slim.textContent='正在更新群聊摘要…';
+  const reset=$('chat-session-reset');
+  reset.disabled=!native;
+  reset.onclick=()=>action(async()=>{
+    reset.disabled=true;
     let success=false;
     try{
-      state=await api['chat-session-reset'](c.id,id,{expectedSessionId:native?.id,refreshSummary});
-      success=true;
-      info.textContent='下次发送将建立新的原生会话，聊天记录已保留。';
-      meterInfo.hidden=warning.hidden=true;
-      toast(refreshSummary?'已处理群聊摘要并重建原生会话':'已清除本角色的原生会话绑定');
-    }finally{
-      if(slim)slim.textContent='更新摘要并重建会话';
-      for(const button of buttons)button.disabled=success||!native;
-    }
+      state=await api['chat-session-reset'](c.id,id,native?.id);
+      success=true;info.textContent='下次发送将建立新的原生会话，聊天记录已保留。';
+      meterInfo.hidden=warning.hidden=true;toast('已清除本角色的原生会话绑定');
+    }finally{reset.disabled=success||!native;}
   });
-  reset.onclick=()=>rebuild(false);
-  if(slim)slim.onclick=()=>rebuild(true);
 }
 function renderSpeakingOrder() {
   const ids = composerRecipients().roleIds, moderatorId = chat()?.moderatorRoleId;
@@ -2305,7 +2302,7 @@ function editRole(r) {
   $('r-provider').closest('label').insertAdjacentHTML('afterend', `<label id="r-login-source-field">Codex 登录来源<select id="r-login-source">${options([['isolated','独立登录（此角色专用）'],['desktop','复用桌面版 Codex 登录']],value.codexLoginSource || 'isolated')}</select><small class="hint" id="r-login-source-hint"></small></label>`);
   $('role-model-picker').closest('label').insertAdjacentHTML('afterend',codexSpeedField('r-codex-speed',value.codexSpeed));
   $('role-model-picker').closest('label').insertAdjacentHTML('afterend',cacheTtlField('r-cache-ttl',value.promptCacheTtl));
-  $('role-model-picker').closest('label').insertAdjacentHTML('afterend',contextRolloverField('r-context-rollover',value.contextRolloverTokens));
+  $('role-model-picker').closest('label').insertAdjacentHTML('afterend',nativeCompactionField('r-native-compact',value.nativeCompactTokens));
   $('r-login-source-field').insertAdjacentHTML('afterend','<div id="r-desktop-tools-field" class="wide"><div class="desktop-tool-inheritance"><strong id="r-desktop-tools-status"></strong><button type="button" id="r-desktop-tools-toggle" aria-describedby="r-desktop-tools-status"></button></div><input type="checkbox" id="r-desktop-tools" '+(value.codexDesktopTools===false?'':'checked')+' hidden><small class="hint">继承桌面版已启用的 MCP 和插件，适用于发言和主持人。关闭后仅使用本工具提供的工具。</small></div>');
   const remoteAntigravity = () => $('r-engine').value === 'antigravity' && $('r-location').value !== 'local';
   const customAcp = () => $('r-engine').value === 'custom-acp';
@@ -2421,7 +2418,7 @@ function editRole(r) {
       if($('role-connection').open)action(detectRuntime);
     } else if(vendor){$('agent-runtime-title').textContent=vendorKinds[engine]+(remote ? ' · ' + locationOf($('r-location').value).name : ' · 官方账号优先');$('agent-runtime-help').textContent=engine==='antigravity'?(remote ? '一键检测和安装官方 agy，然后在本机浏览器授权。登录归这个 VPS 的 SSH 用户使用。' : '使用 Google 账号登录；模型以列表为准，额度可用 /usage 查看。'):engine==='workbuddy'?'桌面引擎登录尚未兼容，请改用官方 CLI，以 WorkBuddy 同站点、同账号登录。':engine==='kimi'?'使用 Kimi Code 账号登录，首次需浏览器授权。':engine==='cursor'?'使用 Cursor 账号登录，可能需单独完成浏览器授权。':'使用 WorkBuddy 同站点、同账号登录 CLI；各角色共用登录，额度按站点和套餐计算。';if(!remote&&$('role-connection').open)action(detectRuntime);}
     refreshLoginSource();
-    $('r-context-rollover-field').hidden = !window.deskChatSettings.supportsContextRollover({engine});
+    updateNativeCompactionField('r-native-compact',{engine,provider:$('r-provider').value});
     $('r-codex-speed-field').hidden = !window.deskChatSettings.supportsCodexSpeed({engine,provider:$('r-provider').value});
   }
   $('r-engine').addEventListener('change',refreshAgentKind);$('r-provider').addEventListener('change',refreshAgentKind);$('r-location').addEventListener('change',refreshAgentKind);refreshAgentKind();
@@ -2532,7 +2529,7 @@ function editRole(r) {
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
     const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
       ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}),
-      ...(!$('r-context-rollover-field').hidden && {contextRolloverTokens:Number($('r-context-rollover').value)}) });
+      ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:Number($('r-native-compact').value)}) });
     $('r-slack-token').value='';
     savedRoleId = next.id;
     roleId = next.id;

@@ -1238,50 +1238,18 @@ handle('chat-role-settings', (chatId, roleId, value) => {
   const chat = store.saveChatRole(chatId, roleId, value);
   emit(); return chat;
 });
-handle('chat-session-reset', async (chatId, roleId, expectedSessionId, options = {}) => {
-  // The stale-session link already passes the expected ID as the third argument.
-  if(expectedSessionId && typeof expectedSessionId==='object'){
-    options=expectedSessionId;expectedSessionId=options.expectedSessionId;
-  }
+handle('chat-session-reset', (chatId, roleId, expectedSessionId) => {
   const chat = activeChat(chatId);
-  const current = () => Object.hasOwn(chat.nativeSessions || {}, roleId) ? chat.nativeSessions[roleId] : undefined;
-  const binding = current();
+  const binding = Object.hasOwn(chat.nativeSessions || {}, roleId) ? chat.nativeSessions[roleId] : undefined;
   if (!chat.roleIds.includes(roleId) && !binding) throw new Error('此角色在该对话中没有可重建的原生会话。');
   if (inputBusy(chatId,true) || interactiveAgents.active(chatId) || inputQueue.dispatching.has(chatId))
     throw new Error('请先暂停讨论并结束本对话的交互终端，再重建原生会话。');
   if (expectedSessionId !== undefined && binding?.id !== expectedSessionId) throw new Error('原生会话已变更，请重新确认后再重建。');
-  const reset = () => {
-    if(activeChat(chatId)!==chat || current()!==binding || (expectedSessionId!==undefined && binding?.id!==expectedSessionId))
-      throw new Error('原生会话已变更，请重新确认后再重建。');
-    if (!binding) return;
+  if (binding) {
     delete chat.nativeSessions[roleId];
     try{store.save();}catch(error){chat.nativeSessions[roleId]=binding;throw error;}
-  };
-  if(binding && options?.refreshSummary===true){
-    if(!chat.moderatorRoleId || chat.moderatorCompression===false || chat.relayReplies===false)
-      throw new Error('请先配置群聊主持人并开启摘要压缩和消息转发，或选择仅重建会话。');
-    const moderator=require('./moderator.cjs');
-    const role=effectiveRole(chat,store.get('roles',chat.moderatorRoleId));
-    const task=moderator.plan('compact',role,chat,{force:true});
-    if(task){
-      requireEnabledRoles([role.id]);
-      if(running.size+interactiveAgents.list().filter(entry=>entry.state!=='ended').length>=store.state.settings.maxJobs)
-        throw new Error('并行任务已满，请等其他任务结束后再更新摘要。');
-      const controller=new AbortController(),project=store.get('projects',chat.projectId);
-      const job={controller,roleId:role.id,roleIds:[role.id],phase:'compact',round:1,rounds:1};
-      running.set(chatId,job);emit();
-      try{
-        const result=await moderator.coordinator({agents,store,chat,role,project,signal:controller.signal,taskId:task.token,manualRefresh:true}).refreshSummary(task);
-        if(result.status!=='complete' || controller.signal.aborted)
-          throw new Error('群聊摘要未更新，原生会话已保留。可查看主持人输出后重试，或选择仅重建会话。');
-        reset();
-      }finally{
-        running.delete(chatId);emit();inputQueue.kick(chatId);setImmediate(pumpWorkflows);
-      }
-      return snapshot();
-    }
+    emit();
   }
-  reset();emit();
   return snapshot();
 });
 handle('chat-flow', (chatId, value) => { activeChat(chatId);const chat = store.saveChatFlow(chatId, value); emit(); return chat; });
@@ -1534,9 +1502,8 @@ async function startSend(value,inputQueueId) {
       currentProject().directories.some(directory => directory.locationId === role.locationId));
   }
   const selectedRole = roles[roleIds[0]];
-  const nativeHandoff=require('./native-handoff.cjs'),rollovers=new Set();
   if ((!smoke || process.argv.includes('--local-executor-only')) && roleIds.length === 1 && !value.summary && !invocation &&
-      !candidateRoles(selectedRole.id).length && !nativeHandoff.due(chat,selectedRole) && canUseLocalExecutor(selectedRole, project)) {
+      !candidateRoles(selectedRole.id).length && canUseLocalExecutor(selectedRole, project)) {
     const task = {id:userMessage.id, roleId:selectedRole.id, createdAt:Date.now()};
     chat.localTask = task;
     const state = {...store.state, chats:store.state.chats.map(item => item.id === chat.id ? {...item, messages:item.messages.map(messageData)} : {
@@ -1567,35 +1534,9 @@ async function startSend(value,inputQueueId) {
           const role=roles[roleId],turnContext={...context,discussion:control,teamAssignments:assignments(roleId)};
           if(role.engine===geminiWebEngine)return geminiWeb.run(chat,role,controller.signal,turnContext,Boolean(value.summary));
           if(role.engine===slackChatEngine)return slackChat.run(chat,role,slackText,controller.signal);
-          let previousBinding;
-          const due=!value.summary&&!invocation&&chat.roleIds.includes(roleId)&&!rollovers.has(roleId)&&
-            !turnContext.ignoreModeratorMemory&&nativeHandoff.due(chat,role);
-          if(due){
-            rollovers.add(roleId);
-            const rotated=await nativeHandoff.rotate({chat,role,project,agents,store,signal:controller.signal,taskId:userMessage.id,
-              onPhase:(_phase,_round,authorId)=>{job.phase='compact';job.roleId=authorId;emit();}});
-            if(rotated)previousBinding=due;
-            job.phase='participant';job.roleId=roleId;emit();
-          }
-          const restoreUnsubmitted=()=>{
-            if(previousBinding&&!chat.nativeSessions?.[roleId]?.lastSubmittedAt){
-              chat.nativeSessions[roleId]=previousBinding;
-              store.save();emit();
-            }
-          };
-          if(controller.signal.aborted){restoreUnsubmitted();return {status:'cancelled'};}
           const targets = candidateRoles(roleId).map(target => ({id: target.id, name: target.name}));
           turnContext.invitationOffer = invitations.offer(targets, invitePolicy().limit.value - invited.size);
-          let result;
-          try{
-            result=await agents.run(chat.id,role,structuredClone(project),controller.signal,Boolean(value.summary),turnContext);
-          }finally{
-            if(result?.status!=='complete')restoreUnsubmitted();
-          }
-          if(previousBinding&&result.status==='complete'){
-            const message=store.message(chat.id,{kind:'system',status:'complete',text:role.name+' 已达到上下文阈值，本轮使用新原生会话并带入交接摘要。'});
-            publishMessage({chatId:chat.id,message});
-          }
+          const result = await agents.run(chat.id,role,structuredClone(project),controller.signal,Boolean(value.summary),turnContext);
           if (result.status !== 'complete' || !turnContext.invitationOffer) return result;
           for (const request of result.invitationRequests || []) {
             if (controller.signal.aborted) break;

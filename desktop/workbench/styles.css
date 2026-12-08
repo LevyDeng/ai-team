@@ -629,5 +629,4 @@ body.tools-wide #workflow-tools .graph-inspector { border-top:0;border-left:1px 
 .avatar-context.is-warn,.avatar-context.is-high { height:auto;line-height:12px;padding:0 3px;font-size:9px;font-weight:700; }
 .avatar-context.is-warn { color:#422b00;background:#ffcf62; }
 .avatar-context.is-high { color:#fff;background:#b53645; }
-.native-session-actions { display:flex;flex-wrap:wrap;gap:6px; }
 .native-context-warning { color:var(--text);font-weight:600; }
