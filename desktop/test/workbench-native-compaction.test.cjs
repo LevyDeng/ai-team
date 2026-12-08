@@ -23,19 +23,27 @@ test('CLI-native compaction options are per role and conversation and never chan
   assert.equal(nativeCompactionRange({...role,engine:'custom-acp'}),null);
   assert.throws(()=>store.saveRole({...role,engine:'claude',nativeCompactTokens:99999}),/CLI/);
 });
-test('avatar progress uses the effective native trigger and never invents a missing trigger',()=>{
+test('avatar progress distinguishes configured triggers from configured and reported windows',()=>{
   const role={id:'agent',engine:'codex',provider:'native',nativeCompactTokens:200000};
   const record={id:'session',lastContextTokens:100000,contextCompacted:true};
-  assert.deepEqual(nativeContextProgress(effectiveRole({},role),record),{threshold:200000,percent:50,fill:50});
+  assert.deepEqual(nativeContextProgress(effectiveRole({},role),record),{limit:200000,basis:'threshold',percent:50,fill:50});
   const override=effectiveRole({roleSettings:{agent:{nativeCompactTokens:80000}}},role);
-  assert.deepEqual(nativeContextProgress(override,record),{threshold:80000,percent:125,fill:100});
+  assert.deepEqual(nativeContextProgress(override,record),{limit:80000,basis:'threshold',percent:125,fill:100});
   const disabled=effectiveRole({roleSettings:{agent:{nativeCompactTokens:0}}},role);
   assert.equal(nativeContextProgress(disabled,record),null);
   assert.equal(nativeContextProgress(role,{id:'session',contextCompacted:true}),null);
-  for(const engine of ['claude','opencode','custom-acp'])
-    assert.equal(nativeContextProgress({...role,engine},{...record,contextWindowTokens:240000}),null);
+  const claude={...role,engine:'claude'};
+  assert.deepEqual(nativeContextProgress(claude,record),{limit:200000,basis:'configured_window',percent:50,fill:50});
+  const reported={...record,contextKind:'acp_window',contextWindowTokens:200000};
+  for(const engine of ['opencode','custom-acp','codebuddy','kimi','antigravity']){
+    const profile={...role,engine,nativeCompactTokens:engine==='antigravity'?0:50000};
+    assert.equal(nativeContextProgress(profile,{...reported,contextKind:undefined}),null);
+    assert.equal(nativeContextProgress(profile,{...reported,contextWindowTokens:0}),null);
+    assert.deepEqual(nativeContextProgress(profile,reported),{limit:200000,basis:'reported_window',percent:50,fill:50});
+  }
+  assert.equal(nativeContextProgress({...claude,nativeCompactTokens:0},record),null);
   const agy={...role,engine:'antigravity'};
-  assert.deepEqual(nativeContextProgress(agy,{...record,contextKind:'acp_window',lastContextTokens:0}),{threshold:200000,percent:0,fill:0});
+  assert.deepEqual(nativeContextProgress(agy,{...reported,contextWindowTokens:300000,lastContextTokens:0}),{limit:200000,basis:'threshold',percent:0,fill:0});
   assert.equal(nativeContextProgress(agy,{...record,engine:'codex'}),null);
 });
 

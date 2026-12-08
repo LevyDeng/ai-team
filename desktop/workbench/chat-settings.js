@@ -41,14 +41,24 @@
   }
   function nativeContextProgress(role, record) {
     if (!role || !record?.id || (record.engine && record.engine !== role.engine)) return null;
-    // The Claude setting is a window override; the OpenCode setting is a reserve.
-    // Neither is the actual trigger, and an ACP context window is not a trigger either.
-    if (!['codex','antigravity'].includes(role.engine)) return null;
-    const threshold = nativeCompactionTokens(role), used = record.lastContextTokens;
-    if (!threshold || !Number.isSafeInteger(used) || used < 0) return null;
-    const ratio = used / threshold * 100;
+    const used = record.lastContextTokens;
+    if (!Number.isSafeInteger(used) || used < 0) return null;
+    const configured = nativeCompactionTokens(role);
+    const reportedWindow = record.contextKind === 'acp_window' && Number.isSafeInteger(record.contextWindowTokens) && record.contextWindowTokens > 0
+      ? record.contextWindowTokens : 0;
+    let limit, basis;
+    if (configured && ['codex','antigravity'].includes(role.engine)) {
+      limit = configured; basis = 'threshold';
+    } else if (configured && role.engine === 'claude') {
+      // This is the configured reference window, not the exact trigger (Claude can compact earlier).
+      limit = configured; basis = 'configured_window';
+    } else if (reportedWindow) {
+      // OpenCode's reserve is not a threshold. Show the window the agent actually reports.
+      limit = reportedWindow; basis = 'reported_window';
+    } else return null;
+    const ratio = used / limit * 100;
     const percent = ratio >= 100 ? Math.round(ratio) : Math.min(99, Math.round(ratio));
-    return {threshold, percent, fill: Math.min(100, ratio)};
+    return {limit, basis, percent, fill: Math.min(100, ratio)};
   }
   function effectiveRole(chat, role) {
     const settings = chat?.roleSettings?.[role.id] || {};

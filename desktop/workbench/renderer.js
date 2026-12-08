@@ -1069,8 +1069,9 @@ function nativeContextMeter(record, profile) {
   const origin=record.contextKind==='acp_window'?'Agent 上报的上下文占用':'最近一次模型请求输入';
   const windowHint=record.contextKind==='acp_window'&&Number.isSafeInteger(record.contextWindowTokens)
     ? ' / '+Math.round(record.contextWindowTokens/1000)+'k' : '';
-  const detail=(observed?origin+'：约 '+amount+windowHint:'未采集到上下文用量')
-    +(progress?' · 达到 CLI 压缩阈值的 '+progress.percent+'%（阈值 '+progress.threshold.toLocaleString('zh-CN')+' tokens）':'')+
+  const basisLabel={threshold:'CLI 压缩阈值',configured_window:'设定的 Claude 压缩窗口（参考）',reported_window:'Agent 上报的上下文窗口'};
+  const progressDetail=progress ? ' · '+basisLabel[progress.basis]+'：'+progress.percent+'%（基准 '+progress.limit.toLocaleString('zh-CN')+' tokens）' : '';
+  const detail=(observed?origin+'：约 '+amount+(progress?.basis==='reported_window'?'':windowHint):'未采集到上下文用量')+progressDetail+
     (Number.isSafeInteger(count)&&count>0?' · 本轮采集到 '+count+' 次请求':'')+
     (record.contextCompacted?' · 此会话已触发模型内置压缩':'');
   return {progress,detail};
