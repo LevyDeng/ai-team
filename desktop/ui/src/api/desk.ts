@@ -11,11 +11,11 @@ export const themePreferences = [
 
 export type ThemePreference = typeof themePreferences[number][0]
 
-export interface Project { id: string; name: string; roleIds: string[] }
-export interface Role { id: string; name: string; enabled?: boolean; avatarUrl?: string; model?: string; effort?: string }
-export interface Attachment { id: string; name?: string; path: string }
+export interface Project { id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[] }
+export interface Role { id: string; name: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
+export interface Attachment { id: string; name?: string; path: string; thumbnail?: string }
 export interface Chat {
-  id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number
+  id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number; defaultReplyRoleIds?: string[]
   draft?: string; draftAttachments?: Attachment[]; lastMessage?: { text?: string }; unread?: boolean
   workflow?: object; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
   inputQueue?: { id: string; state?: string; value: { text?: string } }[]
@@ -33,8 +33,25 @@ export interface ImportSession {
 export interface ImportProject {
   key: string; cwd: string; name: string; existingMatches?: Project[]; sessions: ImportSession[]
 }
+export interface TerminalInfo {
+  id: string; projectId: string; chatId?: string; roleId?: string; number?: number; cwd?: string; kind?: string
+  state: 'opening' | 'ready' | 'ended'; output?: string; sequence?: number
+}
+export type TerminalEvent = { type: 'state'; info: TerminalInfo } |
+  { type: 'data'; id: string; sequence: number; data: string } | { type: 'closed'; id: string }
+export interface QuotaSession { kind: 'quota'; id: string; title: string }
+export type QuotaAction = 'refresh' | 'up' | 'down' | 'left' | 'right' | 'pageUp' | 'pageDown' | 'confirm'
+export interface UsageEntry {
+  id: string; roleIds: string[]; refreshable: boolean; guide?: string; nativeConsole?: boolean; engine?: string; provider?: string; loading?: boolean; cached?: boolean; updatedAt?: number
+  windows: { label: string; usedPercent: number; resetsAt?: number }[]
+  balances: { remaining: number | string; currency: string }[]
+}
+export interface FileResult {
+  path: string; entries?: { name: string; directory: boolean }[]; text?: string; binary?: boolean; truncated?: boolean
+}
 export interface WorkspaceSnapshot {
   projects: Project[]
+  accountUsage?: UsageEntry[]
   chats: Chat[]
   roles: Role[]
   locations: { id: string; name: string; type: string; os?: string }[]
@@ -42,18 +59,44 @@ export interface WorkspaceSnapshot {
   running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean }>
-  settings: { theme: ThemePreference; lastProjectId?: string }
+  settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean }
   appVersion: string
 }
 interface Desk {
   platform: 'darwin' | 'win32' | 'linux'
   snapshot(): Promise<WorkspaceSnapshot>
+  settings(input: { keepAwake: boolean; maxJobs: number }): Promise<void>
   'theme-set'(theme: ThemePreference): Promise<void>
   'ui-legacy'(): Promise<void>
   'project-select'(id: string): Promise<number>
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
   'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[] }>
-  'chat-add'(input: { projectId: string; name: string; roleIds: string[] }): Promise<Chat>
+  'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<void>
+  'chat-runs'(id: string): Promise<Message[]>
+  'account-usage'(roleId: string): Promise<WorkspaceSnapshot>
+  'usage-guide'(roleId: string): Promise<QuotaSession | void>
+  'quota-action'(id: string, action: QuotaAction): Promise<void>
+  'quota-resize'(id: string, cols: number, rows: number): Promise<void>
+  'quota-screen'(id: string, screen: string): Promise<void>
+  'quota-stop'(id: string): Promise<void>
+  'workbench-restart'(): Promise<void>
+  'workbench-quit'(): Promise<void>
+  'workbench-support'(): Promise<void>
+  terminals(): Promise<TerminalInfo[]>
+  'terminal-open'(projectId: string, directory: number): Promise<string>
+  'terminal-input'(id: string, text: string): Promise<void>
+  'terminal-resize'(id: string, cols: number, rows: number): Promise<void>
+  'terminal-close'(id: string): Promise<void>
+  'agent-terminals'(): Promise<TerminalInfo[]>
+  'agent-terminal-open'(chatId: string, roleId: string): Promise<string>
+  'agent-terminal-input'(id: string, text: string): Promise<void>
+  'agent-terminal-resize'(id: string, cols: number, rows: number): Promise<void>
+  'agent-terminal-screen'(id: string, text: string): Promise<void>
+  'agent-terminal-close'(id: string): Promise<void>
+  'clipboard-text'(): Promise<string>
+  files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read'): Promise<FileResult>
+  'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
+  'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
@@ -66,6 +109,7 @@ interface Desk {
   'queue-pause'(chatId: string): Promise<unknown>
   'queue-now'(chatId: string, id: string): Promise<unknown>
   'queue-remove'(chatId: string, id: string): Promise<unknown>
+  'attachment-thumbnail'(chatId: string, fileId: string): Promise<string | null>
   'attachment-stage'(chatId: string, paths: string[]): Promise<Attachment[]>
   'attachment-remove'(chatId: string, fileId: string): Promise<Attachment[]>
   draft(chatId: string, text: string): Promise<unknown>
@@ -79,6 +123,8 @@ interface Desk {
     mode: 'queue' | 'interrupt'; resolveMentions: true }): Promise<{ accepted?: boolean }>
   on(name: 'state', callback: (snapshot: WorkspaceSnapshot) => void): () => void
   on(name: 'ui-full-screen', callback: (fullScreen: boolean) => void): () => void
+  on(name: 'terminal' | 'agent-terminal', callback: (event: TerminalEvent) => void): () => void
+  on(name: 'quota', callback: (event: { id: string; type: 'data' | 'reset' | 'ended' | 'unsupported'; value?: string }) => void): () => void
   on(name: 'message', callback: (event: MessageEvent) => void): () => void
 }
 export function actionError(error: unknown, fallback: string) {

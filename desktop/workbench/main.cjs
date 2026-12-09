@@ -1325,6 +1325,19 @@ handle('chat-delete', id => {
 handle('draft', (id, text) => store.saveDraft(activeChat(id), String(text).slice(0, 150000)));
 handle('attachment-stage',(id,paths)=>{const files=attachments.add(id,paths);emit();return files;});
 handle('attachment-remove',(id,fileId)=>{const files=attachments.remove(id,fileId);emit();return files;});
+handle('attachment-thumbnail', async (id, fileId) => {
+  const file = attachments.files(id).find(item => item.id === fileId);
+  if (!file || !/\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(file.name)) return null;
+  if (file.thumbnail) return file.thumbnail;
+  const [verified] = attachments.select(id, [fileId]);
+  const result = await messageImages.preview(verified.path);
+  if (!result?.thumbnail) return null;
+  const image = nativeImage.createFromDataURL(result.thumbnail);
+  const { width, height } = image.getSize();
+  if (!width || !height) return null;
+  const scale = Math.min(1, 56 / Math.max(width, height));
+  return image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }).toDataURL();
+});
 handle('attachment-restore',(id,messageId)=>{const draft=attachments.restore(id,messageId);emit();return draft;});
 handle('chat-discussion',(id,value)=>{activeChat(id);const result=store.saveChatDiscussion(id,value);emit();return result;});
 handle('read', id => notifications.read(id));
@@ -2337,7 +2350,7 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSmoke) {
-      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit, agents, data });
+      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

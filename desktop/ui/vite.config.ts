@@ -11,6 +11,5 @@ export default defineConfig({
     outDir: '../workbench/ui-dist',
     emptyOutDir: true,
     modulePreload: false,
-    rollupOptions: { output: { codeSplitting: false } },
   },
 })

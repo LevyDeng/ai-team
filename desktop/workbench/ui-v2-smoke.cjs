@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 
-async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data }) {
+async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole }) {
   assert.equal(uiV2, wantsV2, 'Build desktop/ui before running the UI v2 smoke test');
   const contents = window.webContents;
   if (contents.isLoadingMainFrame()) await once(contents, 'did-finish-load');
@@ -96,13 +96,102 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data })
     const icon = nativeImage.createFromPath(require('node:path').join(__dirname, 'icons', 'app-icon-v2.png'));
     assert.deepEqual(icon.getSize(), { width: 1024, height: 1024 });
   }
+  const click = (label, from = '') => evaluate(`document.querySelector(${JSON.stringify(from + 'button[aria-label="' + label + '"]')}).click()`);
+  const textButton = (label, from = '') => evaluate(`[...document.querySelectorAll(${JSON.stringify(from + 'button')})].find(node => node.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  const draftFile = require('node:path').join(__dirname, 'icons', 'app-icon-v2.png');
+  await evaluate(`window.desk['attachment-stage'](${JSON.stringify(fixture.chat.id)}, [${JSON.stringify(draftFile)}])`);
+  await until(() => evaluate('document.querySelector(".draft-attachments img")?.complete === true'), 'Draft image preview loads');
+  assert.equal(await evaluate('document.querySelector(".composer-card .composer-group") === null'), true);
+  await click('展开输入框');
+  assert.equal(await evaluate('document.querySelector(".composer textarea").rows'), 7);
+  await click('收起输入框');
+  await evaluate(`document.querySelector('.composer-skills').dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', bubbles:true, cancelable:true }))`);
+  await until(() => evaluate('!!document.querySelector(".tool-popover [role=menuitem]")'), 'Skill popover opens');
+  await evaluate('document.querySelector(".tool-popover [role=menuitem]").click()');
+  await until(() => evaluate('document.querySelector(".composer textarea").value.startsWith("/")'), 'Skill inserts its command');
+  await until(() => evaluate('!document.querySelector(".tool-popover [role=menuitem]")'), 'Skill menu closes');
+  await setInput('检查输入区的新布局');
+  await until(() => evaluate('document.querySelector(".composer textarea").value === "检查输入区的新布局"'), 'Composer preview draft is ready');
   if (process.env.AI_TEAM_UI_SMOKE_CAPTURE) {
     window.showInactive();
     await evaluate('document.querySelector(".chat-scroll").scrollTo(0, document.querySelector(".chat-scroll").scrollHeight)');
-    await wait(400);
-    const capture = await window.capturePage();
-    require('node:fs').writeFileSync(process.env.AI_TEAM_UI_SMOKE_CAPTURE, capture.toPNG());
+    await wait(300);
+    require('node:fs').writeFileSync(process.env.AI_TEAM_UI_SMOKE_CAPTURE, (await window.capturePage()).toPNG());
   }
+  await click('移除附件', '.draft-attachments ');
+  await setInput('');
+  await click('任务输出');
+  await until(() => evaluate('document.querySelector(".tools-drawer .tool-output")?.textContent.includes("fixture output")'), 'Task drawer reads task output');
+  const fakeSession = { id:'ui-v2-agent-fixture', chatId:fixture.chat.id, projectId:fixture.project.id,
+    roleId:fixture.roles[0].id, state:'ready', output:'Agent terminal fixture', sequence:0 };
+  const agentSessions = [];
+  interactiveAgents.list = () => agentSessions;
+  interactiveAgents.open = async (chatId, roleId) => {
+    assert.equal(chatId, fakeSession.chatId); assert.equal(roleId, fakeSession.roleId);
+    agentSessions.push(fakeSession);
+    contents.send('desk:agent-terminal', { type:'state', info:fakeSession });
+    return fakeSession.id;
+  };
+  await evaluate(`(() => { const mode = document.querySelector('select[aria-label="输出模式"]'); mode.value = 'interactive'; mode.dispatchEvent(new Event('change', { bubbles:true })); })()`);
+  await textButton('建立连接', '.tools-drawer ');
+  await until(() => evaluate('document.querySelector(".terminal-host")?.textContent.includes("Agent terminal fixture")'), 'Interactive CLI fixture reaches the xterm view');
+  await click('项目文件', '.tools-buttons ');
+  await until(() => evaluate('document.querySelector(".project-files")?.textContent.includes("AGENTS.md")'), 'Project files listed');
+  await evaluate(`document.querySelector('.drawer-resize').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowLeft', bubbles:true, cancelable:true }))`);
+  await until(() => evaluate('document.querySelector(".drawer-resize")?.getAttribute("aria-valuenow") === "400"'), 'Tool drawer resizes from the keyboard');
+  await textButton('AGENTS.md', '.project-files ');
+  await until(() => evaluate('document.querySelector(".tools-drawer .tool-output")?.textContent.includes("Project instructions")'), 'Text file preview rendered');
+  if (process.env.AI_TEAM_UI_SMOKE_TOOLS_CAPTURE) {
+    await wait(300);
+    require('node:fs').writeFileSync(process.env.AI_TEAM_UI_SMOKE_TOOLS_CAPTURE, (await window.capturePage()).toPNG());
+  }
+  await click('项目终端', '.tools-buttons ');
+  await textButton('新建终端', '.tools-drawer ');
+  await until(() => evaluate('document.querySelectorAll(".tool-tabs button").length === 1 && !!document.querySelector(".terminal-host textarea")'), 'First project terminal opens');
+  await textButton('新建终端', '.tools-drawer ');
+  await until(() => evaluate('document.querySelectorAll(".tool-tabs button").length === 2'), 'Two terminal tabs are shown');
+  const terminalSessions = await evaluate('window.desk.terminals()');
+  const terminalId = terminalSessions.find((session) => session.number === 1).id;
+  await textButton('本机 1', '.tool-tabs ');
+  await until(async () => (await evaluate('window.desk.terminals()')).some((session) => session.id === terminalId && session.state === 'ready'), 'Terminal transport ready');
+  await evaluate(`window.desk['terminal-input'](${JSON.stringify(terminalId)}, ${JSON.stringify('echo UI_V2_M2_TERMINAL\r')})`);
+  await until(() => evaluate('document.querySelector(".terminal-host")?.textContent.includes("UI_V2_M2_TERMINAL")'), 'PTY data reaches the xterm view');
+  for (const { id } of terminalSessions) await evaluate(`window.desk['terminal-close'](${JSON.stringify(id)})`);
+  await click('收起项目工具', '.tools-drawer ');
+  await click('对话设置');
+  await until(() => evaluate('document.querySelector("dialog[aria-label=对话设置]")?.open'), 'Chat settings opens');
+  await evaluate(`(() => {
+    const input = document.querySelector('dialog input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'M2 对话设置验收');
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+    document.querySelector('dialog button[type=submit]').click();
+  })()`);
+  await until(() => evaluate('document.querySelector(".title-chat h1").textContent === "M2 对话设置验收"'), 'Chat settings saved');
+  const quotaRole = { ...fixture.roles[0], id:'m2-quota-fixture', name:'额度验收角色', engine:'antigravity', provider:'native' };
+  store.state.roles.push(quotaRole);
+  store.save(); emit();
+  let quotaStopped = false;
+  quotaConsole.open = async (roleId) => {
+    assert.equal(roleId, quotaRole.id);
+    return { kind:'quota', id:'m2-quota-session', roleId, title:quotaRole.name };
+  };
+  quotaConsole.action = (owner, id, action) => {
+    assert.equal(id, 'm2-quota-session');
+    if (action === 'refresh') owner.send('desk:quota', { id, type:'data', value:'Quota fixture: 80%' });
+  };
+  quotaConsole.screen = () => {};
+  quotaConsole.resize = () => {};
+  quotaConsole.stop = (_owner, id) => { assert.equal(id, 'm2-quota-session'); quotaStopped = true; };
+  await evaluate('document.querySelector(".app-menu summary").click()');
+  await textButton('帐号用量', '.app-menu ');
+  await until(() => evaluate('document.querySelector("dialog[aria-label=帐号用量]")?.open'), 'Usage center opens');
+  await until(() => evaluate('document.querySelector(".usage-results")?.textContent.includes("额度验收角色")'), 'Usage lists the quota fixture');
+  await textButton('查看原生额度', 'dialog ');
+  await until(() => evaluate('document.querySelector(".quota-host")?.textContent.includes("Quota fixture: 80%")'), 'Quota data reaches terminal');
+  await textButton('返回用量列表', 'dialog ');
+  await until(() => quotaStopped, 'Quota session closes on back');
+  await textButton('关闭', 'dialog ');
+  await evaluate('document.querySelector(".app-menu summary").click()');
   await evaluate('document.querySelector(".projects button[aria-label=新建对话]").click()');
   await until(() => evaluate('document.querySelector("dialog")?.open'), 'New chat dialog opens');
   await evaluate(`(() => {
@@ -154,7 +243,7 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data })
   await evaluate(`[...document.querySelectorAll('dialog button')].find(node => node.textContent === '导入所选会话').click()`);
   await until(() => evaluate('document.querySelector(".project-picker select")?.selectedOptions[0]?.textContent.includes("导入验收项目")'), 'Imported project is selected');
   await until(() => evaluate('document.querySelector(".chat-scroll")?.textContent.includes("导入验收消息")'), 'Imported transcript is readable');
-  console.log('UI v2 smoke passed: themes, chat filters and creation, mentions, streaming, queue, Markdown, tool output, attachment staging, stop, and importing an isolated Codex session');
+  console.log('UI v2 M2 smoke passed: composer, thumbnails, tools drawer, file preview, terminal and interactive bridge, chat settings, usage, and core conversation flows');
 }
 
 module.exports = { run };

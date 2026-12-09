@@ -272,3 +272,94 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
   .message-user .message-body { max-width: 90%; }
 }
 @media (hover: none) { .message-body footer button { opacity: 1; } }
+
+/* Composer controls share one visual weight across themes. */
+.composer > .composer-group { min-height: 24px; margin-bottom: 6px; padding: 0 4px; gap: 5px 8px; }
+.composer .composer-group :is(select, input[type=number]) {
+  height: 24px; padding-inline: 5px; border: 0; background: transparent; font-size: 12px;
+}
+.composer .composer-group input[type=number] { width: 40px; }
+.composer .composer-group :is(select, input[type=number]):hover { background: var(--accent-soft); }
+.composer-card {
+  border-color: var(--border-subtle); box-shadow: 0 4px 20px rgb(0 0 0 / .18);
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+.composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--focus-ring) 50%, transparent);
+  box-shadow: 0 4px 20px rgb(0 0 0 / .18), 0 0 0 3px color-mix(in srgb, var(--focus-ring) 12%, transparent);
+}
+.composer .composer-expand { width: 26px; height: 26px; color: var(--text-muted); }
+.composer-toolbar > button:not(.composer-send) { width: 28px; height: 28px; }
+.composer .composer-skills { width: auto !important; height: 28px; gap: 5px; }
+.composer .composer-skills svg:last-child { width: 12px; height: 12px; }
+.composer .composer-send { height: 30px; }
+.composer .composer-send:disabled {
+  background: color-mix(in srgb, var(--text-primary) 9%, var(--bg-surface));
+  color: var(--text-muted); opacity: 1;
+}
+.draft-attachments li {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(250px, 100%);
+  background: var(--bg-elevated); border: 1px solid var(--border-subtle); padding: 3px;
+}
+.draft-attachments :is(img, .attachment-icon) { width: 28px; height: 28px; flex: none; border-radius: 5px; object-fit: cover; }
+.attachment-icon { display: grid; place-items: center; color: var(--text-muted); background: var(--bg-surface); }
+.attachment-name { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.draft-attachments li button { width: 23px; height: 23px; color: var(--text-muted); }
+.tool-popover {
+  z-index: 12; min-width: 136px; max-height: 230px; overflow: auto; padding: 4px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  color: var(--text-primary); background: var(--bg-elevated); box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.tool-popover [role=menuitem] { padding: 5px 8px; border-radius: 6px; font-size: 13px; cursor: default; outline: none; }
+.tool-popover [data-highlighted] { background: var(--accent-soft); }
+
+/* Right-hand project workspace */
+.workspace { grid-template-columns: 56px var(--sidebar-width) minmax(0, 1fr) auto; }
+.app-menu-panel .awake-control { display: flex; align-items: center; }
+.tools-wrapper { display: flex; gap: 0; min-width: 0; min-height: 0; }
+.tools-buttons {
+  display: flex; flex-direction: column; gap: 7px; width: 48px; align-items: center;
+  padding-block: 12px; background: var(--bg-rail); border-left: 1px solid var(--border-subtle);
+}
+.tools-buttons button[aria-pressed=true] { background: var(--accent-soft); color: var(--text-primary); }
+.tools-drawer {
+  position: relative; min-width: 0; max-width: 52vw; min-height: 0; display: flex; flex-direction: column; gap: 9px;
+  padding: 10px 12px; background: var(--bg-sidebar); border-left: 1px solid var(--border-subtle);
+  animation: appear var(--duration-normal) var(--ease-out);
+}
+.tools-drawer > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tools-drawer h2 { font-size: 14px; font-weight: 600; }
+.drawer-resize { width: 8px; position: absolute; z-index: 1; inset: 0 auto 0 -4px; cursor: ew-resize; touch-action: none; }
+.drawer-resize:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--focus-ring) 25%,transparent); outline: 0; }
+.tool-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tool-controls select, .tools-drawer > select { min-width: 0; max-width: 100%; }
+.tool-tabs { display: flex; gap: 5px; overflow: auto; }
+.tool-tabs button { padding: 4px 8px; white-space: nowrap; font-size: 12px; border-radius: var(--radius-sm); }
+.tool-tabs button[aria-pressed=true] { background: var(--accent-soft); }
+.tool-output, .terminal-view { flex: 1; min-height: 0; background: var(--bg-rail); border-radius: 8px; }
+.tool-output { padding: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.terminal-view { display: flex; flex-direction: column; overflow: hidden; background: #141a20; }
+.terminal-host { flex: 1; min-height: 0; padding: 5px; }
+.terminal-host .terminal { height: 100%; }
+.tool-empty, .tools-drawer > [role=status] { font-size: 12px; color: var(--text-muted); }
+.tool-path { color: var(--text-muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-files { flex: 1; overflow: auto; }
+.project-files button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; font-size: 13px; border-radius: 6px; text-align: left; }
+.project-files button:hover { background: var(--accent-soft); }
+.project-files span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-files svg { flex: none; }
+.usage-search { width: 100%; }
+.usage-results { display: grid; gap: 8px; margin-top: 8px; }
+.usage-result { border: 1px solid var(--border-subtle); background: var(--bg-surface); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+.usage-result header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.usage-result header span { font-size: 11px; color: var(--text-muted); }
+.usage-window { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; margin-block: 6px; }
+.usage-window progress { grid-column: 1 / -1; width: 100%; height: 8px; accent-color: var(--brand); }
+@media (max-width: 1100px) {
+  .tools-drawer { position: absolute; z-index: 1; inset: 44px 48px 0 auto; box-shadow: -4px 0 24px rgb(0 0 0 / .18); max-width: calc(100vw - 56px); }
+}
+@media (max-width: 620px) {
+  .workspace { grid-template-columns: 40px var(--sidebar-width) minmax(0, 1fr) auto; }
+}
+.quota-host { height: min(390px, 46vh); margin-block: 8px; background: #141a20; border-radius: 8px; }
+.default-replies { margin-top: 10px; }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { AtSign, Camera, Mic, Paperclip, Send, Square, X } from 'lucide-react'
-import { actionError, desk, type Chat, type WorkspaceSnapshot } from '@/api/desk'
+import { AtSign, Camera, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import { actionError, desk, type Attachment, type Chat, type WorkspaceSnapshot } from '@/api/desk'
+import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 
@@ -131,7 +132,6 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
         </div>)}
       </div>
     </details>}
-    <form className="composer-card" onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
       {roster.length > 1 && <div className="composer-group">
         <select aria-label="群聊上下文传递" value={chat.relayReplies === false ? 'independent' : 'relay'} disabled={freeze}
           onChange={(event) => { const relay = event.target.value === 'relay'; void act(() => desk!['chat-flow'](chat.id, relay), '无法更新群聊模式。') }}>
@@ -145,6 +145,7 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
           onChange={(event) => setRounds(event.currentTarget.valueAsNumber || 1)} /> 轮</label>
         <label><Switch checked={autoStop} onCheckedChange={setAutoStop} aria-label="允许提前结束" /> AI 判断提前结束</label>
       </div>}
+    <form className="composer-card" onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
       <div className="input-area">
         {matchingMentions.length > 0 && <div id="v2-mentions" className="mention-menu" aria-label="发言角色" role="listbox">
           {matchingMentions.map((label, index) => <Button type="button" key={label} size="sm" variant={mentionIndex === index ? 'secondary' : 'ghost'} id={'mention-option-' + index} role="option" aria-selected={mentionIndex === index} onClick={() => insertMention(label)}>@{label}</Button>)}
@@ -173,12 +174,12 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
             if (matchingMentions.length) insertMention(matchingMentions[mentionIndex] || matchingMentions[0])
             else submit('queue')
           }} />
-        <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '展开'}</Button>
+        <Button type="button" className="composer-expand" size="icon-sm" variant="ghost" aria-expanded={expanded}
+          aria-label={expanded ? '收起输入框' : '展开输入框'} title={expanded ? '收起输入框' : '展开输入框'}
+          onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 /> : <Maximize2 />}</Button>
       </div>
-      {!!files.length && <ul className="draft-attachments">{files.map((file) => <li key={file.id}>
-        {file.name || file.path}<Button type="button" size="icon-sm" variant="ghost" disabled={freeze} aria-label="移除附件"
-          onClick={() => void act(() => desk!['attachment-remove'](chat.id, file.id), '无法移除附件。')}><X /></Button>
-      </li>)}</ul>}
+      {!!files.length && <ul className="draft-attachments">{files.map((file) => <DraftAttachment key={file.id}
+        chatId={chat.id} file={file} disabled={freeze} remove={() => void act(() => desk!['attachment-remove'](chat.id, file.id), '无法移除附件。')} />)}</ul>}
       <div className="composer-toolbar">
         <Button type="button" size="icon-sm" variant="ghost" aria-label="添加附件" disabled={freeze} onClick={() => void act(async () => {
           const selected = await desk!.pick('files')
@@ -198,22 +199,47 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
           setMention('@')
           requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from + insertion.length, from + insertion.length) })
         }}><AtSign /></Button>
-        {!!snapshot.skills?.some((skill) => skill.enabled !== false) && <select aria-label="选择技能" value="" onChange={(event) => {
-          if (!event.target.value) return
-          edit('/' + event.target.value + ' ' + text)
-          input.current?.focus()
-        }}><option value="">技能</option>{snapshot.skills.filter((skill) => skill.enabled !== false).map((skill) =>
-          <option value={skill.command} key={skill.id}>{skill.name}</option>)}</select>}
+        {!!snapshot.skills?.some((skill) => skill.enabled !== false) && <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="composer-skills">
+            <Sparkles />技能<ChevronDown />
+          </Button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="tool-popover" side="top" align="start" sideOffset={6}
+            onCloseAutoFocus={(event) => { event.preventDefault(); input.current?.focus() }}>
+            {snapshot.skills.filter((skill) => skill.enabled !== false).map((skill) =>
+              <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>}
         {single && <><input aria-label="对话模型" value={model} maxLength={200} onChange={(event) => setModel(event.target.value)} placeholder={single.model || '跟随角色模型'} />
           <select aria-label="推理强度" value={effort} onChange={(event) => setEffort(event.target.value)}>
             {effort && !efforts.some(([key]) => key === effort) && <option value={effort}>{effort}</option>}
             {efforts.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>}
         <div className="send-actions">
           {inputBusy && <Button type="button" variant="secondary" size="sm" disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>立即插队</Button>}
-          <Button type="submit" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />{inputBusy ? '加入队列' : '发送'}</Button>
+          <Button type="submit" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />{inputBusy ? '加入队列' : '发送'}</Button>
         </div>
       </div>
     </form>
     {error && <p role="alert" className="message-note">{error}</p>}
   </section>
+}
+
+
+function DraftAttachment({ chatId, file, disabled, remove }: {
+  chatId: string; file: Attachment; disabled: boolean; remove: () => void
+}) {
+  const [preview, setPreview] = useState(file.thumbnail)
+  useEffect(() => {
+    if (file.thumbnail || !/\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(file.name || file.path)) return
+    let active = true
+    void desk?.['attachment-thumbnail'](chatId, file.id).then((value) => {
+      if (active) setPreview(value || undefined)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [chatId, file.id, file.name, file.path, file.thumbnail])
+
+  return <li title={file.name || file.path}>
+    {preview ? <img src={preview} alt="" /> : <span className="attachment-icon"><File size={15} /></span>}
+    <span className="attachment-name">{file.name || file.path}</span>
+    <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label="移除附件" onClick={remove}><X /></Button>
+  </li>
 }

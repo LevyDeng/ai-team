@@ -1,9 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Ellipsis, Folder, MessageCircle, Plus, Search, Users } from 'lucide-react'
+import { ArrowLeft, Ellipsis, Folder, MessageCircle, Plus, Search, Settings2, Users } from 'lucide-react'
 import { actionError, desk, themePreferences, type ThemePreference } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Avatar, History } from '@/components/chat/history'
+import { ToolsDrawer } from '@/components/tools/drawer'
+import { UsageDialog } from '@/components/tools/usage'
+import { Switch } from '@/components/ui/switch'
 import { Composer } from '@/components/chat/composer'
 import { ImportProjects, NewChat } from '@/components/chat/project-dialogs'
 import { connectWorkspace, useWorkspace } from '@/stores/workspace'
@@ -32,7 +35,7 @@ function App() {
   const [selectedChat, setChat] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
-  const [dialog, setDialog] = useState<'new' | 'import'>()
+  const [dialog, setDialog] = useState<'new' | 'import' | 'chat-settings' | 'usage'>()
   const [error, setError] = useState('')
   const projects = snapshot?.projects || []
   const project = projects.find((item) => item.id === (selectedProject || snapshot?.settings.lastProjectId)) || projects[0]
@@ -74,6 +77,13 @@ function App() {
     finally { setSwitching(false) }
   }
 
+  async function workbenchAction(action: 'workbench-restart' | 'workbench-quit' | 'workbench-support') {
+    try { await desk?.[action]() }
+    catch (reason) { setError(actionError(reason, '无法执行工作台操作。')) }
+  }
+
+  const dialogLabels = { new: '新建对话', import: '导入项目', 'chat-settings': '对话设置', usage: '帐号用量' }
+
   return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
     <header className="titlebar">
       <img className="title-logo" src={brandIcon} alt="AI 小队" />
@@ -89,12 +99,21 @@ function App() {
           {participants.slice(0, 5).map((role) => <Avatar key={role.id} role={role} />)}
         </div>}
       </div>
+      {chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置" disabled={!!chat.disbandedAt}
+        onClick={() => setDialog('chat-settings')}><Settings2 /></Button>}
       <details className="app-menu"><summary aria-label="工作台设置" title="工作台设置"><Ellipsis size={19} /></summary>
         <div className="app-menu-panel">
           <label>界面主题<select value={pendingTheme ?? preference} disabled={!snapshot || pendingTheme !== undefined}
             onChange={(event) => void changeTheme(event.target.value as ThemePreference)}>
             {themePreferences.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
+          <Button variant="ghost" size="sm" disabled={!snapshot} onClick={() => setDialog('usage')}>帐号用量</Button>
+          {snapshot && <label className="awake-control"><Switch checked={snapshot.settings.keepAwake === true}
+            aria-label="保持唤醒" onCheckedChange={(checked) => void desk?.settings({ keepAwake: checked, maxJobs: snapshot.settings.maxJobs })
+              .catch((reason) => setError(actionError(reason, '无法更改唤醒设置。')))} />保持唤醒</label>}
+          <Button variant="ghost" size="sm" disabled={!desk} onClick={() => void workbenchAction('workbench-restart')}>重启工作台</Button>
+          <Button variant="ghost" size="sm" disabled={!desk} onClick={() => void workbenchAction('workbench-quit')}>退出工作台</Button>
+          <Button variant="ghost" size="sm" disabled={!desk} onClick={() => void workbenchAction('workbench-support')}>帮助与反馈</Button>
           <Button variant="ghost" size="sm" disabled={!desk || switching} onClick={() => void switchToLegacy()}>
             <ArrowLeft aria-hidden="true" />返回旧版</Button>
         </div>
@@ -126,11 +145,14 @@ function App() {
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
           {project && <Button size="sm" variant="secondary" onClick={() => setDialog('new')}>新建对话</Button>}</div>}
     </main>
-    {dialog && <dialog className="workspace-dialog" aria-label={dialog === 'new' ? '新建对话' : '导入项目'}
+    <ToolsDrawer key={project?.id || 'tools'} project={project} chat={chat} roles={snapshot?.roles || []} />
+    {dialog && <dialog className="workspace-dialog" aria-label={dialogLabels[dialog]}
       ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setDialog(undefined)}>
-      {dialog === 'import' ? <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} /> :
-        project && snapshot && <NewChat project={project} roles={snapshot.roles} close={() => setDialog(undefined)}
-          onCreated={(id) => { setFilter('all'); setQuery(''); setChat(id) }} />}
+      {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}
+      {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} close={() => setDialog(undefined)} />}
+      {(dialog === 'new' || dialog === 'chat-settings') && project && snapshot && <NewChat
+        project={project} roles={snapshot.roles} chat={dialog === 'chat-settings' ? chat : undefined}
+        close={() => setDialog(undefined)} onCreated={(id) => { setFilter('all'); setQuery(''); setChat(id) }} />}
     </dialog>}
   </div>
 }

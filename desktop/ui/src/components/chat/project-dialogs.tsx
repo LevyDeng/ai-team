@@ -1,34 +1,47 @@
 import { useRef, useState } from 'react'
-import { actionError, desk, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
+import { actionError, desk, type Chat, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
-export function NewChat({ project, roles, onCreated, close }: {
-  project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void
+export function NewChat({ project, roles, onCreated, close, chat }: {
+  project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void; chat?: Chat
 }) {
-  const [selected, setSelected] = useState<string[]>([])
-  const [name, setName] = useState('')
+  const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? [])
+  const [defaults, setDefaults] = useState<string[]>(chat?.defaultReplyRoleIds ?? [])
+  const [name, setName] = useState(chat?.name ?? '')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   return <form onSubmit={async (event) => {
     event.preventDefault()
     if (!desk || !selected.length || pending) return
     setPending(true)
-    try { const chat = await desk['chat-add']({ projectId: project.id, name, roleIds: selected }); onCreated(chat.id); close() }
-    catch (reason) { setError(actionError(reason, '无法创建对话。')) }
+    try {
+      const settings = { name, roleIds: selected, defaultReplyRoleIds: defaults.filter((id) => selected.includes(id)) }
+      if (chat) await desk['chat-save']({ id: chat.id, ...settings })
+      else { const created = await desk['chat-add']({ projectId: project.id, ...settings }); onCreated(created.id) }
+      close()
+    } catch (reason) { setError(actionError(reason, chat ? '无法保存对话设置。' : '无法创建对话。')) }
     finally { setPending(false) }
   }}>
-    <h2>新建对话</h2>
+    <h2>{chat ? '对话设置' : '新建对话'}</h2>
     <label className="dialog-field">对话名称<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} /></label>
-    <fieldset><legend>参与角色</legend>{roles.filter((role) => role.enabled !== false).map((role) => <label key={role.id} className="check-row">
+    <fieldset><legend>参与角色</legend>{roles.filter((role) => role.enabled !== false || chat?.roleIds.includes(role.id)).map((role) => <label key={role.id} className="check-row">
       <Checkbox checked={selected.includes(role.id)} onCheckedChange={(checked) => setSelected((before) =>
         checked ? [...before, role.id] : before.filter((id) => id !== role.id))} />{role.name}
     </label>)}
       {!roles.some((role) => role.enabled !== false) && <p>请先在旧版工作台添加或启用角色。</p>}
     </fieldset>
+    {selected.length > 1 && <fieldset className="default-replies">
+      <legend>默认发言角色</legend>
+      <p className="tool-empty">未指定默认角色时，所有已启用的参与角色依次发言。</p>
+      {roles.filter((role) => selected.includes(role.id)).map((role) => <label key={role.id} className="check-row">
+        <Checkbox checked={defaults.includes(role.id)} onCheckedChange={(checked) => setDefaults((current) =>
+          checked ? [...current, role.id] : current.filter((id) => id !== role.id))} />{role.name}
+      </label>)}
+    </fieldset>}
     {error && <p role="alert">{error}</p>}
     <footer><Button type="button" variant="ghost" onClick={close}>取消</Button>
-      <Button type="submit" disabled={!selected.length || pending}>创建对话</Button></footer>
+      <Button type="submit" disabled={!selected.length || pending}>{chat ? '保存设置' : '创建对话'}</Button></footer>
   </form>
 }
 
