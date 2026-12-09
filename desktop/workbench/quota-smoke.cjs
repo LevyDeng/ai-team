@@ -94,36 +94,28 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.equal(await selectedTab(),'usage-tab-quota');
   await js("$('usage-tab-stats').click()");await closeUsage();
   const windows=require('electron').BrowserWindow.getAllWindows().length;
-  services.network.environmentFor=async()=>({});services.clipboard.writeText=text=>copied.push(text);
-  await js('window.Terminal=class extends window.Terminal {constructor(...args){super(...args);window.__quotaFixtureTerminal=this;}};true;');
-  services.quotaConsole.spawn=(command,args,options)=>{
-    const process={command,args,options,writes:[],kills:0,onData(fn){this.data=fn;setTimeout(()=>{if(!this.kills)fn('\x1b[2J\x1b[HAntigravity CLI\r\n> Plan mode\r\n? for shortcuts');},50);},onExit(fn){this.exit=fn;},write(value){this.writes.push(value);if(value==='/usage')this.data('\x1b[2J\x1b[Husage    View model quota usage\r\nenter Select');else if(value==='\r')this.data('\x1b[2J\x1b[HModels & Quota\r\nGemini Pro       Remaining 75%\r\nGemini Flash     Remaining 90%\r\nFixture quota account');},resize(cols,rows){this.size=[cols,rows];},kill(){this.kills++;this.exit?.();}};processes.push(process);return process;
-  };
+  services.network.environmentFor=async()=>({});
+  const sample={status:'SUCCESS',response:'',command:{data:{description:'Shared limits.',groups:[
+    {name:'Gemini Models',description:'',buckets:[{id:'g-w',name:'Weekly Limit Remaining',window:'weekly',remaining_fraction:0.0093,reset_time:'2099-12-13T05:19:27Z'},{id:'g-5',name:'Five Hour Limit Remaining',window:'5h',remaining_fraction:0.94,reset_time:'2099-12-09T16:57:45Z'}]},
+    {name:'Claude and GPT models',description:'',buckets:[{id:'c-w',name:'Weekly Limit Remaining',window:'weekly',remaining_fraction:0.99,reset_time:'2099-12-16T09:03:26Z'},{id:'c-5',name:'Five Hour Limit Remaining',window:'5h',remaining_fraction:1}]}]}}};
+  services.quotaConsole.exec=(command,args,options,done)=>{processes.push({command,args,options});setImmediate(()=>done(null,JSON.stringify(sample),''));return {kill(){}};};
   await js('(async()=>{state=await api.snapshot();openUsage("Native Quota Route");})()');
   assert.equal(await selectedTab(),'usage-tab-quota');
   assert((await js('document.querySelector("#usage-center").textContent')).includes('应用内查看额度'));
   await js('document.querySelector(".usage-card-actions button").click()');
-  await until(()=>js('Boolean(document.querySelector(".native-quota-terminal .xterm-rows")?.textContent.includes("Remaining 75%"))'));
-  assert.equal(require('electron').BrowserWindow.getAllWindows().length,windows);assert.equal(processes.length,1);assert.deepEqual(processes[0].writes,['/usage','\r']);assert.equal(services.quotaConsole.sessions.size,1);
-  const rect=await js('(()=>{const r=document.querySelector(".native-quota-terminal").getBoundingClientRect();return {width:r.width,height:r.height};})()');assert(rect.width>650&&rect.height>220);
-  await js('document.querySelector(".quota-copy").click()');assert((await js('document.querySelector(".quota-status").textContent')).includes('请先'));
-  await js('window.__quotaFixtureTerminal.select(0,0,14);document.querySelector(".quota-copy").click()');await until(()=>copied.length>0);assert.equal(copied.at(-1),'Models & Quota');
-  fs.writeFileSync(path.join(directory,'native-quota-embedded.png'),(await window.webContents.capturePage()).toPNG());
-  const previousCols=processes[0].size?.[0];window.setContentSize(1050,760);await until(()=>processes[0].size?.[0]<previousCols);
-  services.quotaConsole.sessions.values().next().value.lastStart=0;await js('document.querySelector(".quota-refresh").click()');await until(()=>processes.length===2);await until(()=>js('document.querySelector(".native-quota-terminal .xterm-rows").textContent.includes("Remaining 75%")'));assert.equal(processes[0].kills,1);
-  await js('document.querySelector(".quota-back").click()');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[1].kills,1);assert.equal(await js('document.querySelector(".usage-overview").hidden'),false);
-  await js('document.querySelector(".usage-card-actions button").click()');await until(()=>processes.length===3);await js('document.querySelector("#dialog-close").click()');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[2].kills,1);
-  await openUsage();
-  assert.equal(await selectedTab(),'usage-tab-stats');
-  await closeUsage();
-  await js('openUsage("Native Quota Route")');await js('document.querySelector(".usage-card-actions button").click()');await until(()=>processes.length===4);await js('openChat(chat())');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[3].kills,1);
-  await js('window.Terminal=class {constructor(){throw new Error("Fixture terminal initialization failure");}};openUsage("Native Quota Route");document.querySelector(".usage-card-actions button").click()');
-  await until(()=>js('Boolean(document.querySelector(".native-quota-terminal")?.textContent.includes("加载失败"))'));
-  await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes.length,4);
-  assert.equal(await js('document.querySelector(".quota-back").hidden'),false);
+  await until(()=>js('document.querySelectorAll(".quota-bucket").length===4'));
+  assert.equal(require('electron').BrowserWindow.getAllWindows().length,windows);assert.equal(processes.length,1);assert.deepEqual(processes[0].args.slice(-2),['usage','--json']);
+  const text=await js('document.querySelector(".native-quota-host").textContent');
+  for(const expected of ['Gemini 模型','Claude 与 GPT 模型','每周额度','5 小时额度','剩余 0.9%','剩余 100%','暂无重置时间'])assert(text.includes(expected),expected);
+  assert.equal(await js('document.querySelector(".quota-bucket").dataset.level'),'low');
+  assert.equal(await js('document.querySelectorAll(".quota-bar[role=progressbar]").length'),4);
+  assert.equal(await js('document.querySelector(".native-quota-terminal")'),null);
+  fs.writeFileSync(path.join(directory,'native-quota-report.png'),(await window.webContents.capturePage()).toPNG());
+  await js('document.querySelector(".quota-refresh").click()');await until(()=>processes.length===2);
+  await js('document.querySelector(".quota-back").click()');assert.equal(await js('document.querySelector(".usage-overview").hidden'),false);
   await js('document.querySelector("#dialog-close").click()');
   assert.equal(require('electron').BrowserWindow.getAllWindows().length,windows);assert.deepEqual(errors,[]);
-  fs.writeFileSync(path.join(directory,'native-quota-route-checks.json'),JSON.stringify({passed:true,checks:['embedded native quota terminal','unchanged native window count','official usage menu only','refresh replaces owned query','back returns to quota list','close and dialog replacement clean up query','usable terminal dimensions','selected text copying','no model call'],consoleErrors:errors},null,2));app.exit(0);
+  fs.writeFileSync(path.join(directory,'native-quota-route-checks.json'),JSON.stringify({passed:true,checks:['usage --json query','structured quota cards','refresh reruns query','back returns to quota list','no terminal session','no model call'],consoleErrors:errors},null,2));app.exit(0);
 }
 async function live({window,store,app,directory,services,js,errors}){
   const workspace=path.resolve(__dirname,'../../.runtime/workbench');
@@ -139,18 +131,15 @@ async function live({window,store,app,directory,services,js,errors}){
   const original=saved.roles.find(r=>r.engine==='antigravity'&&r.provider==='native'&&r.locationId==='local');assert(original);
   const local=store.state.locations.find(l=>l.id==='local');local.proxy=saved.locations.find(l=>l.id==='local').proxy;
   const role=store.saveRole({...original,id:undefined,name:'Native Quota Live Check'});
-  const originalOpen=services.quotaConsole.open.bind(services.quotaConsole);
-  services.quotaConsole.open=async(...args)=>{const value=await originalOpen(...args);services.quotaConsole.sessions.get(value.id).cwd=path.resolve(__dirname,'../../.runtime/workbench/quota-console-cwd');return value;};
   await js('(async()=>{state=await api.snapshot();openUsage("Native Quota Live Check");document.querySelector(".usage-card-actions button").click();})()');
   let result;
-  for(let i=0;i<180;i++){
-    await wait(500);result=await js('(()=>{const h=document.querySelector(".native-quota-terminal"),s=h?.innerText||"";return {hasQuota:/Models & Quota/.test(s)&&!/Loading quota summary/i.test(s)&&/remaining|reset|quota.*%|available|credits/i.test(s),hasOnboarding:/Terms of Service|Choose your color scheme|Do you trust/.test(s),hasLogin:/sign in|log in|Login required|not authenticated/i.test(s),terminalTextLength:s.length,status:document.querySelector(".quota-status")?.textContent,dialogOpen:document.querySelector("#dialog").open};})()');
-    if(result.hasQuota||result.hasOnboarding||result.hasLogin)break;
+  for(let i=0;i<60;i++){
+    await wait(500);result=await js('(()=>({buckets:document.querySelectorAll(".quota-bucket").length,status:document.querySelector(".quota-status")?.textContent,dialogOpen:document.querySelector("#dialog").open}))()');
+    if(result.buckets||/失败|不支持|超时/.test(result.status||''))break;
   }
   fs.writeFileSync(path.join(directory,'native-quota-live.png'),(await window.webContents.capturePage()).toPNG());
-  const states=[...services.quotaConsole.sessions.values()].map(item=>({stage:item.stage,active:Boolean(item.pty)}));
   await js('document.querySelector("#dialog-close").click()');await wait(100);
-  fs.writeFileSync(path.join(directory,'native-quota-live-checks.json'),JSON.stringify({result,states,cleaned:services.quotaConsole.sessions.size===0,errors},null,2));
-  assert(result.hasQuota,JSON.stringify({result,states,errors}));assert.deepEqual(errors,[]);app.exit(0);
+  fs.writeFileSync(path.join(directory,'native-quota-live-checks.json'),JSON.stringify({result,cleaned:services.quotaConsole.sessions.size===0,errors},null,2));
+  assert(result.buckets>0,JSON.stringify({result,errors}));assert.deepEqual(errors,[]);app.exit(0);
 }
 module.exports={run};

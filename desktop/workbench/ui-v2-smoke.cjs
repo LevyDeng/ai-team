@@ -170,26 +170,19 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   const quotaRole = { ...fixture.roles[0], id:'m2-quota-fixture', name:'额度验收角色', engine:'antigravity', provider:'native' };
   store.state.roles.push(quotaRole);
   store.save(); emit();
-  let quotaStopped = false;
+  const quotaReport = { roleId:quotaRole.id, title:quotaRole.name, description:'', fetchedAt:Date.now(), groups:[
+    { name:'Gemini Models', description:'', buckets:[{ id:'w', name:'Weekly Limit Remaining', description:'', window:'weekly', remaining:0.8, resetTime:'' }] }] };
   quotaConsole.open = async (roleId) => {
     assert.equal(roleId, quotaRole.id);
-    return { kind:'quota', id:'m2-quota-session', roleId, title:quotaRole.name };
+    return { kind:'quota', roleId, title:quotaRole.name, report:quotaReport };
   };
-  quotaConsole.action = (owner, id, action) => {
-    assert.equal(id, 'm2-quota-session');
-    if (action === 'refresh') owner.send('desk:quota', { id, type:'data', value:'Quota fixture: 80%' });
-  };
-  quotaConsole.screen = () => {};
-  quotaConsole.resize = () => {};
-  quotaConsole.stop = (_owner, id) => { assert.equal(id, 'm2-quota-session'); quotaStopped = true; };
   await evaluate('document.querySelector(".app-menu summary").click()');
   await textButton('帐号用量', '.app-menu ');
   await until(() => evaluate('document.querySelector("dialog[aria-label=帐号用量]")?.open'), 'Usage center opens');
   await until(() => evaluate('document.querySelector(".usage-results")?.textContent.includes("额度验收角色")'), 'Usage lists the quota fixture');
   await textButton('查看原生额度', 'dialog ');
-  await until(() => evaluate('document.querySelector(".quota-host")?.textContent.includes("Quota fixture: 80%")'), 'Quota data reaches terminal');
+  await until(() => evaluate('document.querySelector(".quota-group")?.textContent.includes("剩余 80%")'), 'Quota report renders');
   await textButton('返回用量列表', 'dialog ');
-  await until(() => quotaStopped, 'Quota session closes on back');
   await textButton('关闭', 'dialog ');
   await evaluate('document.querySelector(".app-menu summary").click()');
   await evaluate('document.querySelector(".projects button[aria-label=新建对话]").click()');

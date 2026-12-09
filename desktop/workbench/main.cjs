@@ -212,7 +212,7 @@ const cliUpdates = new CliUpdates({
 });
 const modelCatalogs = new ModelCatalogs({ directory: data, store, vault, locations, backend, agents, fetch: providerFetch, network });
 const accountUsage = new Usage({store,vault,agents,locations,backend,network,emit});
-const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:ptySpawn});
+const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network});
 const interactiveStates=new Map();
 const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:ptySpawn,message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
 const skills=new (require('./skills.cjs').Skills)({store,vault,network,nativeImage,locations,fetch:providerFetch,emit:sendMessage});agents.skills=skills;
@@ -365,7 +365,7 @@ handle('usage-guide', (sender,roleId) => {
   const url=accountUsage.guide(roleId);
   if(url)return shell.openExternal(url);
 },true);
-for(const method of ['action','screen','resize','stop'])handle('quota-'+method,(sender,...args)=>quotaConsole[method](sender,...args),true);
+handle('quota-query',roleId=>quotaConsole.query(roleId));
 handle('claude-cli', async action => {
   try { return await claudeUpdater.request(action); }
   catch (error) {

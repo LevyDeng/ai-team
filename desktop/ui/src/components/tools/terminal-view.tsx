@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { actionError, desk, type QuotaAction, type QuotaSession, type TerminalEvent, type TerminalInfo } from '@/api/desk'
+import { actionError, desk, type TerminalEvent, type TerminalInfo } from '@/api/desk'
 
-import { Button } from '@/components/ui/button'
 import { sessionsRequest, type TerminalChannel } from './terminal'
 
 export default function TerminalView({ session, channel }: { session: TerminalInfo; channel: TerminalChannel }) {
@@ -100,76 +99,3 @@ export default function TerminalView({ session, channel }: { session: TerminalIn
   </div>
 }
 
-
-export function QuotaTerminal({ value, back }: { value: QuotaSession; back: () => void }) {
-  const host = useRef<HTMLDivElement>(null)
-  const term = useRef<Terminal | null>(null)
-  const [status, setStatus] = useState('正在读取官方额度面板…')
-  const [onboarding, setOnboarding] = useState(false)
-  const id = value.id
-  const run = (action: QuotaAction) => void desk?.['quota-action'](id, action).catch(() => setStatus('额度读取失败，可刷新重试。'))
-
-  useEffect(() => {
-    if (!host.current || !desk) return
-    const api = desk
-    const node = host.current
-    const terminal = new Terminal({ fontSize: 12, disableStdin: true, convertEol: true,
-      theme: { background: '#141a20', foreground: '#e5edf3' } })
-    term.current = terminal
-    const addon = new FitAddon()
-    terminal.loadAddon(addon)
-    terminal.open(node)
-    let active = true
-    let revision = 0
-    const updateSize = () => {
-      if (!node.clientWidth || !node.clientHeight) return
-      addon.fit()
-      void api['quota-resize'](id, terminal.cols, terminal.rows).catch(() => {})
-    }
-    const observer = new ResizeObserver(updateSize)
-    observer.observe(node)
-    const stopListening = api.on('quota', (event) => {
-      if (!active || event.id !== id) return
-      if (event.type === 'reset') {
-        revision++; terminal.reset(); setOnboarding(false); setStatus('正在读取官方额度面板…')
-      } else if (event.type === 'data' && event.value) {
-        const frame = revision
-        terminal.write(event.value, () => {
-          if (!active || frame !== revision) return
-          const buffer = terminal.buffer.active
-          const screen = Array.from({ length: terminal.rows }, (_, index) => buffer.getLine(buffer.baseY + index)?.translateToString() || '').join('\n').slice(-40000)
-          const needsChoice = /Choose your color scheme|Terms of Service & Data Use|Do you trust the contents of this project/.test(screen)
-          setOnboarding(needsChoice)
-          setStatus(needsChoice ? '请先在官方面板中阅读并完成首次设置。' : '官方额度面板 · 可翻页或复制选中的内容。')
-          void api['quota-screen'](id, screen).catch(() => {})
-        })
-      } else {
-        setStatus(event.type === 'unsupported' ? '无法识别官方额度菜单，请更新 CLI 后重试。' : '额度查询已结束，可刷新重试。')
-      }
-    })
-    updateSize()
-    void api['quota-action'](id, 'refresh').catch(() => { if (active) setStatus('额度读取失败，可刷新重试。') })
-    return () => { active = false; stopListening(); observer.disconnect(); terminal.dispose(); term.current = null }
-  }, [id])
-
-  return <>
-    <h2>{value.title} · 原生额度</h2>
-    <p role="status">{status}</p>
-    <div className="tool-controls">
-      <Button size="sm" variant="secondary" onClick={back}>返回用量列表</Button>
-      <Button size="sm" variant="ghost" onClick={() => run('refresh')}>刷新额度</Button>
-      <Button size="sm" variant="ghost" onClick={() => {
-        const selection = term.current?.getSelection()
-        if (selection) void desk?.copy(selection).catch(() => setStatus('无法复制所选内容。'))
-        else setStatus('请先在额度面板中选中文字。')
-      }}>复制选中内容</Button>
-    </div>
-    <div className="terminal-host quota-host" ref={host} />
-    <div className="tool-controls">
-      {([['up', '上移'], ['down', '下移'], ['pageUp', '上一页'], ['pageDown', '下一页']] as const).map(([action, label]) =>
-        <Button key={action} size="sm" variant="ghost" onClick={() => run(action)}>{label}</Button>)}
-      {onboarding && ([['left', '左移'], ['right', '右移'], ['confirm', '确认当前选择']] as const).map(([action, label]) =>
-        <Button key={action} size="sm" variant="secondary" onClick={() => run(action)}>{label}</Button>)}
-    </div>
-  </>
-}

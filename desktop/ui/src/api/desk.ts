@@ -39,8 +39,10 @@ export interface TerminalInfo {
 }
 export type TerminalEvent = { type: 'state'; info: TerminalInfo } |
   { type: 'data'; id: string; sequence: number; data: string } | { type: 'closed'; id: string }
-export interface QuotaSession { kind: 'quota'; id: string; title: string }
-export type QuotaAction = 'refresh' | 'up' | 'down' | 'left' | 'right' | 'pageUp' | 'pageDown' | 'confirm'
+export interface QuotaBucket { id: string; name: string; description: string; window: string; remaining: number; resetTime: string }
+export interface QuotaGroup { name: string; description: string; buckets: QuotaBucket[] }
+export interface QuotaReport { roleId: string; title: string; description: string; fetchedAt: number; groups: QuotaGroup[] }
+export interface QuotaSession { kind: 'quota'; roleId: string; title: string; report: QuotaReport }
 export interface UsageEntry {
   id: string; roleIds: string[]; refreshable: boolean; guide?: string; nativeConsole?: boolean; engine?: string; provider?: string; loading?: boolean; cached?: boolean; updatedAt?: number
   windows: { label: string; usedPercent: number; resetsAt?: number }[]
@@ -75,10 +77,7 @@ interface Desk {
   'chat-runs'(id: string): Promise<Message[]>
   'account-usage'(roleId: string): Promise<WorkspaceSnapshot>
   'usage-guide'(roleId: string): Promise<QuotaSession | void>
-  'quota-action'(id: string, action: QuotaAction): Promise<void>
-  'quota-resize'(id: string, cols: number, rows: number): Promise<void>
-  'quota-screen'(id: string, screen: string): Promise<void>
-  'quota-stop'(id: string): Promise<void>
+  'quota-query'(roleId: string): Promise<QuotaReport>
   'workbench-restart'(): Promise<void>
   'workbench-quit'(): Promise<void>
   'workbench-support'(): Promise<void>
@@ -124,7 +123,6 @@ interface Desk {
   on(name: 'state', callback: (snapshot: WorkspaceSnapshot) => void): () => void
   on(name: 'ui-full-screen', callback: (fullScreen: boolean) => void): () => void
   on(name: 'terminal' | 'agent-terminal', callback: (event: TerminalEvent) => void): () => void
-  on(name: 'quota', callback: (event: { id: string; type: 'data' | 'reset' | 'ended' | 'unsupported'; value?: string }) => void): () => void
   on(name: 'message', callback: (event: MessageEvent) => void): () => void
 }
 export function actionError(error: unknown, fallback: string) {

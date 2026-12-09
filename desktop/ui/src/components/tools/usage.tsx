@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { actionError, desk, type QuotaSession, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
+import { QuotaReportView } from './quota-report'
 
-const QuotaTerminal = lazy(() => import('./terminal-view').then((module) => ({ default: module.QuotaTerminal })))
 
 export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; close: () => void }) {
   const [refreshed, setRefreshed] = useState<WorkspaceSnapshot['accountUsage']>()
@@ -12,16 +12,12 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
   const [quota, setQuota] = useState<QuotaSession>()
   const alive = useRef(false)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  useEffect(() => () => { if (quota) void desk?.['quota-stop'](quota.id).catch(() => {}) }, [quota])
   async function showGuide(roleId: string) {
     if (!desk || busy) return
     setBusy(roleId); setError('')
     try {
       const result = await desk['usage-guide'](roleId)
-      if (result?.kind === 'quota') {
-        if (alive.current) setQuota(result)
-        else await desk['quota-stop'](result.id)
-      }
+      if (result?.kind === 'quota' && alive.current) setQuota(result)
     } catch (reason) { if (alive.current) setError(actionError(reason, '无法打开用量说明。')) }
     finally { if (alive.current) setBusy('') }
   }
@@ -29,9 +25,7 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
     entry,
     names: entry.roleIds.map((id) => snapshot.roles.find((role) => role.id === id)?.name || id).join('、'),
   })).filter(({ names }) => names.toLowerCase().includes(query.trim().toLowerCase()))
-  if (quota) return <Suspense fallback={<p role="status">正在加载额度终端…</p>}>
-    <QuotaTerminal value={quota} back={() => setQuota(undefined)} />
-  </Suspense>
+  if (quota) return <QuotaReportView value={quota} back={() => setQuota(undefined)} />
   return <>
     <h2>帐号用量</h2>
     <input className="usage-search" type="search" placeholder="按角色筛选" aria-label="筛选用量角色"

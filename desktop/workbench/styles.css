@@ -399,13 +399,23 @@ dialog { background:var(--canvas); }
 .usage-balance { font-size:18px; }
 .usage-card .account-usage-window progress { width:100%;height:7px;accent-color:var(--green-dark); }
 .usage-center-dialog #dialog-cancel { display:none; }
-.usage-center-dialog.native-quota-open { width:1120px; }
-.native-quota-host { display:flex;flex-direction:column;height:min(65vh,650px);min-height:280px;gap:10px; }
-.native-quota-toolbar,.native-quota-actions { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.native-quota-host { display:flex;flex-direction:column;gap:12px; }
+.native-quota-toolbar { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
 .native-quota-toolbar strong { flex:1;min-width:190px; }
 .native-quota-host button { font-size:12px;padding:7px 10px; }
 .native-quota-host .quota-status { margin:0;line-height:1.6; }
-.native-quota-terminal { flex:1;min-height:0;min-width:0;padding:12px;background:#15191e;border:1px solid var(--border);border-radius:9px;overflow:hidden; }
+.quota-groups { display:grid;gap:12px; }
+.quota-group { padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface); }
+.quota-group h3 { margin:0 0 10px;font-size:14px; }
+.quota-bucket { margin-bottom:12px; }
+.quota-bucket:last-child { margin-bottom:0; }
+.quota-bucket-head { display:flex;justify-content:space-between;gap:10px;font-size:13px; }
+.quota-bar { height:7px;margin:6px 0 4px;border-radius:5px;background:var(--line);overflow:hidden; }
+.quota-bar i { display:block;height:100%;border-radius:5px;background:var(--green); }
+.quota-bucket[data-level="medium"] .quota-bar i { background:var(--warning); }
+.quota-bucket[data-level="low"] .quota-bar i { background:#d14b4b; }
+.quota-bucket[data-level="low"] .quota-bucket-head strong { color:#d14b4b; }
+.quota-bucket small { color:var(--muted);font-size:11px; }
 .usage-card[data-state="unsupported"] .usage-status,.usage-card[data-state="pending"] .usage-status { color:var(--muted); }
 .usage-card[data-state="error"] .usage-status,.usage-card[data-state="not_signed_in"] .usage-status { color:var(--warning); }
 #attachments,.message-attachments { display:flex;flex-wrap:wrap;gap:8px;white-space:normal; }

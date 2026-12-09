@@ -19,7 +19,7 @@
     const overview=document.createElement('div');overview.className='usage-overview';overview.append(...container.childNodes);container.append(overview);
     const nativeHost=document.createElement('section');nativeHost.className='native-quota-host';nativeHost.hidden=true;container.append(nativeHost);
     const back=()=>{nativeHost.hidden=true;overview.hidden=false;container.closest('dialog')?.classList.remove('native-quota-open');};
-    async function showGuide(roleId){if(opening||disposed)return;opening=true;const version=++request;try{const result=await guide(roleId);if(result?.kind!=='quota')return;if(disposed||version!==request){api['quota-stop'](result.id).catch(()=>{});return;}nativeView?.destroy();nativeView=window.createQuotaView(nativeHost,{api,error,back});overview.hidden=true;nativeHost.hidden=false;container.closest('dialog')?.classList.add('native-quota-open');nativeView.open(result);}catch(problem){if(!disposed)error(problem);}finally{opening=false;}}
+    async function showGuide(roleId){if(opening||disposed)return;opening=true;const version=++request;try{const result=await guide(roleId);if(result?.kind!=='quota')return;if(disposed||version!==request)return;nativeView?.destroy();nativeView=window.createQuotaView(nativeHost,{api,error,back});overview.hidden=true;nativeHost.hidden=false;nativeView.open(result);}catch(problem){if(!disposed)error(problem);}finally{opening=false;}}
     filter.value='all';
     search.value=focusRole||'';
     filter.onchange=()=>render(snapshot);search.oninput=()=>render(snapshot);

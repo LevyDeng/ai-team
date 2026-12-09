@@ -13,7 +13,7 @@ api['force-stop']=(...args)=>ipcRenderer.invoke('desk:force-stop',...args);
 for(const name of ['agent-terminals','agent-terminal-open','agent-terminal-input','agent-terminal-resize','agent-terminal-close','agent-terminal-screen'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 for(const name of ['skill-get','skill-save','skill-delete','skill-cancel','skill-models','skill-sources-save','skill-enabled','message-images','message-image-original'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 api['message-image-copy']=(...args)=>ipcRenderer.invoke('desk:message-image-copy',...args);
-for(const name of ['quota-action','quota-screen','quota-resize','quota-stop'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
+api['quota-query']=(...args)=>ipcRenderer.invoke('desk:quota-query',...args);
 api['role-usage-stats']=query=>ipcRenderer.invoke('desk:role-usage-stats',query);
 for(const name of ['gemini-web-open','gemini-web-link','gemini-web-open-turn','gemini-web-clipboard-reply','gemini-web-reply'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 api['chat-session-reset']=(...args)=>ipcRenderer.invoke('desk:chat-session-reset',...args);
@@ -31,7 +31,7 @@ for(const name of ['chat-branch','chat-handoff'])api[name]=(...args)=>ipcRendere
 for(const name of ['workbench-restart','workbench-quit','workbench-support'])api[name]=()=>ipcRenderer.invoke('desk:'+name);
 api.platform = process.platform;
 for (const name of ['theme-set', 'ui-legacy', 'attachment-thumbnail']) api[name] = (...args) => ipcRenderer.invoke('desk:' + name, ...args);
-api.on = (name, callback) => { if (!['state', 'terminal', 'message','agent-terminal','quota','voice-dictation', 'ui-full-screen'].includes(name)) throw new Error('Invalid event.'); const listener = (_e, value) => callback(value); ipcRenderer.on('desk:' + name, listener); return () => ipcRenderer.removeListener('desk:' + name, listener); };
+api.on = (name, callback) => { if (!['state', 'terminal', 'message','agent-terminal','voice-dictation', 'ui-full-screen'].includes(name)) throw new Error('Invalid event.'); const listener = (_e, value) => callback(value); ipcRenderer.on('desk:' + name, listener); return () => ipcRenderer.removeListener('desk:' + name, listener); };
 api.onFiles = (callback, drag = () => {}) => {
   let depth=0;
   const hasFiles=event=>Array.from(event.dataTransfer?.types || []).includes('Files');

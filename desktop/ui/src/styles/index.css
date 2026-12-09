@@ -361,5 +361,16 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 @media (max-width: 620px) {
   .workspace { grid-template-columns: 40px var(--sidebar-width) minmax(0, 1fr) auto; }
 }
-.quota-host { height: min(390px, 46vh); margin-block: 8px; background: #141a20; border-radius: 8px; }
+.quota-groups { display: grid; gap: 8px; margin-block: 8px; }
+.quota-group { border: 1px solid var(--border-subtle); background: var(--bg-surface); padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+.quota-group h3 { margin: 0 0 8px; font-size: 13px; }
+.quota-bucket { margin-bottom: 10px; }
+.quota-bucket:last-child { margin-bottom: 0; }
+.quota-bucket-head { display: flex; justify-content: space-between; gap: 8px; }
+.quota-bar { height: 8px; margin-block: 5px 3px; border-radius: 4px; background: var(--border-subtle); overflow: hidden; }
+.quota-bar i { display: block; height: 100%; border-radius: 4px; background: var(--brand); }
+.quota-bucket[data-level="medium"] .quota-bar i { background: #d9a13b; }
+.quota-bucket[data-level="low"] .quota-bar i { background: #d14b4b; }
+.quota-bucket[data-level="low"] .quota-bucket-head strong { color: #d14b4b; }
+.quota-bucket small { font-size: 11px; color: var(--text-muted); }
 .default-replies { margin-top: 10px; }

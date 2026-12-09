@@ -449,7 +449,7 @@
     'agent-terminal-close', 'agent-terminal-screen',
     'skill-get', 'skill-save', 'skill-delete', 'skill-cancel', 'skill-models', 'skill-sources-save',
     'skill-enabled', 'message-images', 'message-image-original',
-    'quota-action', 'quota-screen', 'quota-resize', 'quota-stop',
+    'quota-query',
     'gemini-web-open', 'gemini-web-link', 'gemini-web-open-turn', 'gemini-web-clipboard-reply', 'gemini-web-reply',
     'chat-session-reset', 'chat-disband',
     'workflow-create', 'workflow-resume', 'workflow-stop-after-node', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
