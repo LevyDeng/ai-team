@@ -302,6 +302,22 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   await evaluate(`[...document.querySelectorAll('dialog button')].find(node => node.textContent === '导入所选会话').click()`);
   await until(() => evaluate('document.querySelector(".project-picker select")?.selectedOptions[0]?.textContent.includes("导入验收项目")'), 'Imported project is selected');
   await until(() => evaluate('document.querySelector(".chat-scroll")?.textContent.includes("导入验收消息")'), 'Imported transcript is readable');
+  const imported = store.state.chats.find(item => item.messages.some(message => message.text === '导入验收消息'));
+  const screenshot = path.join(data, 'delivered preview #1.png');
+  fs.copyFileSync(file, screenshot);
+  const delivery = store.message(imported.id, {
+    kind:'assistant', roleId:imported.roleIds[0], status:'complete', locationId:'local',
+    text:'![Delivered screenshot](<' + screenshot.replaceAll('\\', '/') + '>)',
+  });
+  agents.emit({ chatId:imported.id, message:delivery });
+  const imageRow = '[data-message-id="' + delivery.id + '"] .message-images ';
+  await until(() => evaluate(`!!document.querySelector(${JSON.stringify(imageRow + 'button')})`), 'Delivered image action appears');
+  await textButton('查看图片', imageRow);
+  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(imageRow + 'img')})?.naturalWidth)`), 'Delivered absolute path produces a decoded thumbnail');
+  await evaluate(`document.querySelector(${JSON.stringify(imageRow + 'button')}).click()`);
+  await until(() => evaluate('document.querySelector(".image-dialog")?.open && !!document.querySelector(".image-dialog img")?.naturalWidth'), 'Delivered image opens in the v2 viewer');
+  await textButton('关闭预览', '.image-dialog ');
+  await until(() => evaluate('!document.querySelector(".image-dialog")'), 'Image viewer closes');
   const capture = async (name) => {
     if (!process.env.RELAY_UI_SMOKE_CAPTURE) return;
     await wait(180);

@@ -1,9 +1,14 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{pathToFileURL}=require('node:url');
 const links=require('../path-links.js'),{resolveProjectPath}=require('../project-paths.cjs');
 const {findProjectPaths,messagePaths}=require('../workbench/path-resolution.cjs');
-test('Drive-prefixed Markdown links resolve as absolute Windows paths without a project root',async t=>{
+test('Absolute Markdown paths and local file links resolve without a project root',async t=>{
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),'relay-link-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));const filename=path.join(directory,'review entry.html');await fs.writeFile(filename,'<!doctype html><title>Fixture</title>');
-  const drive='/' + filename.replaceAll('\\','/');assert.equal(links.normalize(drive),filename.replaceAll('\\','/'));assert.equal(await resolveProjectPath('',drive),await fs.realpath(filename));assert.equal(await resolveProjectPath('',pathToFileURL(filename).href),await fs.realpath(filename));
+  const normalized=filename.replaceAll('\\','/');
+  const reference=process.platform==='win32' ? '/' + normalized : normalized;
+  const resolved=await fs.realpath(filename);
+  assert.equal(links.normalize(reference),normalized);
+  assert.equal(await resolveProjectPath('',reference),resolved);
+  assert.equal(await resolveProjectPath('',pathToFileURL(filename).href),resolved);
   assert.equal(links.local('/X:/games/archive/index.html'),'X:/games/archive/index.html');assert.equal(links.local('/D:/games/review/README.md'),'D:/games/review/README.md');
 });
 test('Encoded spaces, line suffixes, balanced parentheses and literal percent signs remain unambiguous',()=>{
