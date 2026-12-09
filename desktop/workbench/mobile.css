@@ -880,9 +880,6 @@ body.mobile-web .rail > .nav-item {
     width: 112px;
     max-width: 112px;
   }
-  .composer-toolbar #quick-effort {
-    max-width: 78px;
-  }
   #input {
     height: 58px;
     font-size: 16px;
@@ -1308,4 +1305,10 @@ body.mobile-reading :is(#main, .mobile-reading-view, .mobile-reading-content) {
 }
 .mobile-reading-view .mobile-reading-content {
   padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+
+@media (max-width: 720px) {
+  body.mobile-web #composer { padding: 4px 8px max(8px, env(safe-area-inset-bottom)); }
+  body.mobile-web #composer .composer-footer { flex-wrap: wrap; }
+  body.mobile-web #input { padding-right: 55px; }
 }

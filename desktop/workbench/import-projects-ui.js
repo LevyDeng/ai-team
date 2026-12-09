@@ -512,13 +512,15 @@
       return;
     }
 
-    const anchor = sidebarTop.querySelector('.project-order') || sidebarTop.querySelector('.project-selector');
-    if (anchor) {
-      btn.className = 'usage-center-launch imp-launch-btn';
+    const menu = sidebarTop.querySelector('#project-menu-panel');
+    if (menu) {
+      btn.className = 'quiet';
       btn.textContent = '导入项目（Codex / Claude）';
-      btn.style.width = '100%';
-      btn.style.marginBottom = '10px';
-      anchor.insertAdjacentElement('afterend', btn);
+      btn.onclick = () => {
+        menu.hidePopover();
+        void openImportDialog();
+      };
+      menu.append(btn);
     }
   }
 

@@ -221,7 +221,7 @@ function renderProjectNotifications() {
 function renderSidebar() {
   if (!project()) projectId = orderedProjects()[0]?.id;
   if (page === 'projects') {
-    $('sidebar-top').innerHTML = `<div class="project-selector"><div class="project-select-wrap"><select id="project-select" aria-label="项目"></select><span id="project-unread" class="badge project-unread" role="img" aria-label="其他项目有新回复" hidden></span></div><button class="icon-button" id="project-edit" title="项目设置" aria-label="项目设置">${icon('dots')}</button><button class="icon-button" id="project-new" title="新项目" aria-label="新项目">${icon('plus')}</button></div><div class="project-order"><label for="project-order">项目排序</label><select id="project-order">${options(projectOrders, projectOrder())}</select><button type="button" id="project-order-direction" class="icon-button" hidden></button></div>${searchMarkup('搜索会话、角色或消息')}<div class="tabs"><button data-filter="all" class="${filter === 'all' ? 'active' : ''}">全部</button><button data-filter="direct" class="${filter === 'direct' ? 'active' : ''}">单聊</button><button data-filter="group" class="${filter === 'group' ? 'active' : ''}">群聊</button><button id="chat-new" class="icon-button" title="新建对话">${icon('plus')}</button></div>`;
+    $('sidebar-top').innerHTML = `<div class="project-selector"><div class="project-select-wrap"><select id="project-select" aria-label="项目"></select><span id="project-unread" class="badge project-unread" role="img" aria-label="其他项目有新回复" hidden></span></div><button type="button" id="project-menu" class="icon-button" popovertarget="project-menu-panel" title="项目操作" aria-label="项目操作">${icon('dots')}</button><button class="icon-button" id="project-new" title="新项目" aria-label="新项目">${icon('plus')}</button></div><div id="project-menu-panel" popover aria-label="项目操作"><div class="project-order"><label for="project-order">项目排序</label><select id="project-order">${options(projectOrders, projectOrder())}</select><button type="button" id="project-order-direction" class="icon-button" hidden></button></div><button type="button" id="project-edit" class="quiet">${icon('settings')}项目设置</button></div>${searchMarkup('搜索会话、角色或消息')}<div class="tabs"><button data-filter="all" class="${filter === 'all' ? 'active' : ''}">全部</button><button data-filter="direct" class="${filter === 'direct' ? 'active' : ''}">单聊</button><button data-filter="group" class="${filter === 'group' ? 'active' : ''}">群聊</button><button id="chat-new" class="icon-button" title="新建对话">${icon('plus')}</button></div>`;
     renderProjectOptions();
     $('project-select').onchange = e => { saveDraftNow(); projectId = e.target.value; chatId = chats()[0]?.id; renderSidebar(); activateChat(); refreshTerminalTabs(); };
     $('project-order').onchange = e => action(() => saveProjectOrder(e.target.value));
@@ -229,7 +229,7 @@ function renderSidebar() {
     $('chat-new').insertAdjacentHTML('beforebegin','<button data-filter="workflow">工作流</button>');
     $('sidebar-top').querySelector('[data-filter="workflow"]').classList.toggle('active',filter==='workflow');
     $('chat-new').title = filter === 'workflow' ? '新建工作流' : '新建对话';
-    $('project-edit').onclick = () => openProject(project()); $('project-new').onclick = () => openProject(); $('chat-new').onclick = () => filter==='workflow'?openGroupWorkflowDestination():openChat();
+    $('project-edit').onclick = () => { $('project-menu-panel').hidePopover(); openProject(project()); }; $('project-new').onclick = () => openProject(); $('chat-new').onclick = () => filter==='workflow'?openGroupWorkflowDestination():openChat();
     document.querySelectorAll('[data-filter]').forEach(b => { b.onclick = () => { saveDraftNow();filter = b.dataset.filter;
       if(filter==='workflow'&&!chat()?.workflow)chatId=chats().find(item=>item.workflow)?.id;
       renderSidebar();activateChat(); }; });
@@ -507,7 +507,7 @@ function renderMessages() {
         list.append(element);
         continue;
       }
-      element.innerHTML = `${m.kind === 'user' ? `<img class="user-icon" src="icons/user.svg" alt="我">` : m.workflowResult ? group() : roleButton(m.roleId)}<div class="message-content">${m.kind === 'assistant' ? `<div class="message-meta"><b>${esc(m.roleName)}</b><span></span></div>` : ''}${m.workflowTitle&&!m.workflowResult?`<p class="workflow-message-label hint">${esc([m.workflowTitle,...(m.workflowPath||[]).map(step=>step.title+(step.round?' · 第 '+step.round+' 轮':''))].join(' / '))}</p>`:''}<div class="message-bubble"></div><div class="message-images" hidden></div><details class="message-reasoning" hidden><summary>思考摘要（CLI 提供）</summary><pre></pre></details><details class="message-tools" hidden><summary>工具活动</summary><ul></ul></details><div class="message-note" hidden></div><div class="message-footer"><time>${new Date(m.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time><span class="message-state"></span><button class="quiet task-output" ${m.kind !== 'assistant' || m.workflowResult ? 'hidden' : ''}>任务输出</button><button class="quiet copy-full">复制全文</button><button class="quiet restore" ${m.kind !== 'user' ? 'hidden' : ''}>恢复文字</button></div></div>`;
+      element.innerHTML = `${m.kind === 'user' ? `<img class="user-icon" src="icons/user.svg" alt="我">` : m.workflowResult ? group() : roleButton(m.roleId)}<div class="message-content">${m.kind === 'assistant' ? `<div class="message-meta"><b>${esc(m.roleName)}</b><span class="message-model" hidden></span><span class="message-origin"></span></div>` : ''}${m.workflowTitle&&!m.workflowResult?`<p class="workflow-message-label hint">${esc([m.workflowTitle,...(m.workflowPath||[]).map(step=>step.title+(step.round?' · 第 '+step.round+' 轮':''))].join(' / '))}</p>`:''}<div class="message-bubble"></div><div class="message-images" hidden></div><details class="message-reasoning" hidden><summary>思考摘要（CLI 提供）</summary><pre></pre></details><details class="message-tools" hidden><summary>工具活动</summary><ul></ul></details><div class="message-note" hidden></div><div class="message-footer"><time>${new Date(m.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time><span class="message-state"></span><button class="quiet task-output" ${m.kind !== 'assistant' || m.workflowResult ? 'hidden' : ''}>任务输出</button><button class="quiet copy-full">复制全文</button><button class="quiet restore" ${m.kind !== 'user' ? 'hidden' : ''}>恢复文字</button></div></div>`;
       element.querySelector('.copy-full').onclick = () => action(async () => { const current=visibleMessage(c.id,m.id)||m;await api.copy(window.deskAttachments.messageText(current)); toast('已复制整条消息'); });
       element.querySelector('.restore').textContent='恢复输入';
       element.querySelector('.restore').onclick = () => {if(!chat()?.disbandedAt)restoreInput(c.id,m.id);};
@@ -540,7 +540,7 @@ function renderMessages() {
     if (m.kind==='user')element.querySelector('.restore').hidden=Boolean(c.disbandedAt);
     if(m.branchContext){
       element.querySelector('.message-meta b').textContent='分支上下文';
-      element.querySelector('.message-meta span').hidden=true;
+      element.querySelector('.message-origin').hidden=true;
       element.querySelector('.task-output').hidden=true;
       element.querySelector('.chat-role-avatar')?.remove();
     }
@@ -694,7 +694,10 @@ function renderMessageSupplement(element,chatId,message) {
   if (message.kind!=='assistant') return;
   const meta=element.querySelector('.message-meta');
   if (!message.workflowResult) {
-    meta.querySelector(':scope > span').textContent=[engineLabel(role(message.roleId)?.engine),locationOf(message.locationId)?.name,message.model].filter(Boolean).join(' · ');
+    const model=meta.querySelector('.message-model');
+    model.textContent=message.model||'';
+    model.hidden=!message.model||Boolean(message.branchContext);
+    meta.querySelector('.message-origin').textContent=[engineLabel(role(message.roleId)?.engine),locationOf(message.locationId)?.name].filter(Boolean).join(' · ');
   }
   let badge=meta.querySelector('.native-session-label');
   if (message.nativeSession) {
@@ -964,9 +967,10 @@ function renderEfforts(select, offering, selected, {engine, provider, inherit=fa
   select.title=offering?.efforts
     ? (levels.length ? '该模型提供的推理强度' : '该模型未提供可选的推理强度')
     : (levels.length ? '尚未获取模型档位，当前显示通用选项。' : '尚未获取模型档位，可刷新列表或使用模型默认值。');
-  const defaultLabel='模型默认'+(offering?.defaultEffort?'（'+offering.defaultEffort+'）':'');
+  const compact=select.id==='quick-effort';
+  const defaultLabel='模型默认'+(!compact&&offering?.defaultEffort?'（'+offering.defaultEffort+'）':'');
   const choices=inherit?[['','跟随角色'],[modelDefault,defaultLabel]]:[['',defaultLabel]];
-  choices.push(...levels.map(level=>[level,effortLabels[level]&&level!== 'ultra'?`${effortLabels[level]} (${level})`:level]));
+  choices.push(...levels.map(level=>[level,compact?(effortLabels[level]||level):effortLabels[level]&&level!== 'ultra'?`${effortLabels[level]} (${level})`:level]));
   let next=canonicalEffort(offering, selected);
   if(selected && next!==modelDefault && !levels.includes(next)){
     if(promote && offering?.efforts)next=inherit?modelDefault:'';
@@ -4164,7 +4168,12 @@ $('quick-model').onchange = () => action(async () => {
 $('quick-effort').onchange = () => action(saveQuick);
 $('reply-flow').onchange = () => action(async () => { await api['chat-flow'](chatId, $('reply-flow').value !== 'independent'); renderSpeakingOrder(); });
 $('group-order').onclick = openGroupOrder;
-$('expand-input').onclick = () => { $('composer').classList.toggle('expanded'); $('expand-input').textContent = $('composer').classList.contains('expanded') ? '收起' : '展开'; };
+$('expand-input').onclick = e => {
+  const expanded=$('composer').classList.toggle('expanded');
+  e.currentTarget.textContent=expanded?'收起':'展开';
+  e.currentTarget.title=expanded?'收起输入':'展开输入';
+  e.currentTarget.setAttribute('aria-expanded',String(expanded));
+};
 $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () => action(pasteImage); api.onFiles(paths=>{action(()=>insertPaths(paths));},dragging=>$('composer').classList.toggle('file-drag-over',dragging&&page==='projects'&&Boolean(chat())));
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));

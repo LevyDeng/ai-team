@@ -379,17 +379,10 @@
     statusEl.setAttribute('role', 'status');
     statusEl.hidden = true;
 
-    const sendBtn = document.getElementById('send');
-    const sendAnchor = sendBtn?.closest('.send-split') || sendBtn;
-    if (sendAnchor && sendAnchor.parentElement === footer) {
-      sendAnchor.insertAdjacentElement('beforebegin', statusEl);
-      sendAnchor.insertAdjacentElement('beforebegin', autoSendLabel);
-      sendAnchor.insertAdjacentElement('beforebegin', voiceBtn);
-    } else {
-      footer.append(statusEl, autoSendLabel, voiceBtn);
-    }
+    const mediaButton = document.getElementById('paste-image');
+    mediaButton.after(voiceBtn, autoSendLabel, statusEl);
 
-    sendBtn?.addEventListener('click', () => void stopWindowsDictationSilently());
+    document.getElementById('send')?.addEventListener('click', () => void stopWindowsDictationSilently());
 
     if (hasDesktopBridge) {
       voiceBtn.disabled = true;
