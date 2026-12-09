@@ -1423,6 +1423,22 @@ function submitChat(value) {
 handle('send', value => {
   macDictation?.stop();
   void winVoiceTyping.stopIfActive('send');
+  if (value.resolveMentions === true) {
+    const chat = activeChat(value.chatId), project = store.get('projects', chat.projectId);
+    const guests = projectGuestIds(chat, project);
+    const roles = [...chat.roleIds, ...guests].map(id => ({
+      ...store.get('roles', id), guest: guests.includes(id),
+      mentionAllowed: !guests.includes(id) || project.allowGuestMentions !== false,
+    }));
+    const mention = resolveMentions(String(value.text || ''), roles, chat.defaultReplyRoleIds);
+    if (mention.disabledRoleIds?.length || mention.blockedGuestIds?.length) {
+      throw new Error('有点名角色已禁用或无法在此对话发言。');
+    }
+    if (mention.explicit && !mention.content && !value.attachmentIds?.length) {
+      throw new Error('请在点名后输入消息，或添加附件。');
+    }
+    value = { ...value, roleIds: mention.roleIds };
+  }
   return submitChat({ ...value, plain: false });
 });
 function addSchedule(chat, task, consumeDraft = false) {
@@ -2321,7 +2337,7 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSmoke) {
-      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit });
+      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit, agents, data });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

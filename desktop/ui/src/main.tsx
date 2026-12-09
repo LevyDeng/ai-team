@@ -1,8 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Folder, MessageCircle, Palette } from 'lucide-react'
-import { desk, themePreferences, type ThemePreference } from '@/api/desk'
+import { ArrowLeft, Ellipsis, Folder, MessageCircle, Plus, Search, Users } from 'lucide-react'
+import { actionError, desk, themePreferences, type ThemePreference } from '@/api/desk'
 import { Button } from '@/components/ui/button'
+import { Avatar, History } from '@/components/chat/history'
+import { Composer } from '@/components/chat/composer'
+import { ImportProjects, NewChat } from '@/components/chat/project-dialogs'
 import { connectWorkspace, useWorkspace } from '@/stores/workspace'
 import brandIcon from '../../workbench/icons/app-icon-v2.svg'
 import './styles/index.css'
@@ -13,6 +16,9 @@ function subscribeColorScheme(notify: () => void) {
   return () => colorScheme.removeEventListener('change', notify)
 }
 
+const filters = [['all', '全部'], ['direct', '单聊'], ['group', '群聊'], ['workflow', '工作流']] as const
+type Filter = typeof filters[number][0]
+
 function App() {
   const snapshot = useWorkspace((state) => state.snapshot)
   const connection = useWorkspace((state) => state.connection)
@@ -22,76 +28,111 @@ function App() {
   const theme = preference === 'system' ? (darkSystem ? 'dark' : 'light') : preference
   const [pendingTheme, setPendingTheme] = useState<ThemePreference>()
   const [switching, setSwitching] = useState(false)
+  const [selectedProject, setProject] = useState('')
+  const [selectedChat, setChat] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [query, setQuery] = useState('')
+  const [dialog, setDialog] = useState<'new' | 'import'>()
   const [error, setError] = useState('')
+  const projects = snapshot?.projects || []
+  const project = projects.find((item) => item.id === (selectedProject || snapshot?.settings.lastProjectId)) || projects[0]
+  const chats = (snapshot?.chats || []).filter((chat) => chat.projectId === project?.id)
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+  const filtered = chats.filter((chat) => (filter === 'all' ||
+    (chat.workflow ? filter === 'workflow' : chat.roleIds.length > 1 ? filter === 'group' : filter === 'direct')) &&
+    (chat.name + ' ' + (chat.lastMessage?.text || '')).toLowerCase().includes(query.trim().toLowerCase()))
+  const chat = chats.find((item) => item.id === selectedChat) || filtered[0]
+  const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
 
   useEffect(connectWorkspace, [])
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-  }, [theme])
+  useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
+
+  async function chooseProject(id: string) {
+    setProject(id)
+    setChat('')
+    setQuery('')
+    setFilter('all')
+    try { await desk?.['project-select'](id) }
+    catch (reason) { setError(actionError(reason, '无法保存当前项目选择。')) }
+  }
 
   async function changeTheme(value: ThemePreference) {
     if (!desk) return
     setError('')
     setPendingTheme(value)
-    try {
-      await desk['theme-set'](value)
-    } catch {
-      setError('无法保存主题，请重试。')
-    } finally {
-      setPendingTheme(undefined)
-    }
+    try { await desk['theme-set'](value) }
+    catch { setError('无法保存主题，请重试。') }
+    finally { setPendingTheme(undefined) }
   }
 
   async function switchToLegacy() {
     if (!desk) return
     setError('')
     setSwitching(true)
-    try {
-      await desk['ui-legacy']()
-    } catch {
-      setError('无法切换到旧版工作台，请重试。')
-    } finally {
-      setSwitching(false)
-    }
+    try { await desk['ui-legacy']() }
+    catch { setError('无法切换到旧版工作台，请重试。') }
+    finally { setSwitching(false) }
   }
 
-  return (
-    <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
-      <header className="titlebar">
-        <div className="brand"><img src={brandIcon} alt="" />AI 小队</div>
-        <div className="title-actions">
-          <label className="theme-picker">
-            <Palette aria-hidden="true" size={16} />
-            <span className="sr-only">界面主题</span>
-            <select value={pendingTheme ?? preference} disabled={!snapshot || pendingTheme !== undefined}
-              onChange={(event) => void changeTheme(event.target.value as ThemePreference)}>
-              {themePreferences.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </label>
+  return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
+    <header className="titlebar">
+      <img className="title-logo" src={brandIcon} alt="AI 小队" />
+      <div className="project-picker">
+        <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
+          {!projects.length && <option value="">没有项目</option>}
+          {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
+      </div>
+      <div className="title-chat"><h1>{chat?.name || '对话'}</h1>
+        {!!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
+          {participants.slice(0, 5).map((role) => <Avatar key={role.id} role={role} />)}
+        </div>}
+      </div>
+      <details className="app-menu"><summary aria-label="工作台设置" title="工作台设置"><Ellipsis size={19} /></summary>
+        <div className="app-menu-panel">
+          <label>界面主题<select value={pendingTheme ?? preference} disabled={!snapshot || pendingTheme !== undefined}
+            onChange={(event) => void changeTheme(event.target.value as ThemePreference)}>
+            {themePreferences.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select></label>
           <Button variant="ghost" size="sm" disabled={!desk || switching} onClick={() => void switchToLegacy()}>
-            <ArrowLeft data-icon="inline-start" aria-hidden="true" />返回旧版
-          </Button>
+            <ArrowLeft aria-hidden="true" />返回旧版</Button>
         </div>
-      </header>
-      <aside className="rail" aria-label="工作区"><Folder size={20} aria-hidden="true" /></aside>
-      <aside className="projects">
-        <h2>项目</h2>
-        {connection === 'connecting' && <p role="status">正在读取项目…</p>}
-        {connection === 'unavailable' && <p role="status">未连接到工作台</p>}
-        {snapshot?.projects.length === 0 && <p>暂无项目</p>}
-        <ul>{snapshot?.projects.map((project) => <li key={project.id}><Folder size={15} aria-hidden="true" /><span>{project.name}</span></li>)}</ul>
-        {snapshot && <footer>版本 {snapshot.appVersion}</footer>}
-      </aside>
-      <main>
-        <div className="reading-column">
-          <MessageCircle size={24} aria-hidden="true" />
-          <h1>对话</h1>
-          <p>当前预览支持项目读取和主题切换。发消息和管理项目请使用旧版。</p>
-          {error && <p role="alert">{error}</p>}
-        </div>
-      </main>
-    </div>
-  )
+      </details>
+    </header>
+    <nav className="rail" aria-label="工作区"><span title="项目"><Folder size={20} aria-hidden="true" /></span></nav>
+    <aside className="projects">
+      <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={() => setDialog('new')}><Plus /></Button></header>
+      <label className="chat-filter"><Search size={15} aria-hidden="true" />
+        <input type="search" aria-label="筛选会话" placeholder="搜索会话" value={query} onChange={(event) => { setQuery(event.target.value); setChat('') }} /></label>
+      <div className="filters" role="group" aria-label="会话类型">
+        {filters.map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setChat('') }}>{label}</button>)}
+      </div>
+      {connection === 'connecting' && <p role="status">正在读取项目…</p>}
+      {connection === 'unavailable' && <p role="status">未连接到工作台</p>}
+      {snapshot && !filtered.length && <p className="empty-list">{query ? '没有匹配的会话' : '暂无会话'}</p>}
+      <ul className="chat-list">{filtered.map((item) => <li key={item.id}>
+        <button type="button" aria-current={chat?.id === item.id ? 'true' : undefined} onClick={() => setChat(item.id)}>
+          {item.roleIds.length > 1 ? <Users size={17} /> : <MessageCircle size={17} />}
+          <span><strong>{item.name}{item.unread && <i className="unread-dot" aria-label="未读" />}</strong>
+          <small>{item.lastMessage?.text || (item.workflow ? '工作流' : `${item.roleIds.length} 位角色`)}</small></span>
+        </button></li>)}</ul>
+      {snapshot && <footer>版本 {snapshot.appVersion}</footer>}
+    </aside>
+    <main className="chat-main">
+      {error && <p className="workspace-error" role="alert">{error}</p>}
+      {chat && snapshot ? <><History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} />
+        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} /></> :
+        <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
+          {project && <Button size="sm" variant="secondary" onClick={() => setDialog('new')}>新建对话</Button>}</div>}
+    </main>
+    {dialog && <dialog className="workspace-dialog" aria-label={dialog === 'new' ? '新建对话' : '导入项目'}
+      ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setDialog(undefined)}>
+      {dialog === 'import' ? <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} /> :
+        project && snapshot && <NewChat project={project} roles={snapshot.roles} close={() => setDialog(undefined)}
+          onCreated={(id) => { setFilter('all'); setQuery(''); setChat(id) }} />}
+    </dialog>}
+  </div>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
