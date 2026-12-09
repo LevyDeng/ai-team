@@ -6,7 +6,7 @@
     if(!entry)return '额度未查询';
     if(entry.nativeConsole)return '应用内查看额度';
     if(entry.loading)return '正在查询额度…';
-    if(entry.state==='error')return entry.updatedAt?'额度查询失败 · 有缓存':'额度查询失败';
+    if(entry.state==='error')return entry.updatedAt?'额度查询失败 · 保留上次同步的数据':'额度查询失败';
     if(entry.state==='not_signed_in')return stateLabels[entry.state];
     const balance=entry.balances?.[0];if(balance)return 'API 余额 '+balance.remaining+' '+balance.currency;
     const window=entry.windows?.[0];if(window)return window.resetsAt&&window.resetsAt*1000<=Date.now()?'额度待更新':'剩余 '+(100-window.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
@@ -39,7 +39,7 @@
         if(entry.refreshable){const reload=node('button',entry.loading?'查询中…':'刷新');reload.type='button';reload.disabled=busy||entry.loading;reload.title='刷新间隔：本机 1 分钟，VPS 5 分钟';reload.onclick=()=>run([entry.roleIds[0]]);actions.append(reload);}
         if(entry.guide){const open=node('button',entry.engine==='antigravity'&&entry.provider==='native'?'查看额度':'官方查看');open.type='button';open.onclick=()=>showGuide(entry.roleIds[0]);actions.append(open);}
         header.append(actions);card.append(header,node('p',roles.map(r=>r.name).join('、'),'usage-role-names'),node('p',(location?.name||'')+' · '+(entry.provider==='native'?'订阅 / 原生账号':'API 计费')+(roles.length>1?' · 共用登录配置':''),'hint'));
-        card.append(node('p',entry.state==='ready'&&!entry.loading&&(entry.windows.length||entry.balances.length)?entry.cached?'缓存数据':'已同步':summary(entry),'usage-status'));
+        card.append(node('p',entry.state==='ready'&&!entry.loading&&(entry.windows.length||entry.balances.length)?entry.cached?'上次同步的数据':'已同步':summary(entry),'usage-status'));
         for(const w of entry.windows||[]){
           const expired=w.resetsAt&&w.resetsAt*1000<=Date.now(),row=node('div','','account-usage-window'),heading=node('div','','account-usage-heading');
           const duration=w.windowMinutes===300?'5 小时':w.windowMinutes===10080?'7 天':w.windowMinutes?w.windowMinutes+' 分钟':'';
@@ -50,7 +50,7 @@
         }
         for(const b of entry.balances||[])card.append(node('p','可用余额：'+b.remaining+' '+b.currency,'usage-balance'));
         let note='';
-        if(entry.state==='error')note=entry.cached?'查询失败，以下保留上次数据，请核对更新时间。':'未能读取额度，请检查安装、登录和角色代理设置后重试。';
+        if(entry.state==='error')note=entry.cached?'请核对上次同步时间，数据可能不是最新的。':'未能读取额度，请检查安装、登录和角色代理设置后重试。';
         else if(entry.state==='not_signed_in')note='请使用角色登录入口，或检查已保存的 API Key。';
         else if(entry.reason==='custom_endpoint')note='自定义 API 地址的计费规则无法确定，请到服务商后台查看。';
         else if(entry.state==='unsupported')note=entry.engine==='antigravity'&&entry.provider==='native'?'点击“查看额度”打开 /usage 面板。':entry.provider!=='native'?'暂不支持查询，请到服务商控制台查看。':entry.locationId!=='local'&&!entry.managed?'请在对应服务器的官方 Agent 中查看额度。':'暂不支持自动查询，请使用官方入口。';
@@ -58,7 +58,7 @@
         if(entry.engine==='gemini-web')note='额度以 Gemini 网页上的提示为准。';
         if(note)card.append(node('p',note,'hint'));
         if(entry.source==='claude-cli-control'&&entry.windows.some(w=>/fable/i.test(w.label)))card.append(node('p','模型专项额度与账号总额度分别展示，不相加。','hint'));
-        if(entry.updatedAt)card.append(node('small',(entry.cached?'缓存 · ':'更新时间 · ')+time(entry.updatedAt)+' · 本机时间','hint'));
+        if(entry.updatedAt)card.append(node('small','上次同步 · '+time(entry.updatedAt)+' · 本机时间','hint'));
         list.append(card);
       }
       if(!shown.length)list.append(node('p','没有符合条件的启用角色。','hint'));

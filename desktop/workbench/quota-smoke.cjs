@@ -11,7 +11,7 @@ async function run({window,store,app,directory,services,js,errors}){
   store.setRoleEnabled(disabled.id,false);
   services.backend.usage.claude = {state:'ready',windows:[
     {id:'model:fable',label:'Fable',usedPercent:3,resetsAt:Math.floor(Date.now()/1000)+3600},
-  ],updatedAt:Date.now(),source:'claude-cli-control'};
+  ],updatedAt:Date.now()-600_000,source:'claude-cli-control'};
   const chat=store.createChat({projectId:store.state.projects[0].id,roleIds:[claude.id,shared.id],name:'Role Usage Fixture'});
   const today=new Date(), yesterday=new Date(today);
   today.setHours(0,0,0,0);
@@ -88,6 +88,9 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.equal(await js("document.querySelector('.usage-search').value"), '');
   const claudeCard = "[...document.querySelectorAll('.usage-card')].find(card => card.textContent.includes('Managed Claude Fixture'))";
   assert.equal(await js(`(${claudeCard}).querySelector('progress').value`), 3);
+  assert.equal(await js(`(${claudeCard}).querySelector('.usage-status').textContent`), '\u4e0a\u6b21\u540c\u6b65\u7684\u6570\u636e');
+  assert.match(await js(`(${claudeCard}).lastElementChild.textContent`), /^\u4e0a\u6b21\u540c\u6b65 · .+ · \u672c\u673a\u65f6\u95f4$/);
+  assert.match(await js(`(${claudeCard}).querySelector('.account-usage-window small').textContent`), /\u91cd\u7f6e$/);
   assert.equal(await js(`(${claudeCard}).querySelector('.usage-role-names').textContent`), 'Managed Claude Fixture、Shared Claude Fixture');
   assert.equal(await js("$('usage-panel-quota').textContent.includes('Disabled Claude Fixture')"), false);
   await closeUsage();await openUsage();
