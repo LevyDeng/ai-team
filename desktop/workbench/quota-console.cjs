@@ -50,9 +50,13 @@ function failure(error,stderr){
 }
 class QuotaConsole{
   constructor({store,agents,network,run}){Object.assign(this,{store,agents,network});this.exec=run||execFile;this.sessions=new Map();}
-  async query(roleId){
+  validate(roleId){
     const role=this.store.get('roles',roleId),location=this.store.get('locations',role.locationId);
     if(role.engine!=='antigravity'||role.provider!=='native'||location.type!=='local')throw new Error('原生额度查询仅支持本地 Antigravity 帐号。');
+    return role;
+  }
+  async query(roleId){
+    const role=this.validate(roleId);
     const executable=vendors.find(role);if(!executable)throw new Error('请先安装 Antigravity CLI，再查看额度。');
     const env=await this.network.environmentFor(role,this.agents.environment(role));
     const cwd=path.join(this.store.directory,'quota-console-cwd');fs.mkdirSync(cwd,{recursive:true});
@@ -64,10 +68,8 @@ class QuotaConsole{
       return {...parseUsage(stdout),roleId:role.id,title:role.name||'Antigravity'};
     }finally{this.sessions.delete(id);}
   }
-  async open(roleId){
-    const report=await this.query(roleId);
-    return {kind:'quota',roleId:report.roleId,title:report.title,report};
-  }
+  // Opens instantly; the view then calls query so the panel can show a loading state.
+  async open(roleId){const role=this.validate(roleId);return {kind:'quota',roleId:role.id,title:role.name||'Antigravity'};}
   close(){for(const item of this.sessions.values())try{item.child?.kill();}catch{}this.sessions.clear();}
 }
 module.exports={QuotaConsole,quotaArgs,parseUsage};

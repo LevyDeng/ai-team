@@ -17,27 +17,28 @@ export function resetText(value: string, now = Date.now()) {
 }
 
 export function QuotaReportView({ value, back }: { value: QuotaSession; back: () => void }) {
-  const [report, setReport] = useState<QuotaReport>(value.report)
-  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<QuotaReport | undefined>(value.report)
+  const [busy, setBusy] = useState(!value.report)
   const [error, setError] = useState('')
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  async function refresh() {
-    if (!desk || busy) return
+  async function refresh(initial = false) {
+    if (!desk || (busy && !initial)) return
     setBusy(true); setError('')
     try { const next = await desk['quota-query'](value.roleId); if (alive.current) setReport(next) }
     catch (reason) { if (alive.current) setError(actionError(reason, '额度读取失败，请稍后重试。')) }
     finally { if (alive.current) setBusy(false) }
   }
+  useEffect(() => { if (!value.report) void refresh(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   return <>
     <h2>{value.title} · Antigravity 额度</h2>
-    <p role="status">{busy ? '正在读取额度…' : `更新于 ${new Date(report.fetchedAt).toLocaleTimeString('zh-CN')}。同组模型共享每周与 5 小时额度。`}</p>
+    <p role="status">{busy ? '正在读取额度…' : report ? `更新于 ${new Date(report.fetchedAt).toLocaleTimeString('zh-CN')}。同组模型共享每周与 5 小时额度。` : '额度读取失败。'}</p>
     <div className="tool-controls">
       <Button size="sm" variant="secondary" onClick={back}>返回用量列表</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => void refresh()}>{busy ? '正在刷新…' : '刷新额度'}</Button>
     </div>
     <div className="quota-groups">
-      {report.groups.map((group) => <section className="quota-group" key={group.name}>
+      {report?.groups.map((group) => <section className="quota-group" key={group.name}>
         <h3>{groupName(group.name)}</h3>
         {group.buckets.map((bucket) => <div className="quota-bucket" data-level={level(bucket.remaining)} key={bucket.id || bucket.name}>
           <div className="quota-bucket-head"><span>{bucketName(bucket)}</span><strong>剩余 {percent(bucket.remaining).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}%</strong></div>

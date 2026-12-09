@@ -22,7 +22,7 @@ test('quota query runs agy usage --json and parses structured groups',async t=>{
   assert.equal(report.groups.length,2);assert.equal(report.groups[0].name,'Gemini Models');assert.equal(report.groups[0].buckets[0].window,'weekly');
   assert.equal(report.groups[0].buckets[0].resetTime,'2026-12-13T05:19:27.000Z');assert.equal(report.groups[1].buckets[1].remaining,1);assert.equal(report.groups[1].buckets[1].resetTime,'');
   assert.equal(report.description,'Shared limits.');assert.equal(viewer.sessions.size,0);
-  const opened=await viewer.open('fixture');assert.equal(opened.kind,'quota');assert.equal(opened.report.groups.length,2);assert.equal(opened.title,'Fixture AGY');
+  const opened=await viewer.open('fixture');assert.equal(opened.kind,'quota');assert.equal(opened.report,undefined);assert.equal(opened.title,'Fixture AGY');assert.equal(calls.length,1);
 });
 test('quota parser falls back to the tab separated response and rejects unusable output',()=>{
   const fallback=parseUsage(JSON.stringify({status:'SUCCESS',response:'Gemini Models\tWeekly Limit Remaining\t1%\t2026-12-13T05:19:27Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n'}));

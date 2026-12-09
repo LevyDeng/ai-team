@@ -42,7 +42,7 @@ export type TerminalEvent = { type: 'state'; info: TerminalInfo } |
 export interface QuotaBucket { id: string; name: string; description: string; window: string; remaining: number; resetTime: string }
 export interface QuotaGroup { name: string; description: string; buckets: QuotaBucket[] }
 export interface QuotaReport { roleId: string; title: string; description: string; fetchedAt: number; groups: QuotaGroup[] }
-export interface QuotaSession { kind: 'quota'; roleId: string; title: string; report: QuotaReport }
+export interface QuotaSession { kind: 'quota'; roleId: string; title: string; report?: QuotaReport }
 export interface UsageEntry {
   id: string; roleIds: string[]; refreshable: boolean; guide?: string; nativeConsole?: boolean; engine?: string; provider?: string; loading?: boolean; cached?: boolean; updatedAt?: number
   windows: { label: string; usedPercent: number; resetsAt?: number }[]
