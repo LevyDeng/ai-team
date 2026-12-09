@@ -15,6 +15,12 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
   async function showGuide(roleId: string) {
     if (!desk || busy) return
     setBusy(roleId); setError('')
+    const role = snapshot.roles.find((item) => item.id === roleId)
+    if (role && role.engine === 'antigravity' && role.locationId === 'local' && role.provider === 'native') {
+      if (role.enabled !== false) setQuota({ kind: 'quota', roleId, title: role.name })
+      setBusy('')
+      return
+    }
     try {
       const result = await desk['usage-guide'](roleId)
       if (result?.kind === 'quota' && alive.current) setQuota(result)
@@ -43,7 +49,7 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
         })}
         {entry.balances.map((balance, index) => <p key={index}>可用余额 · {balance.remaining} {balance.currency}</p>)}
         <div className="tool-controls">
-          {entry.refreshable && <Button size="sm" variant="secondary" disabled={!!busy || entry.loading} onClick={async () => {
+          {entry.refreshable && !entry.nativeConsole && <Button size="sm" variant="secondary" disabled={!!busy || entry.loading} onClick={async () => {
             setError(''); setBusy(entry.id)
             try { setRefreshed((await desk!['account-usage'](entry.roleIds[0])).accountUsage) }
             catch (reason) { setError(actionError(reason, '无法刷新用量。')) }

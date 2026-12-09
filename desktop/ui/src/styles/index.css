@@ -278,7 +278,6 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .composer .composer-group :is(select, input[type=number]) {
   height: 24px; padding-inline: 5px; border: 0; background: transparent; font-size: 12px;
 }
-.composer .composer-group input[type=number] { width: 40px; }
 .composer .composer-group :is(select, input[type=number]):hover { background: var(--accent-soft); }
 .composer-card {
   border-color: var(--border-subtle); box-shadow: 0 4px 20px rgb(0 0 0 / .18);
@@ -374,3 +373,84 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .quota-bucket[data-level="low"] .quota-bucket-head strong { color: #d14b4b; }
 .quota-bucket small { font-size: 11px; color: var(--text-muted); }
 .default-replies { margin-top: 10px; }
+
+/* Management screens share the project grid and its theme tokens. */
+.project-workspace:not([hidden]) { display: contents; }
+.project-workspace[hidden] { display: none; }
+.rail { align-content: start; padding: 10px 4px; gap: 5px; }
+.rail button { width: 46px; height: 46px; flex-direction: column; gap: 2px; padding: 0; font-size: 11px; }
+.rail button svg { width: 18px; height: 18px; }
+.rail button span { background: none; }
+.rail button[aria-current=page], .management-list button[aria-current=true] { background: var(--accent-soft); color: var(--text-primary); }
+.management-workspace {
+  grid-column: 2 / -1; display: grid; grid-template-columns: minmax(145px, var(--sidebar-width)) minmax(0, 1fr);
+  min-width: 0; min-height: 0;
+}
+.management-list { min-height: 0; overflow: auto; padding: 14px 12px; background: var(--bg-sidebar); }
+.management-list header, .management-editor > header, .management-row, .management-actions, .management-check, .phone-pairing {
+  display: flex; align-items: center; gap: 8px;
+}
+.management-list header, .management-editor > header, .management-row { justify-content: space-between; }
+.management-list h2 { font-size: 15px; font-weight: 650; }
+.management-list ul { display: grid; gap: 3px; margin-block: 10px; }
+.management-list li button { width: 100%; min-height: 37px; height: auto; justify-content: start; text-align: start; padding: 6px 8px; }
+.management-list li button > span:not(.avatar) { display: grid; min-width: 0; }
+.management-list strong, .management-list small { overflow: hidden; text-overflow: ellipsis; }
+.management-list small { color: var(--text-secondary); font-size: 11px; }
+.management-main { overflow: auto; min-width: 0; min-height: 0; }
+.management-editor { display: grid; gap: 14px; max-width: 900px; margin-inline: auto; padding: 24px clamp(14px, 3vw, 40px); }
+.management-editor h2 { font-size: 20px; font-weight: 660; }
+.management-editor h3 { font-size: 15px; font-weight: 650; }
+.management-editor h4 { font-weight: 650; }
+.management-editor fieldset { display: grid; gap: 14px; min-inline-size: 0; }
+.management-section {
+  display: grid; gap: 12px; min-width: 0; padding: 14px; border-radius: 12px;
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+}
+.management-section p { overflow-wrap: anywhere; }
+.management-section button { justify-self: start; }
+.management-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.management-section label:not(.management-check) { display: grid; gap: 4px; min-width: 0; }
+.management-section :is(input:not([type=checkbox]), select, textarea) {
+  width: 100%; min-height: 34px; border: 1px solid var(--border-default); background: var(--bg-elevated);
+  padding: 5px 8px; border-radius: 8px; color: var(--text-primary);
+}
+.management-section :is(input, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.management-section input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; }
+.management-section textarea { resize: vertical; }
+.management-actions, .portrait-options { flex-wrap: wrap; }
+.management-row { flex-wrap: wrap; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.management-error { color: var(--danger); }
+.portrait-options { display: flex; gap: 6px; }
+.portrait-options button[aria-pressed=true] { border-color: var(--focus-ring); background: var(--accent-soft); }
+.role-example { display: flex; gap: 8px; background: var(--bg-elevated); border-radius: 8px; padding: 8px; }
+.role-example p { white-space: pre-wrap; }
+.management-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+.theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.theme-options button { width: 100%; flex-direction: column; height: auto; padding: 7px; border-color: var(--border-default); white-space: normal; }
+.theme-options button[aria-pressed=true] { border-color: var(--focus-ring); background: var(--accent-soft); }
+.management-section input[name=maxJobs] { max-width: 100px; }
+.theme-colors { display: flex; overflow: hidden; width: 100%; min-height: 24px; border: 1px solid var(--border-subtle); border-radius: 5px; }
+.theme-colors i { flex: 1; }
+.phone-pairing { flex-wrap: wrap; }
+.phone-pairing img { width: 136px; height: 136px; }
+.shortcuts div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.shortcuts kbd { background: var(--bg-elevated); border: 1px solid var(--border-default); padding: 1px 5px; border-radius: 4px; }
+.composer .composer-group .round-limit { gap: 2px; }
+.composer .composer-group .round-limit input[type=number] { width: 30px; padding-inline: 2px; text-align: center; appearance: textfield; }
+.round-limit input::-webkit-inner-spin-button, .round-limit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.message-user footer { position: relative; }
+.message-user footer button { position: absolute; inset-inline-end: calc(100% + 4px); }
+.activity-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.activity-heading ul { min-width: 0; padding-block: 4px; }
+.activity-content pre { background: var(--bg-rail); border-radius: 6px; padding: 6px 8px; }
+@media (max-width: 760px) {
+  .management-workspace { grid-template-columns: 140px minmax(0, 1fr); }
+  .management-editor { padding-inline: 12px; }
+  .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 620px) {
+  .rail button { width: 34px; }
+  .management-workspace { grid-template-columns: 108px minmax(0, 1fr); }
+}

@@ -5,7 +5,9 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   assert.equal(uiV2, wantsV2, 'Build desktop/ui before running the UI v2 smoke test');
   const contents = window.webContents;
   if (contents.isLoadingMainFrame()) await once(contents, 'did-finish-load');
-  const evaluate = source => contents.executeJavaScript(source);
+  const evaluate = source => contents.executeJavaScript(source).catch(error => {
+    throw new Error('Renderer smoke expression failed: ' + source, { cause:error });
+  });
   const snapshot = await evaluate('window.desk.snapshot()');
   assert.equal(snapshot.appVersion, require('../package.json').version);
   if (!uiV2) {
@@ -90,6 +92,13 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   await until(() => evaluate('document.querySelector(".activity-content")?.textContent.includes("检查项目目录")'), 'Tool activity details loaded');
   await evaluate(`[...document.querySelectorAll('.activity-content button')].find(node => node.textContent === '查看任务输出').click()`);
   await until(() => evaluate('document.querySelector(".activity-content pre")?.textContent.includes("fixture output")'), 'Task output loads on demand');
+  assert.equal(await evaluate(`(() => {
+    const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+    const roundWidth = bounds('.round-limit input').width;
+    return roundWidth >= 28 && roundWidth <= 32 &&
+      Math.abs(bounds('.message-user time').right - bounds('.message-user .plain-message').right) < 1 &&
+      bounds('.activity-heading button').left >= bounds('.activity-heading ul').right;
+  })()`), true, 'Chat controls, timestamps and tool output are aligned');
   if (process.platform === 'darwin') {
     assert.deepEqual(window.getWindowButtonPosition(), { x: 14, y: 14 });
     const { nativeImage } = require('electron');
@@ -139,6 +148,9 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   await until(() => evaluate('document.querySelector(".project-files")?.textContent.includes("AGENTS.md")'), 'Project files listed');
   await evaluate(`document.querySelector('.drawer-resize').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowLeft', bubbles:true, cancelable:true }))`);
   await until(() => evaluate('document.querySelector(".drawer-resize")?.getAttribute("aria-valuenow") === "400"'), 'Tool drawer resizes from the keyboard');
+  assert.equal(await evaluate(`[...document.querySelectorAll('.tools-drawer .tool-controls button')]
+    .filter(button => ['上一级','刷新','在系统中显示'].includes(button.textContent.trim()))
+    .filter(button => button.querySelector('svg')).length`), 3);
   await textButton('AGENTS.md', '.project-files ');
   await until(() => evaluate('document.querySelector(".tools-drawer .tool-output")?.textContent.includes("Project instructions")'), 'Text file preview rendered');
   if (process.env.AI_TEAM_UI_SMOKE_TOOLS_CAPTURE) {
@@ -167,14 +179,17 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
     document.querySelector('dialog button[type=submit]').click();
   })()`);
   await until(() => evaluate('document.querySelector(".title-chat h1").textContent === "M2 对话设置验收"'), 'Chat settings saved');
-  const quotaRole = { ...fixture.roles[0], id:'m2-quota-fixture', name:'额度验收角色', engine:'antigravity', provider:'native' };
+  const quotaRole = { ...fixture.roles[0], id:'m2-quota-fixture', name:'额度验收角色', engine:'antigravity', provider:'native', locationId:'local', executable:process.execPath };
   store.state.roles.push(quotaRole);
   store.save(); emit();
-  const quotaReport = { roleId:quotaRole.id, title:quotaRole.name, description:'', fetchedAt:Date.now(), groups:[
-    { name:'Gemini Models', description:'', buckets:[{ id:'w', name:'Weekly Limit Remaining', description:'', window:'weekly', remaining:0.8, resetTime:'' }] }] };
-  quotaConsole.open = async (roleId) => {
-    assert.equal(roleId, quotaRole.id);
-    return { kind:'quota', roleId, title:quotaRole.name, report:quotaReport };
+  const quotaCalls = [];
+  quotaConsole.open = async () => assert.fail('UI v2 must query usage directly');
+  quotaConsole.exec = (_command, args, _options, callback) => {
+    quotaCalls.push(args);
+    const data = { groups:[{ name:'Gemini Models', buckets:[{ id:'w', name:'Weekly Limit Remaining',
+      window:'weekly', remaining_fraction:0.8 }] }] };
+    setTimeout(() => callback(null, JSON.stringify({ status:'SUCCESS', command:{ data } }), ''), 80);
+    return { kill() {} };
   };
   await evaluate('document.querySelector(".app-menu summary").click()');
   await textButton('帐号用量', '.app-menu ');
@@ -182,6 +197,10 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   await until(() => evaluate('document.querySelector(".usage-results")?.textContent.includes("额度验收角色")'), 'Usage lists the quota fixture');
   await textButton('查看原生额度', 'dialog ');
   await until(() => evaluate('document.querySelector(".quota-group")?.textContent.includes("剩余 80%")'), 'Quota report renders');
+  assert.deepEqual(quotaCalls.map(args => args.slice(-2)), [['usage', '--json']]);
+  await textButton('刷新额度', 'dialog ');
+  await until(() => quotaCalls.length === 2, 'Quota refresh invokes usage again');
+  assert.deepEqual(quotaCalls[1].slice(-2), ['usage', '--json']);
   await textButton('返回用量列表', 'dialog ');
   await textButton('关闭', 'dialog ');
   await evaluate('document.querySelector(".app-menu summary").click()');
@@ -236,7 +255,84 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   await evaluate(`[...document.querySelectorAll('dialog button')].find(node => node.textContent === '导入所选会话').click()`);
   await until(() => evaluate('document.querySelector(".project-picker select")?.selectedOptions[0]?.textContent.includes("导入验收项目")'), 'Imported project is selected');
   await until(() => evaluate('document.querySelector(".chat-scroll")?.textContent.includes("导入验收消息")'), 'Imported transcript is readable');
-  console.log('UI v2 M2 smoke passed: composer, thumbnails, tools drawer, file preview, terminal and interactive bridge, chat settings, usage, and core conversation flows');
+  const capture = async (name) => {
+    if (!process.env.RELAY_UI_SMOKE_CAPTURE) return;
+    await wait(180);
+    fs.writeFileSync(path.join(data, name + '.png'), (await contents.capturePage()).toPNG());
+  };
+  await verifyManagement({ evaluate, until, click, textButton, store, capture });
+  console.log('UI v2 smoke passed: conversations, tools, Antigravity usage, and M3 management pages');
+
+}
+
+async function verifyManagement({ evaluate, until, click, textButton, store, capture }) {
+  const page = label => textButton(label, '.rail ');
+  const setFields = values => evaluate(`(() => {
+    for (const [selector, value] of Object.entries(${JSON.stringify(values)})) {
+      const input = document.querySelector('.management-main ' + selector);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles:true }));
+      input.dispatchEvent(new Event('change', { bubbles:true }));
+    }
+  })()`);
+  await page('角色');
+  await click('新建角色', '.management-list ');
+  await textButton('选择头像', '.management-main ');
+  await until(() => evaluate('!!document.querySelector(".portrait-options button")'), 'Preset avatars loaded');
+  await evaluate('document.querySelector(".portrait-options button").click()');
+  await setFields({ '#role-form input[required]':'M3 Role Fixture', '[name=defaultDuty]':'Review tests.' });
+  await textButton('保存角色', '.management-main ');
+  await until(() => store.state.roles.some(role => role.name === 'M3 Role Fixture' && role.defaultDuty === 'Review tests.' && role.avatarId), 'Role saved with duty and avatar');
+  await until(() => evaluate('document.querySelector(".management-editor h2").textContent === "编辑角色"'), 'Saved role selected');
+  await capture('m3-roles');
+  await textButton('禁用角色', '.management-main ');
+  await until(() => store.state.roles.some(role => role.name === 'M3 Role Fixture' && role.enabled === false), 'Role disabled');
+
+  await page('技能');
+  await click('新建技能', '.management-list ');
+  await setFields({ '[name=name]':'M3Fixture', '[name=command]':'m3-fixture', '[name=instructions]':'Summarize the test results.' });
+  await textButton('保存技能', '.management-main ');
+  await until(() => store.state.skills.some(skill => skill.command === 'm3-fixture'), 'Skill saved');
+  await until(() => evaluate('!!document.querySelector(".management-main [role=switch]")'), 'Skill editor loaded');
+  await click('启用技能', '.management-main ');
+  await until(() => store.state.skills.some(skill => skill.command === 'm3-fixture' && !skill.enabled), 'Skill disabled');
+  await textButton('技能来源', '.management-list ');
+  await until(() => evaluate(`!!document.querySelector('.management-main [name$="-location"]')`), 'Skill source form loaded');
+
+  await page('位置');
+  await click('添加 SSH 位置', '.management-list ');
+  await setFields({ '[name=name]':'M3 SSH Fixture', '[name=host]':'127.0.0.1', '[name=username]':'fixture' });
+  await textButton('保存位置', '.management-main ');
+  await until(() => store.state.locations.some(location => location.name === 'M3 SSH Fixture' && location.port === 22), 'SSH location saved');
+  await until(() => evaluate('document.querySelector(".management-editor h2").textContent === "编辑 SSH 位置"'), 'Saved location selected');
+
+  await page('设置');
+  assert.equal(await evaluate('document.querySelectorAll(".theme-options button").length'), 8);
+  await textButton('护眼绿', '.management-main ');
+  await until(() => store.state.settings.theme === 'eyecare', 'Theme swatch saves preference');
+  await until(() => evaluate('document.documentElement.dataset.theme === "eyecare"'), 'Theme applied to management pages');
+  await capture('m3-settings');
+  await textButton('CLI 更新', '.management-list ');
+  await until(() => evaluate('document.querySelector(".management-main").textContent.includes("检查全部更新")'), 'CLI update controls visible');
+  await textButton('手机连接', '.management-list ');
+  await textButton('刷新状态', '.management-main ');
+  await until(() => evaluate('document.querySelector(".management-main").textContent.includes("局域网连接")'), 'Phone status loaded');
+  await textButton('关于与快捷键', '.management-list ');
+  await until(() => evaluate('document.querySelector(".shortcuts").textContent.includes("Shift")'), 'Shortcuts visible');
+  await setFields({ 'label select':'ctrl-enter' });
+  assert.equal(await evaluate('localStorage.getItem("ai_team_send_shortcut")'), 'ctrl-enter');
+  await page('项目');
+  await until(() => evaluate('document.querySelector(".chat-scroll")?.textContent.includes("导入验收消息")'), 'Project and conversation survive navigation');
+  await evaluate(`(() => {
+    const input = document.querySelector('.composer textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Shortcut fixture');
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+  })()`);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').dispatchEvent(
+    new KeyboardEvent('keydown', { key:'Enter', bubbles:true, cancelable:true }))`), true);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').dispatchEvent(
+    new KeyboardEvent('keydown', { key:'Enter', ctrlKey:true, bubbles:true, cancelable:true }))`), false);
+  await until(() => store.state.chats.some(chat => chat.messages.some(message => message.text === 'Shortcut fixture')), 'Configured shortcut sends through the composer');
 }
 
 module.exports = { run };

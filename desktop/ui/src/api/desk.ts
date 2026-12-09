@@ -1,3 +1,5 @@
+import type { CliRow, Location, ManagementDesk, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
+
 export const themePreferences = [
   ['system', '跟随系统'],
   ['light', '浅色'],
@@ -55,16 +57,20 @@ export interface WorkspaceSnapshot {
   projects: Project[]
   accountUsage?: UsageEntry[]
   chats: Chat[]
-  roles: Role[]
-  locations: { id: string; name: string; type: string; os?: string }[]
-  skills: { id: string; name: string; command: string; enabled?: boolean }[]
+  roles: RoleSettings[]
+  locations: Location[]
+  skills: Skill[]
+  skillSources?: SkillSource[]
+  mcpTunnels?: { tunnels: Record<string, TunnelStatus> }
+  cliUpdates?: { rows: CliRow[]; autoCheck?: boolean; reminders?: boolean; batch?: string; canCheckAll: boolean; count: number }
+  phoneBridge?: PhoneState | null
   running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean }>
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean }
   appVersion: string
 }
-interface Desk {
+interface Desk extends ManagementDesk {
   platform: 'darwin' | 'win32' | 'linux'
   snapshot(): Promise<WorkspaceSnapshot>
   settings(input: { keepAwake: boolean; maxJobs: number }): Promise<void>
@@ -114,7 +120,7 @@ interface Desk {
   draft(chatId: string, text: string): Promise<unknown>
   read(chatId: string): Promise<unknown>
   pause(chatId: string): Promise<unknown>
-  pick(kind: 'files'): Promise<string[]>
+  pick(kind: 'file' | 'files'): Promise<string[]>
   image(chatId: string): Promise<Attachment[]>
   open(value: string, projectId: string, context: { chatId: string; messageId: string }): Promise<unknown>
   copy(text: string): Promise<void>

@@ -1,0 +1,80 @@
+import type { Role } from './desk'
+
+export interface Portrait { id: string; name?: string; src: string }
+export interface RoleSettings extends Role {
+  description?: string; persona?: string; examples?: string; defaultDuty?: string
+  provider?: string; locationId?: string; permission?: string; proxyMode?: string
+  executable?: string; baseUrl?: string; hasKey?: boolean; hasSlackKey?: boolean; avatarId?: string; avatar?: number
+  codexLoginSource?: string; codexDesktopTools?: boolean; allowLocationTools?: boolean
+  slackChannel?: string; acpArgs?: string[]; acpEnv?: Record<string, string>
+}
+export interface LoginResult {
+  projectId?: string; terminalId?: string; vpsConfigured?: boolean; slackConnected?: boolean
+  loginSource?: string; desktopOpened?: boolean
+}
+export interface ProxySettings { mode: string; url?: string }
+export interface TunnelSettings { remotePort: number; enabled: boolean; autoStart: boolean; syncRemoteEnv: boolean }
+export interface Location {
+  id: string; name: string; type: string; os?: string; host?: string; port?: number; username?: string
+  keyPath?: string; managed?: boolean; control?: string; mcpUrl?: string; proxy?: ProxySettings; mcpTunnel?: TunnelSettings
+}
+export type LocationDraft = Omit<Location, 'id' | 'type'> & { id?: string; passphrase?: string; mcpToken?: string }
+export interface TunnelStatus {
+  state: string; remotePort?: number; error?: string
+  directoryRequests?: { directory: string; access: string; status: string }[]
+  commandRequests?: { directory: string; count: number; status: string }[]
+}
+export interface Skill {
+  id: string; name: string; command: string; enabled?: boolean; source?: string; sourceLabel?: string
+  folder?: string; description?: string; kind?: string; provider?: string; baseUrl?: string
+  model?: string; proxyMode?: string; hasKey?: boolean; instructions?: string
+}
+export interface SkillSource {
+  id: string; label: string; enabled: boolean; locationId: string; prefix: string
+  defaultPrefix: string; directory: string; count: number; error?: string
+}
+export interface CliRow {
+  engine: string; installed: string; latest: string; usingManaged: number; available: boolean
+  pending?: string; status?: string
+}
+export interface PhoneState {
+  running: boolean; port: number; preferredPort: number; displayAddress: string; lanUrl: string
+  addresses: { address: string; name: string }[]; remoteTunnelSupported: boolean; remoteEnabled: boolean
+  publicBaseUrl: string; remoteLocationId: string; allowSensitiveRemote: boolean
+  remoteTunnel: { candidates: { id: string; name: string }[] }
+  pairing?: { qr: string; url: string; expiresAt: number } | null
+  devices: { id: string; name: string; online: boolean }[]
+}
+
+export interface ManagementDesk {
+  'role-save'(value: Omit<RoleSettings, 'id'> & { id?: string; apiKey?: string; slackToken?: string }): Promise<RoleSettings>
+  'role-enabled'(id: string, enabled: boolean): Promise<RoleSettings>
+  'role-clone'(id: string): Promise<RoleSettings>
+  'role-delete'(id: string): Promise<void>
+  'role-login'(id: string): Promise<LoginResult | void>
+  'gemini-web-open'(): Promise<void>
+  'avatar-list'(): Promise<{ presets: Portrait[]; uploads: Portrait[] }>
+  'avatar-upload'(): Promise<Portrait | null>
+  'skill-get'(id: string): Promise<Skill>
+  'skill-save'(value: Omit<Skill, 'id'> & { id?: string; apiKey?: string; clearKey?: boolean }): Promise<Skill>
+  'skill-enabled'(id: string, enabled: boolean): Promise<boolean>
+  'skill-delete'(id: string): Promise<void>
+  'skill-sources-save'(choices: Record<string, Pick<SkillSource, 'enabled' | 'locationId' | 'prefix' | 'directory'>>): Promise<SkillSource[]>
+  'location-save'(value: LocationDraft): Promise<Location>
+  'location-proxy-save'(id: string, value: ProxySettings): Promise<Location>
+  'location-test'(id: string): Promise<string>
+  'location-delete'(id: string): Promise<void>
+  'location-mcp-start'(id: string): Promise<unknown>
+  'location-mcp-stop'(id: string): Promise<unknown>
+  'location-mcp-revoke-directories'(id: string): Promise<unknown>
+  'location-mcp-revoke-commands'(id: string): Promise<unknown>
+  'cli-update-check'(engine?: string): Promise<unknown>
+  'cli-update-install'(engine?: string): Promise<unknown>
+  'cli-update-preference'(key: 'reminders' | 'autoCheck', value: boolean): Promise<unknown>
+  'phone-status'(): Promise<PhoneState>
+  'phone-start'(value: { displayAddress: string; port: number }): Promise<PhoneState>
+  'phone-stop'(): Promise<PhoneState>
+  'phone-pair'(value: { mode: 'lan' | 'public'; address?: string; baseUrl?: string }): Promise<PhoneState>
+  'phone-settings'(value: Partial<Pick<PhoneState, 'remoteEnabled' | 'remoteLocationId' | 'publicBaseUrl' | 'allowSensitiveRemote'>>): Promise<PhoneState>
+  'phone-revoke'(id: string): Promise<PhoneState>
+}

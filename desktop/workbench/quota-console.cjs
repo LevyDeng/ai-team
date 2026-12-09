@@ -53,6 +53,7 @@ class QuotaConsole{
   validate(roleId){
     const role=this.store.get('roles',roleId),location=this.store.get('locations',role.locationId);
     if(role.engine!=='antigravity'||role.provider!=='native'||location.type!=='local')throw new Error('原生额度查询仅支持本地 Antigravity 帐号。');
+    if(role.enabled===false)throw new Error('请先启用此角色，再查询额度。');
     return role;
   }
   async query(roleId){

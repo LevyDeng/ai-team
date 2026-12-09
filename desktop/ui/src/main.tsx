@@ -1,7 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, Ellipsis, Folder, MessageCircle, Plus, Search, Settings2, Users } from 'lucide-react'
+import { ArrowLeft, Ellipsis, Folder, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Sparkles, Users } from 'lucide-react'
 import { actionError, desk, themePreferences, type ThemePreference } from '@/api/desk'
+import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
+import type { LoginResult } from '@/api/management'
+import { LocationsPage } from '@/components/manage/locations'
+import { RolesPage } from '@/components/manage/roles'
+import { SettingsPage } from '@/components/manage/settings'
+import { SkillsPage } from '@/components/manage/skills'
 import { Button } from '@/components/ui/button'
 import { Avatar, History } from '@/components/chat/history'
 import { ToolsDrawer } from '@/components/tools/drawer'
@@ -22,6 +28,13 @@ function subscribeColorScheme(notify: () => void) {
 const filters = [['all', '全部'], ['direct', '单聊'], ['group', '群聊'], ['workflow', '工作流']] as const
 type Filter = typeof filters[number][0]
 
+const pages = [
+  { id: 'projects', label: '项目', Icon: Folder }, { id: 'roles', label: '角色', Icon: Users },
+  { id: 'skills', label: '技能', Icon: Sparkles }, { id: 'locations', label: '位置', Icon: MapPin },
+  { id: 'settings', label: '设置', Icon: Settings },
+] as const
+type Page = typeof pages[number]['id']
+
 function App() {
   const snapshot = useWorkspace((state) => state.snapshot)
   const connection = useWorkspace((state) => state.connection)
@@ -35,6 +48,10 @@ function App() {
   const [selectedChat, setChat] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
+  const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
+  const [page, setPage] = useState<Page>('projects')
+  const [login, setLogin] = useState<LoginResult>()
+  const showingChat = page === 'projects'
   const [dialog, setDialog] = useState<'new' | 'import' | 'chat-settings' | 'usage'>()
   const [error, setError] = useState('')
   const projects = snapshot?.projects || []
@@ -51,12 +68,25 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
 
   async function chooseProject(id: string) {
+    setLogin(undefined)
     setProject(id)
     setChat('')
     setQuery('')
     setFilter('all')
     try { await desk?.['project-select'](id) }
     catch (reason) { setError(actionError(reason, '无法保存当前项目选择。')) }
+  }
+
+  async function openLogin(result: LoginResult) {
+    if (!result.projectId) return
+    await chooseProject(result.projectId)
+    setLogin(result)
+    setPage('projects')
+  }
+
+  function changeSendShortcut(value: SendShortcut) {
+    localStorage.setItem(sendShortcutKey, value)
+    setSendShortcut(value)
   }
 
   async function changeTheme(value: ThemePreference) {
@@ -87,19 +117,19 @@ function App() {
   return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
     <header className="titlebar">
       <img className="title-logo" src={brandIcon} alt="AI 小队" />
-      <div className="project-picker">
+      {showingChat && <div className="project-picker">
         <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
           {!projects.length && <option value="">没有项目</option>}
           {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
         <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
-      </div>
-      <div className="title-chat"><h1>{chat?.name || '对话'}</h1>
-        {!!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
+      </div>}
+      <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pages.find((item) => item.id === page)?.label}</h1>
+        {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
           {participants.slice(0, 5).map((role) => <Avatar key={role.id} role={role} />)}
         </div>}
       </div>
-      {chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置" disabled={!!chat.disbandedAt}
+      {showingChat && chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置" disabled={!!chat.disbandedAt}
         onClick={() => setDialog('chat-settings')}><Settings2 /></Button>}
       <details className="app-menu"><summary aria-label="工作台设置" title="工作台设置"><Ellipsis size={19} /></summary>
         <div className="app-menu-panel">
@@ -119,7 +149,21 @@ function App() {
         </div>
       </details>
     </header>
-    <nav className="rail" aria-label="工作区"><span title="项目"><Folder size={20} aria-hidden="true" /></span></nav>
+    <nav className="rail" aria-label="工作区">
+      {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
+        aria-current={page === id ? 'page' : undefined} onClick={() => { setPage(id); setLogin(undefined) }}>
+        <Icon aria-hidden="true" /><span>{label}</span>
+      </Button>)}
+    </nav>
+    {!showingChat && snapshot && <div className="management-workspace">
+      {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} />}
+      {page === 'skills' && <SkillsPage snapshot={snapshot} />}
+      {page === 'locations' && <LocationsPage snapshot={snapshot} />}
+      {page === 'settings' && <SettingsPage snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut} />}
+    </div>}
+    {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
+      {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}
+    <div className="project-workspace" hidden={!showingChat}>
     <aside className="projects">
       <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={() => setDialog('new')}><Plus /></Button></header>
       <label className="chat-filter"><Search size={15} aria-hidden="true" />
@@ -141,11 +185,13 @@ function App() {
     <main className="chat-main">
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {chat && snapshot ? <><History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} />
-        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} /></> :
+        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut} /></> :
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
           {project && <Button size="sm" variant="secondary" onClick={() => setDialog('new')}>新建对话</Button>}</div>}
     </main>
-    <ToolsDrawer key={project?.id || 'tools'} project={project} chat={chat} roles={snapshot?.roles || []} />
+    <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
+      roles={snapshot?.roles || []} loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined} />
+    </div>
     {dialog && <dialog className="workspace-dialog" aria-label={dialogLabels[dialog]}
       ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setDialog(undefined)}>
       {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}

@@ -45,12 +45,12 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
       {running ? '执行中' : failed ? '已结束' : '已完成'} · {count} 项工具调用</summary>
     {open && <div className="activity-content">
       {error && <p role="alert">{error}</p>}
-      <ul>{activity?.map((item, index) => <li key={index}><span>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[item.status] || '工具活动'}</span>{item.title}</li>)}</ul>
+      <div className="activity-heading"><ul>{activity?.map((item, index) => <li key={index}><span>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[item.status] || '工具活动'}</span>{item.title}</li>)}</ul>
       <Button variant="ghost" size="sm" onClick={async () => {
         if (terminal !== undefined) { setTerminal(undefined); return }
         try { setTerminal(await desk?.['message-details'](chatId, message.id, 'terminal') || '暂无输出') }
         catch { setError('无法读取任务输出。') }
-      }}>{terminal === undefined ? '查看任务输出' : '收起任务输出'}</Button>
+      }}>{terminal === undefined ? '查看任务输出' : '收起任务输出'}</Button></div>
       {terminal !== undefined && <pre>{terminal}</pre>}
     </div>}
   </details>

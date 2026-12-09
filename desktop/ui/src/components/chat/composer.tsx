@@ -4,11 +4,12 @@ import { actionError, desk, type Attachment, type Chat, type WorkspaceSnapshot }
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import type { SendShortcut } from '@/lib/send-shortcut'
 
 const drafts = new Map<string, string>()
 const efforts = [['', '跟随角色'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '很高']]
 
-export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSnapshot }) {
+export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut }) {
   const [text, setText] = useState(() => drafts.get(chat.id) ?? chat.draft ?? '')
   const [rounds, setRounds] = useState(chat.maxRounds ?? 1)
   const [autoStop, setAutoStop] = useState(chat.autoStop ?? true)
@@ -141,7 +142,7 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
           onChange={(event) => { const id = event.target.value; void act(() => desk!['chat-order'](chat.id, [id, ...chat.roleIds.filter((other) => other !== id)]), '无法调整发言顺序。') }}>
           {roster.map((role) => <option key={role.id} value={role.id}>首位 · {role.name}</option>)}
         </select>
-        <label>最多 <input type="number" aria-label="讨论轮数上限" min={1} max={50} value={rounds}
+        <label className="round-limit">最多 <input type="number" aria-label="讨论轮数上限" min={1} max={50} value={rounds}
           onChange={(event) => setRounds(event.currentTarget.valueAsNumber || 1)} /> 轮</label>
         <label><Switch checked={autoStop} onCheckedChange={setAutoStop} aria-label="允许提前结束" /> AI 判断提前结束</label>
       </div>}
@@ -169,10 +170,16 @@ export function Composer({ chat, snapshot }: { chat: Chat; snapshot: WorkspaceSn
               setMentionIndex((current) => (current + direction + matchingMentions.length) % matchingMentions.length)
               return
             }
-            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            if (matchingMentions.length) insertMention(matchingMentions[mentionIndex] || matchingMentions[0])
-            else submit('queue')
+            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+            const modified = event.ctrlKey || event.metaKey
+            if (matchingMentions.length) {
+              if (modified) return
+              event.preventDefault()
+              insertMention(matchingMentions[mentionIndex] || matchingMentions[0])
+            } else if (modified === (shortcut === 'ctrl-enter')) {
+              event.preventDefault()
+              submit('queue')
+            }
           }} />
         <Button type="button" className="composer-expand" size="icon-sm" variant="ghost" aria-expanded={expanded}
           aria-label={expanded ? '收起输入框' : '展开输入框'} title={expanded ? '收起输入框' : '展开输入框'}

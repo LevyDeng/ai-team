@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Activity, ChevronRight, File, Folder, TerminalSquare, X } from 'lucide-react'
+import { Activity, ChevronRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare, X } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -21,9 +21,9 @@ const modes = [
 ] as const
 type Mode = typeof modes[number]['id']
 
-function ProjectTerminals({ project, directory }: { project: Project; directory: number }) {
+function ProjectTerminals({ project, directory, initialTerminalId }: { project: Project; directory: number; initialTerminalId?: string }) {
   const { sessions, error } = useSessions('terminal')
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(initialTerminalId || '')
   const [problem, setProblem] = useState('')
   const [pending, setPending] = useState(false)
   const list = sessions.filter((item) => item.projectId === project.id)
@@ -185,14 +185,15 @@ function FilesPane({ project, directory }: { project: Project; directory: number
 
   return <>
     <div className="tool-controls">
-      <Button variant="ghost" size="sm" disabled={!parts.length} onClick={() => load(parts.slice(0, -1))}>上一级</Button>
-      <Button variant="ghost" size="sm" onClick={() => load(parts, operation)}>刷新</Button>
+      <Button variant="ghost" size="sm" disabled={!parts.length} onClick={() => load(parts.slice(0, -1))}><FolderUp data-icon="inline-start" aria-hidden="true" />上一级</Button>
+      <Button variant="ghost" size="sm" onClick={() => load(parts, operation)}><RefreshCw data-icon="inline-start" aria-hidden="true" />刷新</Button>
       {result && <Button variant="ghost" size="sm" onClick={async () => {
         try {
           if (local) await desk!['file-explorer'](project.id, directory, parts)
           else await desk!.copy(result.path)
         } catch (reason) { setError(actionError(reason, '无法处理文件路径。')) }
-      }}>{local ? '在系统中显示' : '复制路径'}</Button>}
+      }}>{local ? <FolderOpen data-icon="inline-start" aria-hidden="true" /> : <Copy data-icon="inline-start" aria-hidden="true" />}
+        {local ? '在系统中显示' : '复制路径'}</Button>}
     </div>
     {result && <div className="tool-path" title={result.path}>{result.path}</div>}
     {loading && <p role="status">正在读取…</p>}
@@ -208,8 +209,8 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles }: { project?: Project; chat?: Chat; roles: Role[] }) {
-  const [mode, setMode] = useState<Mode>()
+export function ToolsDrawer({ project, chat, roles, loginTerminalId }: { project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string }) {
+  const [mode, setMode] = useState<Mode | undefined>(loginTerminalId ? 'terminal' : undefined)
   const [directory, setDirectory] = useState(0)
   const [width, setWidth] = useState(380)
   const drag = useRef<{ x: number; width: number } | null>(null)
@@ -235,7 +236,7 @@ export function ToolsDrawer({ project, chat, roles }: { project?: Project; chat?
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
         {project.directories?.map((item, index) => <option key={index} value={index}>{item.path}</option>)}
       </select>}
-      {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} />}
+      {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id} chat={chat} roles={roles} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
     </aside>}
