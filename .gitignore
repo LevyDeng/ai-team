@@ -68,3 +68,5 @@ __pycache__/
 
 # Generated UI v2 bundle
 /desktop/workbench/ui-dist/
+
+.idea/
