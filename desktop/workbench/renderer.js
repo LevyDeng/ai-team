@@ -333,7 +333,7 @@ function renderList() {
   } else {
     const list = $('sidebar-list');
     if (!list.querySelector('[data-settings-section]')) {
-      list.innerHTML = `<button type="button" class="list-row" data-settings-section="general">${icon('settings')}通用设置</button><button type="button" class="list-row" data-settings-section="messages">${icon('message-circle')}消息</button><button type="button" class="list-row" data-settings-section="updates">${icon('refresh')}更新中心<span id="cli-settings-badge" class="cli-update-badge" aria-hidden="true" hidden></span></button><button type="button" class="list-row" data-settings-section="about">${icon('info-circle')}关于</button>`;
+      list.innerHTML = `<button type="button" class="list-row" data-settings-section="general">${icon('settings')}通用设置</button><button type="button" class="list-row" data-settings-section="messages">${icon('message-circle')}通知设置</button><button type="button" class="list-row" data-settings-section="updates">${icon('refresh')}更新中心<span id="cli-settings-badge" class="cli-update-badge" aria-hidden="true" hidden></span></button><button type="button" class="list-row" data-settings-section="about">${icon('info-circle')}关于</button>`;
       list.querySelectorAll('[data-settings-section]').forEach(button => {
         button.onclick = () => {
           const section = button.dataset.settingsSection;
@@ -2844,8 +2844,14 @@ function renderMessageSettings() {
   cliUpdatesView = claudeUpdateView = undefined;
   let reminder = state.phoneBridge?.expiryPreferences || { enabled: true, days: 7 };
   let showUpdateBadge = state.cliUpdates?.reminders !== false;
+  let replySound = state.settings.replySound === true;
   $('editor-view').innerHTML = `<form class="editor simple-form" id="message-settings-form">
-    <header><h1>消息</h1><button type="submit" class="primary">保存设置</button></header>
+    <header><h1>通知设置</h1><button type="submit" class="primary">保存设置</button></header>
+    ${api['reply-sound-preference'] ? `<section class="setting-card">
+      <h3>回复提示音</h3>
+      <div class="checks"><label><input type="checkbox" id="s-reply-sound" ${replySound ? 'checked' : ''}>回复完成时播放提示音</label></div>
+      <p>默认关闭。群聊有多位角色回复时，这次讨论结束后只响一次。</p>
+    </section>` : ''}
     <section class="setting-card">
       <h3>连接密钥到期</h3>
       <div class="checks"><label><input type="checkbox" id="s-phone-expiry-enabled" ${reminder.enabled ? 'checked' : ''}>在电脑和手机端显示到期提醒</label></div>
@@ -2861,6 +2867,7 @@ function renderMessageSettings() {
   const enabled = $('s-phone-expiry-enabled');
   const days = $('s-phone-expiry-days');
   const badge = $('s-update-badge');
+  const sound = $('s-reply-sound');
   const submit = form.querySelector('[type="submit"]');
   enabled.onchange = () => { days.disabled = !enabled.checked; };
   enabled.onchange();
@@ -2868,6 +2875,7 @@ function renderMessageSettings() {
     event.preventDefault();
     const nextReminder = { enabled: enabled.checked, days: enabled.checked ? days.valueAsNumber : reminder.days };
     const showBadge = badge.checked;
+    const nextSound = sound?.checked;
     submit.disabled = true;
     void action(async () => {
       if (nextReminder.enabled !== reminder.enabled || nextReminder.days !== reminder.days) {
@@ -2878,7 +2886,11 @@ function renderMessageSettings() {
         await api['cli-update-preference']('reminders', showBadge);
         showUpdateBadge = showBadge;
       }
-      toast('消息设置已保存');
+      if (nextSound !== undefined && nextSound !== replySound) {
+        await api['reply-sound-preference'](nextSound);
+        replySound = nextSound;
+      }
+      toast('通知设置已保存');
     }).finally(() => { submit.disabled = false; });
   };
 }

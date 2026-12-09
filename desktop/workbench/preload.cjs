@@ -24,7 +24,7 @@ for(const command of ['save','start','stop','resume','finish','confirm-stop','go
   const name='workflow-group-'+command;
   api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 }
-for (const name of ['phone-key-create', 'phone-key-renew', 'phone-expiry-preferences']) api[name] = (...args) => ipcRenderer.invoke('desk:' + name, ...args);
+for (const name of ['phone-key-create', 'phone-key-renew', 'phone-expiry-preferences', 'reply-sound-preference']) api[name] = (...args) => ipcRenderer.invoke('desk:' + name, ...args);
 api['workflow-priority-save']=(...args)=>ipcRenderer.invoke('desk:workflow-priority-save',...args);
 api['workflow-template-save']=value=>ipcRenderer.invoke('desk:workflow-template-save',value);
 for(const name of ['chat-branch','chat-handoff'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);

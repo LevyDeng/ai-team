@@ -1,8 +1,8 @@
 const workflowNotificationStatuses = new Set(['complete', 'needs_check', 'unavailable', 'round_limit', 'unresolved']);
 
 class CompletionNotifications {
-  constructor({store, busy, render, changed, attention}) {
-    Object.assign(this, {store, busy, render, changed, attention});
+  constructor({store, busy, render, changed, attention, playSound}) {
+    Object.assign(this, {store, busy, render, changed, attention, playSound});
   }
   refresh() {
     const count = this.store.state.chats.filter(chat =>
@@ -11,7 +11,7 @@ class CompletionNotifications {
     this.render(count);
     return count;
   }
-  complete(chatId, {workflow = false, run} = {}) {
+  complete(chatId, {workflow = false, run, reply = false} = {}) {
     // Only the owner of the submitted task may announce completion.
     if (this.busy(chatId)) return false;
     const chat = this.store.get('chats', chatId);
@@ -22,6 +22,7 @@ class CompletionNotifications {
     this.changed();
     this.refresh();
     this.attention();
+    if (reply && !workflow && this.store.state.settings?.replySound === true) this.playSound();
     return true;
   }
   read(chatId) {

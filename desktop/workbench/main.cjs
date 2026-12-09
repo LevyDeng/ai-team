@@ -196,7 +196,7 @@ const modelCatalogs = new ModelCatalogs({ directory: data, store, vault, locatio
 const accountUsage = new Usage({store,vault,agents,locations,backend,network,emit});
 const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:ptySpawn});
 const interactiveStates=new Map();
-const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:ptySpawn,message:sendMessage,completed:chatId=>notifications.complete(chatId),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
+const interactiveAgents=new (require('./interactive-agent.cjs').InteractiveAgents)({store,vault,agents,locations,network,busy:id=>running.has(id)||inputQueue.dispatching.has(id)||Boolean(groupWorkflows.activeRun(chatById(id)))||chatById(id)?.workflowRuns?.some(run=>run.stopUnconfirmed),count:()=>running.size,spawn:ptySpawn,message:sendMessage,completed:chatId=>notifications.complete(chatId,{reply:true}),emit:event=>{for(const w of BrowserWindow.getAllWindows())w.webContents.send('desk:agent-terminal',event);phoneBridge?.broadcast('desk:agent-terminal',event);if(event.type==='state'){const info=event.info,previous=interactiveStates.get(info.id);interactiveStates.set(info.id,info.taskState);if(['running','waiting'].includes(previous)&&['completed','interrupted','failed'].includes(info.taskState))inputQueue.settled(info.chatId,info.taskState==='completed'?'complete':info.taskState==='interrupted'?'paused':'failed');if(info.state==='ended')inputQueue.pause(info.chatId,'terminal_ended');inputQueue.kick(info.chatId);emit();updateBadges();}}});
 const skills=new (require('./skills.cjs').Skills)({store,vault,network,nativeImage,locations,fetch:providerFetch,emit:sendMessage});agents.skills=skills;
 function inputBusy(id, ignoreWorkflowQueue=false){return running.has(id)||store.state.chats.some(chat=>chat.id===id&&
   (chat.localTask?.stopUnconfirmed||chat.workflowRuns?.some(run=>run.stopUnconfirmed||!ignoreWorkflowQueue&&run.status==='queued')))||
@@ -228,7 +228,8 @@ const inputQueue=new (require('./input-queue.cjs').InputQueue)({store,busy:input
 const notifications=new (require('./notifications.cjs').CompletionNotifications)({store,
   busy:id=>running.has(id)||[...skills.jobs.values()].some(job=>job.chatId===id)||interactiveAgents.list().some(entry=>entry.chatId===id&&entry.state!=='ended'&&['running','waiting'].includes(entry.taskState)),
   changed:emit,render:renderBadges,
-  attention:()=>{if(!smoke){shell.beep();if(workbenchWindow&&!workbenchWindow.isFocused())workbenchWindow.flashFrame(true);}}
+  attention:()=>{if(!smoke&&workbenchWindow&&!workbenchWindow.isFocused())workbenchWindow.flashFrame(true);},
+  playSound:()=>{if(!smoke&&!quitting)shell.beep();}
 });
 backend.on('status', emit);
 function snapshot() {
@@ -1487,6 +1488,9 @@ handle('queue-restore',(id,entryId)=>{
   chat.draft=entry.value.text;chat.draftAttachments=entry.value.files.map(file=>({...file,id:require('node:crypto').randomUUID()}));
   inputQueue.remove(id,entryId);return {text:chat.draft,attachments:chat.draftAttachments};
 });
+function isCompletedReply(message) {
+  return message.kind === 'assistant' && message.status === 'complete' && !message.moderatorTask && Boolean(message.text?.trim() || message.attachments?.length);
+}
 async function startSend(value,inputQueueId) {
   const {invocation,roleIds,files,requestedRounds,autoStop,slackTargets,slackText}=prepareInput(value,true);
   const chat = store.get('chats', value.chatId); const project = structuredClone(store.get('projects', chat.projectId));
@@ -1609,7 +1613,9 @@ async function startSend(value,inputQueueId) {
       if(!group&&outcome.state==='limit')chat.lastDiscussion.state=value.summary?'summary':'answered';
     } catch (error) { chat.lastDiscussion={state:'failed',rounds:Math.max(0,job.round-1),maxRounds:rounds,userMessageId:userMessage.id,at:Date.now()};store.message(chat.id, { kind: 'system', text: error.message, status: 'failed' }); }
     finally {
-      running.delete(chat.id);store.save();notifications.complete(chat.id);
+      running.delete(chat.id);store.save();
+      const reply = !controller.signal.aborted && chat.messages.slice(chat.messages.indexOf(userMessage)+1).some(isCompletedReply);
+      notifications.complete(chat.id,{reply});
       const unconfirmed=controller.signal.aborted&&chat.messages.slice(chat.messages.indexOf(userMessage)+1).some(message=>message.stopConfirmed===false);
       if(unconfirmed){chat.lastDiscussion.stopConfirmed=false;store.save();}
       inputQueue.settled(chat.id,unconfirmed?'stop_unconfirmed':chat.lastDiscussion?.state);
@@ -1676,7 +1682,7 @@ function followLocalTask(chat, task, request) {
       running.delete(chat.id);
       store.save();
       if (finished) localExecutor.clear(data, task.id);
-      notifications.complete(chat.id);
+      notifications.complete(chat.id,{reply:outcome==='answered'&&[...received.values()].some(isCompletedReply)});
       inputQueue.settled(chat.id, stopConfirmed === false ? 'stop_unconfirmed' : outcome);
     }
   })();
@@ -1706,6 +1712,7 @@ handle('force-stop', async (id, expected) => {
   interruptChat(id);
   emit();
 });
+handle('reply-sound-preference', enabled => { store.state.settings.replySound = enabled === true; store.save(); emit(); });
 handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); const background = themeBackground(theme); for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
 handle('pick', async (kind, initialPath) => {
   const options = { properties: [kind === 'folder' ? 'openDirectory' : 'openFile', ...(kind === 'files' ? ['multiSelections'] : [])] };

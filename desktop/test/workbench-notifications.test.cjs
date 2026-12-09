@@ -4,13 +4,13 @@ const {CompletionNotifications} = require('../workbench/notifications.cjs');
 
 function fixture() {
   const chats = [{id:'active',unread:false},{id:'other',unread:false}];
-  const busy = new Set(), counts = [], effects = [];
+  const busy = new Set(), counts = [], effects = [], settings = {};
   const notifications = new CompletionNotifications({
-    store:{state:{chats},get:(_kind,id)=>chats.find(chat=>chat.id===id),scheduleSave:()=>effects.push('save'),save:()=>effects.push('save')},
+    store:{state:{chats,settings},get:(_kind,id)=>chats.find(chat=>chat.id===id),scheduleSave:()=>effects.push('save'),save:()=>effects.push('save')},
     busy:id=>busy.has(id),render:count=>counts.push(count),
-    changed:()=>effects.push('state'),attention:()=>effects.push('attention')
+    changed:()=>effects.push('state'),attention:()=>effects.push('attention'),playSound:()=>effects.push('sound')
   });
-  return {chats,busy,counts,effects,notifications};
+  return {chats,busy,counts,effects,settings,notifications};
 }
 
 test('A child completion cannot notify while its discussion or moderator is still running', () => {
@@ -20,6 +20,28 @@ test('A child completion cannot notify while its discussion or moderator is stil
   f.busy.delete('active');assert.equal(f.notifications.complete('active'),true);
   assert.equal(f.chats[0].unread,true);assert.deepEqual(f.counts,[1]);
   assert.deepEqual(f.effects,['save','state','attention']);
+});
+
+test('Reply sound is opt-in and independent of existing unread notifications', () => {
+  const {busy,counts,effects,settings,notifications} = fixture();
+  const soundCount = () => effects.filter(effect=>effect==='sound').length;
+  notifications.complete('active',{reply:true});
+  assert.equal(soundCount(),0,'An existing installation with no preference is silent.');
+  settings.replySound = true;
+  busy.add('active');
+  assert.equal(notifications.complete('active',{reply:true}),false);
+  busy.delete('active');
+  assert.equal(notifications.complete('active'),true);
+  assert.equal(soundCount(),0,'Non-reply completions still update unread without sound.');
+  assert.equal(notifications.complete('active',{reply:true}),true);
+  assert.equal(soundCount(),1);
+  notifications.refresh();
+  notifications.read('active');
+  assert.equal(soundCount(),1);
+  assert.equal(counts.at(-1),0);
+  settings.replySound = false;
+  notifications.complete('active',{reply:true});
+  assert.equal(soundCount(),1);
 });
 
 test('Old unread state is retained but excluded from the taskbar during a new task', () => {

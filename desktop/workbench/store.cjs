@@ -103,6 +103,7 @@ class Store {
       const local = this.state.locations.find(location => location.id === 'local');
       if (local) local.os = process.platform === 'win32' ? 'windows' : process.platform;
       this.state.workflowPriorities ??= workflowPriorities.migrate(this.state.roles, id);
+      this.state.settings.replySound = this.state.settings.replySound === true;
       if (!themes.isValid(this.state.settings.theme)) this.state.settings.theme = 'system';
       for (const chat of this.state.chats) {
         require('./native-sessions.cjs').markInterrupted(chat);

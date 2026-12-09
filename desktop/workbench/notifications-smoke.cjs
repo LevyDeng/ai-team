@@ -2,9 +2,15 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function gate(){let release;const promise=new Promise(resolve=>{release=resolve;});return {promise,release};}
 async function run({window,store,app,directory,services,fixture,js,errors}){
-  const {notifications,skills}=services,counts=[],attention=[];
+  const {notifications,skills}=services,counts=[],attention=[],sounds=[];
   const render=notifications.render;notifications.render=count=>{counts.push(count);render(count);};
   notifications.attention=()=>attention.push(Date.now());
+  notifications.playSound=()=>sounds.push(Date.now());
+  const selectSoundSettings=()=>js(`document.querySelector('[data-page=settings]').click(); document.querySelector('[data-settings-section=messages]').click();`);
+  await selectSoundSettings();
+  assert.equal(await js("document.querySelector('#s-reply-sound').checked"),false);
+  await js("document.querySelector('[data-page=projects]').click()");
+  const saveSound=()=>js(`document.querySelector('#s-reply-sound').click(); document.querySelector('#message-settings-form').requestSubmit();`);
   // Keep this fixture chat out of view so the renderer cannot mark it read.
   const background=store.saveProject({name:'Background notification fixture',directories:fixture.project.directories});
   const chat=store.createChat({projectId:background.id,name:'Notification fixture',roleIds:fixture.roles.map(role=>role.id)});
@@ -51,16 +57,22 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
   second.release();await until(()=>calls.includes('review'));assert.equal(attention.length,0);assert.equal(counts.at(-1),0);
   assert.equal(services.running.get(chat.id).phase,'review');
   review.release();await until(()=>!services.running.has(chat.id));
-  assert.equal(chat.lastDiscussion.state,'complete');assert.equal(attention.length,1);assert.equal(counts.at(-1),1);
+  assert.equal(chat.lastDiscussion.state,'complete');assert.equal(attention.length,1);assert.equal(counts.at(-1),1);assert.equal(sounds.length,0);
   await until(projectDotVisible);
   assert.deepEqual(observed.map(value=>value.roleId),ids.slice(1));assert(observed.every(value=>value.relay===true&&value.model!=='next-task-model'));
   await js(`api.read(${JSON.stringify(chat.id)})`);assert.equal(counts.at(-1),0);
+  await selectSoundSettings();
+  await saveSound();await until(()=>store.state.settings.replySound===true);
+  assert.equal(store.database.load().settings.replySound,true);
   imageGate=gate();
   await js(`api.send({chatId:${JSON.stringify(chat.id)},text:'/image Fixture standalone image',roleIds:${JSON.stringify([ids[1]])}})`);
   await until(()=>skills.jobs.size===1);assert.equal(attention.length,1);assert.equal(counts.at(-1),0);
-  imageGate.release();await until(()=>attention.length===2);assert.equal(counts.at(-1),1);
+  imageGate.release();await until(()=>attention.length===2);assert.equal(counts.at(-1),1);assert.equal(sounds.length,0);
   await js(`api.send({chatId:${JSON.stringify(chat.id)},text:'Fixture next task',roleIds:${JSON.stringify([ids[1]])},rounds:1,autoStop:true})`);
   await until(()=>attention.length===3);assert.equal(observed.at(-1).model,'next-task-model');assert.equal(observed.at(-1).relay,false);
+  assert.equal(sounds.length,1);
+  await selectSoundSettings();assert.equal(await js("document.querySelector('#s-reply-sound').checked"),true);
+  await saveSound();await until(()=>store.state.settings.replySound===false);
   const auxiliary = new (require('electron').BrowserWindow)({show:false});
   const overlays = [], auxiliaryOverlays = [], flashes = [];
   window.setOverlayIcon = icon => overlays.push(Boolean(icon));
