@@ -146,18 +146,33 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .title-chat h1 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .participants .avatar { width: 25px; height: 25px; font-size: 9px; }
 .participants .avatar + .avatar { margin-left: -11px; box-shadow: 0 0 0 2px var(--bg-rail); }
-.app-menu { position: relative; }
-.app-menu summary, .rail span { display: grid; place-items: center; width: 34px; height: 32px; border-radius: var(--radius-md); }
-.app-menu summary { cursor: pointer; list-style: none; }
-.app-menu summary::-webkit-details-marker { display: none; }
-.app-menu summary:hover, .rail span { background: var(--accent-soft); }
-.app-menu-panel, .mention-menu {
+.rail span { display: grid; place-items: center; width: 34px; height: 32px; border-radius: var(--radius-md); }
+.app-menu-trigger[data-state=open] { background: var(--accent-soft); }
+.app-menu-panel {
+  width: min(228px, var(--radix-popover-content-available-width));
+  max-height: var(--radix-popover-content-available-height); overflow: auto;
+  padding: 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
+  color: var(--text-primary); background: var(--bg-elevated); box-shadow: 0 8px 24px rgb(0 0 0 / .22);
+  -webkit-app-region: no-drag;
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: appear var(--duration-normal) var(--ease-out);
+}
+.app-menu-preferences { display: grid; gap: 3px; padding-bottom: 4px; }
+.app-menu-theme, .app-menu-awake { padding: 5px 8px; font-size: 13px; }
+.app-menu-theme { display: grid; gap: 6px; }
+.app-menu-awake { display: flex; align-items: center; justify-content: space-between; min-height: 32px; cursor: pointer; }
+.app-menu-preferences label > span { display: flex; align-items: center; gap: 8px; }
+.app-menu-preferences label > span svg { width: 16px; height: 16px; color: var(--text-secondary); }
+.app-menu-group { display: grid; gap: 2px; border-top: 1px solid var(--border-subtle); padding: 4px 0 0; margin-top: 2px; }
+.app-menu-group button { justify-content: flex-start; gap: 8px; height: 32px; padding-inline: 8px; font-size: 13px; }
+.app-menu-group button svg { color: var(--text-secondary); }
+.app-menu-panel :focus-visible { outline-offset: -2px; }
+.app-menu-error { color: var(--danger); padding: 5px 8px; font-size: 12px; overflow-wrap: anywhere; }
+.mention-menu {
   position: absolute; padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-lg);
   background: var(--bg-elevated); box-shadow: 0 8px 24px rgb(0 0 0 / .14);
   animation: appear var(--duration-normal) var(--ease-out);
 }
-.app-menu-panel { right: 0; top: calc(100% + 5px); z-index: 4; min-width: 164px; display: grid; gap: 8px; }
-.app-menu-panel label { display: grid; padding: 2px 6px; gap: 4px; font-size: 12px; }
 :is(.workspace, .workspace-dialog) :is(select, input:not([type="checkbox"])) {
   height: 32px; padding-inline: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-md);
   color: var(--text-primary); background: var(--bg-surface); font-size: 13px;
@@ -314,7 +329,6 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 
 /* Right-hand project workspace */
 .workspace { grid-template-columns: 56px var(--sidebar-width) minmax(0, 1fr) auto; }
-.app-menu-panel .awake-control { display: flex; align-items: center; }
 .tools-wrapper { display: flex; gap: 0; min-width: 0; min-height: 0; }
 .tools-buttons {
   display: flex; flex-direction: column; gap: 7px; width: 48px; align-items: center;

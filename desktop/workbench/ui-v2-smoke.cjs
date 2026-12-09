@@ -45,10 +45,13 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   };
   emit();
   await until(() => evaluate('document.querySelectorAll(".chat-list li").length === 4 && document.querySelectorAll(".message").length === 4'), 'Project, chat and message list load');
-  await evaluate('document.querySelector(".app-menu summary").click()');
+  const menuTrigger = '.app-menu-trigger';
+  const toggleMenu = () => evaluate(`document.querySelector('${menuTrigger}').click()`);
+  await toggleMenu();
+  await until(() => evaluate('!!document.querySelector(".app-menu-panel")'), 'Workbench menu opens');
   for (const { id } of themes.themes) {
     const result = await evaluate(`(async () => {
-      const select = document.querySelector('.app-menu select');
+      const select = document.querySelector('.app-menu-panel select');
       select.value = ${JSON.stringify(id)};
       select.dispatchEvent(new Event('change', { bubbles: true }));
       for (let i = 0; i < 60; i++) {
@@ -64,7 +67,51 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
     })()`);
     assert.equal(result, true, 'Theme selector: ' + id);
   }
-  await evaluate('document.querySelector(".app-menu summary").click()');
+  const menuBounds = await evaluate(`(() => {
+    const panel = document.querySelector('.app-menu-panel');
+    const trigger = document.querySelector('${menuTrigger}').getBoundingClientRect();
+    const bounds = panel.getBoundingClientRect();
+    const rows = [...panel.querySelectorAll('.app-menu-group button')];
+    return bounds.right <= innerWidth - 10 && bounds.top >= trigger.bottom &&
+      Math.abs(bounds.right - trigger.right) < 2 &&
+      rows.every(button => button.querySelector('svg') && getComputedStyle(button).justifyContent === 'flex-start');
+  })()`);
+  assert.equal(menuBounds, true, 'Menu remains inset and rows align with their icons');
+  const keepAwake = store.state.settings.keepAwake === true;
+  await evaluate('document.querySelector(".app-menu-awake [role=switch]").click()');
+  await until(() => (store.state.settings.keepAwake === true) !== keepAwake, 'Keep-awake switch saves without closing menu');
+  assert.equal(await evaluate('!!document.querySelector(".app-menu-panel")'), true);
+  await until(() => evaluate('!document.querySelector(".app-menu-awake [role=switch]").disabled'), 'Keep-awake switch is available again');
+  await evaluate('document.querySelector(".app-menu-awake [role=switch]").click()');
+  await until(() => (store.state.settings.keepAwake === true) === keepAwake, 'Keep-awake switch restored');
+
+  if (process.env.AI_TEAM_UI_SMOKE_MENU_CAPTURE) {
+    await until(() => evaluate('!document.querySelector(".app-menu-panel select").disabled'), 'Theme picker is ready for capture');
+    await evaluate(`(() => {
+      const select = document.querySelector('.app-menu-panel select');
+      select.value = 'dark';
+      select.dispatchEvent(new Event('change', { bubbles:true }));
+    })()`);
+    await until(() => evaluate('document.documentElement.dataset.theme === "dark"'), 'Dark theme applied for menu capture');
+    await wait(180);
+    const bounds = await evaluate(`(() => {
+      const { left, right, bottom } = document.querySelector('.app-menu-panel').getBoundingClientRect();
+      return { x:Math.floor(left - 24), y:0, width:Math.ceil(right - left + 38), height:Math.ceil(bottom + 20) };
+    })()`);
+    require('node:fs').writeFileSync(process.env.AI_TEAM_UI_SMOKE_MENU_CAPTURE, (await contents.capturePage(bounds)).toPNG());
+  }
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }))`);
+  await until(() => evaluate(`!document.querySelector('.app-menu-panel') && document.activeElement.matches('${menuTrigger}')`), 'Escape closes menu and restores focus');
+  await toggleMenu();
+  await until(() => evaluate('!!document.querySelector(".app-menu-panel")'), 'Menu can reopen');
+  await wait(80);
+  await evaluate(`(() => {
+    const outside = document.querySelector('.projects h2');
+    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, pointerType:'mouse' }));
+    outside.click();
+  })()`);
+  await until(() => evaluate('!document.querySelector(".app-menu-panel")'), 'Clicking outside closes menu');
+
   await evaluate(`[...document.querySelectorAll('.filters button')].find(node => node.textContent === '单聊').click()`);
   await until(() => evaluate('document.querySelectorAll(".chat-list li").length === 2'), 'Direct chat filter');
   await evaluate(`[...document.querySelectorAll('.filters button')].find(node => node.textContent === '群聊').click()`);
@@ -191,8 +238,8 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
     setTimeout(() => callback(null, JSON.stringify({ status:'SUCCESS', command:{ data } }), ''), 80);
     return { kill() {} };
   };
-  await evaluate('document.querySelector(".app-menu summary").click()');
-  await textButton('帐号用量', '.app-menu ');
+  await toggleMenu();
+  await textButton('帐号用量', '.app-menu-panel ');
   await until(() => evaluate('document.querySelector("dialog[aria-label=帐号用量]")?.open'), 'Usage center opens');
   await until(() => evaluate('document.querySelector(".usage-results")?.textContent.includes("额度验收角色")'), 'Usage lists the quota fixture');
   await textButton('查看原生额度', 'dialog ');
@@ -203,7 +250,7 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
   assert.deepEqual(quotaCalls[1].slice(-2), ['usage', '--json']);
   await textButton('返回用量列表', 'dialog ');
   await textButton('关闭', 'dialog ');
-  await evaluate('document.querySelector(".app-menu summary").click()');
+  await until(() => evaluate(`!document.querySelector('.app-menu-panel') && document.activeElement.matches('${menuTrigger}')`), 'Usage closes and returns focus to menu');
   await evaluate('document.querySelector(".projects button[aria-label=新建对话]").click()');
   await until(() => evaluate('document.querySelector("dialog")?.open'), 'New chat dialog opens');
   await evaluate(`(() => {
