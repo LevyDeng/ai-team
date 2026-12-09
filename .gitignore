@@ -65,3 +65,6 @@ __pycache__/
 /started.txt
 /relay-desk-classic.cmd
 /rp-desk/
+
+# Generated UI v2 bundle
+/desktop/workbench/ui-dist/

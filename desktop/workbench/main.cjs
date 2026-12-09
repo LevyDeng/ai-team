@@ -46,7 +46,15 @@ const { SlackChat, engine: slackChatEngine, maxText: slackMaxText, tokenKey: sla
 const { WinVoiceTyping } = require('./win-voice-typing.cjs');
 const { MacDictation } = require('./mac-dictation.cjs');
 const root = path.resolve(__dirname, '../..');
-const smoke = process.argv.includes('--workbench-smoke');
+const uiSmoke = process.argv.includes('--workbench-ui-smoke');
+const smoke = uiSmoke || process.argv.includes('--workbench-smoke');
+const uiFlag = process.argv.findLast(arg => arg.startsWith('--ui='));
+const v2Entry = path.join(__dirname, 'ui-dist', 'index.html');
+const wantsV2 = (uiSmoke || !smoke) && (uiFlag === '--ui=v2' || uiSmoke && !uiFlag);
+const uiV2 = wantsV2 && fs.existsSync(v2Entry);
+const workbenchEntry = uiV2 ? v2Entry : path.join(__dirname, 'index.html');
+const workbenchUrl = pathToFileURL(workbenchEntry).href;
+const brandIcon = path.join(__dirname, 'icons', 'app-icon-v2.png');
 const smokeRun=smoke&&/^[0-9]{1,12}$/.test(process.env.RELAY_SMOKE_RUN||'')?'-'+process.env.RELAY_SMOKE_RUN:'';
 const data = smoke ? path.join(root, '.runtime/workbench-smoke'+smokeRun) : path.join(root, '.runtime/workbench');
 const portable = portableRoot(root, app);
@@ -72,10 +80,20 @@ try { backend.forceControl=JSON.parse(fs.readFileSync(path.join(root,'.runtime/d
 const avatars = new Avatars(path.join(data, 'avatars'), nativeImage);
 const themeBackground = (preference = store.state.settings.theme) => themes.resolve(preference, nativeTheme.shouldUseDarkColors).background;
 nativeTheme.themeSource = themes.themeSource(store.state.settings.theme);
-nativeTheme.on('updated', () => {
+function titleBarOverlay() {
+  const { theme, tone } = themes.resolve(store.state.settings.theme, nativeTheme.shouldUseDarkColors);
+  const colors = { light:'#e9edf0', eyecare:'#d3e1d4', 'warm-paper':'#e0d6c4', 'mist-blue':'#d7e2ea',
+    dark:'#12151a', 'forest-night':'#101713', 'warm-night':'#151211' };
+  return { color: colors[theme], symbolColor: tone === 'dark' ? '#eef1f4' : '#20282b', height: 44 };
+}
+function updateWindowAppearance() {
   const background = themeBackground();
   for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background);
-});
+  if (uiV2 && process.platform === 'win32' && workbenchWindow && !workbenchWindow.isDestroyed()) {
+    workbenchWindow.setTitleBarOverlay(titleBarOverlay());
+  }
+}
+nativeTheme.on('updated', updateWindowAppearance);
 const running = new Map(); const terminalManagers = new Map();
 const antigravitySetups = new Set();
 const localLogins = new Set();
@@ -260,7 +278,8 @@ const handlers = new Map();
 function handle(name, fn, withSender=false) {
   handlers.set(name, { fn, withSender });
   ipcMain.handle('desk:' + name, async (event, ...args) => {
-    if (event.senderFrame?.url !== pathToFileURL(path.join(__dirname, 'index.html')).href) throw new Error('Untrusted sender.');
+    if (!workbenchWindow || event.sender !== workbenchWindow.webContents || !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== workbenchUrl) throw new Error('Untrusted sender.');
     if (quitting && quitBlockedCommands.has(name)) throw new Error('ai-team is closing.');
     const result = await (withSender?fn(event.sender,...args):fn(...args)); return result;
   });
@@ -1706,7 +1725,15 @@ handle('force-stop', async (id, expected) => {
   interruptChat(id);
   emit();
 });
-handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); const background = themeBackground(theme); for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
+handle('theme-set', theme => {
+  if (!themes.isValid(theme)) throw new Error('不支持的界面主题。');
+  store.state.settings.theme = theme;
+  store.save();
+  nativeTheme.themeSource = themes.themeSource(theme);
+  updateWindowAppearance();
+  emit();
+});
+handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); updateWindowAppearance(); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
 handle('pick', async (kind, initialPath) => {
   const options = { properties: [kind === 'folder' ? 'openDirectory' : 'openFile', ...(kind === 'files' ? ['multiSelections'] : [])] };
   const validPath = value => typeof value === 'string' && value.length <= 4096 && path.isAbsolute(value) && !/[\x00-\x1f]/.test(value);
@@ -2013,7 +2040,10 @@ async function openLocalRoleLogin(role, opened) {
   ipcMain.on('login:input', input); window.on('closed', () => { ipcMain.removeListener('login:input', input); try { pty.kill(); } catch {} });
 }
 function createWindow() {
-  const w = new BrowserWindow({ width: 1488, height: 1000, minWidth: 1000, minHeight: 650, show: !smoke && (!updateBoot.job || updateAccepted), backgroundColor: themeBackground(), title: 'AI 小队', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !smoke } });
+  let chrome = {};
+  if (uiV2 && process.platform === 'darwin') chrome = { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } };
+  if (uiV2 && process.platform === 'win32') chrome = { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(), icon: path.join(__dirname, 'icons', 'app-icon-v2.ico') };
+  const w = new BrowserWindow({ ...chrome, width: 1488, height: 1000, minWidth: 1000, minHeight: 650, show: !smoke && (!updateBoot.job || updateAccepted), backgroundColor: themeBackground(), title: 'AI 小队', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !smoke } });
   workbenchWindow = w;
   w.on('close', event => {
     if (quitReady) return;
@@ -2031,7 +2061,12 @@ function createWindow() {
   w.webContents.session.setPermissionCheckHandler((contents, permission) => {
     return contents === w.webContents && permission === 'media';
   });
-  w.loadFile(path.join(__dirname, 'index.html'));
+  if (uiV2 && process.platform === 'darwin') {
+    const syncFullScreen = () => w.webContents.send('desk:ui-full-screen', w.isFullScreen());
+    w.on('enter-full-screen', syncFullScreen);
+    w.on('leave-full-screen', syncFullScreen);
+  }
+  w.loadFile(workbenchEntry);
   w.webContents.once('did-finish-load',restoreBadges);
   return w;
 }
@@ -2099,7 +2134,7 @@ async function confirmRestart() {
   return false;
 }
 
-async function requestQuit(restart = false, applyUpdate = false) {
+async function requestQuit(restart = false, applyUpdate = false, launchOptions) {
   if (quitting || confirmingQuit) return;
   confirmingQuit = true;
   try {
@@ -2185,12 +2220,17 @@ async function requestQuit(restart = false, applyUpdate = false) {
     catch (error) { console.error('Could not clean up the staged app update:', error); }
     quitReady = true;
     if (restart) {
-      try { app.relaunch(); } catch (error) { console.error('Could not restart the workbench:', error); }
+      try { app.relaunch(launchOptions); } catch (error) { console.error('Could not restart the workbench:', error); }
     }
     app.quit();
   }
   return true;
 }
+  handle('ui-legacy', () => {
+    if (!uiV2 || smoke) return;
+    const args = process.argv.slice(1).filter(arg => !arg.startsWith('--ui='));
+    return requestQuit(true, false, { args: [...args, '--ui=legacy'] });
+  });
   handle('workbench-restart', () => requestQuit(true));
   handle('workbench-quit', () => requestQuit());
   handle('workbench-support', async () => {
@@ -2218,6 +2258,10 @@ async function requestQuit(restart = false, applyUpdate = false) {
   handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
+    if (uiV2 && process.platform === 'darwin') {
+      app.setName('AI 小队');
+      app.dock.setIcon(brandIcon);
+    }
     const w = createWindow();
     if (updateBoot.job) {
       const deadline = Date.now() + 55000;
@@ -2276,7 +2320,10 @@ async function requestQuit(restart = false, applyUpdate = false) {
       void phoneBridge.startupAutoStart();
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
-    if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
+    if (uiSmoke) {
+      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit });
+      app.exit(0);
+    } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {
     console.error('The workbench could not finish starting:', error);
     app.exit(1);

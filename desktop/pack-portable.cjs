@@ -43,6 +43,11 @@ try {
   }));
   execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund'],
     { cwd: path.join(app, 'desktop'), stdio: 'inherit' });
+  const ui = path.join(app, 'desktop', 'ui');
+  const npm = args => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { cwd: ui, stdio: 'inherit' });
+  npm(['ci', '--include=dev', '--no-audit', '--no-fund']);
+  npm(['run', 'build']);
+  fs.rmSync(ui, { recursive: true, force: true });
   execFileSync(tar, ['-a', '-cf', zip, '-C', stage, name], { stdio: 'inherit' });
   fs.copyFileSync(zip, output, fs.constants.COPYFILE_EXCL);
   console.log(output);

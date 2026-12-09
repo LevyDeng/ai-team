@@ -165,3 +165,22 @@
    - **M0 验收**：Electron 启动呈现融合 Title Bar + 新版品牌 Dock 图标 + 8 套主题切换 + `window.desk.snapshot()` 数据正常接入，旧版 `--ui=legacy` 可正常回退。
    - **M1 验收**：核心群聊/单聊全流程跑通（发消息、流式回复、工具活动卡片展开、Markdown 复制、图片预览、运行态停止/插队、项目切换与导入）。
    - **M2–M4**：依次迁入右侧工具抽屉（终端/任务输出/文件）→ 管理页（角色/技能/位置/设置）→ 工作流与目标模式 → 默认切换。
+
+## 8. M0 本地运行与验收
+
+在仓库根目录运行。首次预览前请先退出已打开的 AI 小队，应用使用单实例锁。
+
+```sh
+npm --prefix desktop/ui ci
+npm --prefix desktop/ui run build
+./ai-team.command --ui=v2
+```
+
+默认仍打开旧版。新版可通过顶栏「返回旧版」按正常重启流程切回，或用 `./ai-team.command --ui=legacy` 显式启动旧版。新版构建缺失时，启动会回退到旧版。前端开发可运行 `npm --prefix desktop/ui run dev` 持续生成本地静态文件，再在 Electron 中重新加载。渲染进程继续从本地文件加载并沿用 CSP，IPC 仅接受当前工作台主窗口的顶层页面。
+
+```sh
+npm --prefix desktop start -- --workbench-ui-smoke --ui=v2
+npm --prefix desktop start -- --workbench-ui-smoke --ui=legacy
+```
+
+M0 类型定义覆盖当前前端用到的快照、主题和切换接口，其他接口随业务页迁移补齐。Windows 便携包构建会纳入新版静态产物。品牌图标提供 PNG、ICNS 和 ICO，macOS 运行时使用 PNG。本仓库当前没有 macOS 安装包构建流程，ICNS 可供后续打包使用。
