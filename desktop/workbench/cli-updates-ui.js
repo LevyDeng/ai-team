@@ -1,5 +1,5 @@
 (() => {
-  const names = { codex: 'Codex CLI', antigravity: 'Antigravity', kimi: 'Kimi Code', codebuddy: 'CodeBuddy Code' };
+  const names = { codex: 'Codex CLI', antigravity: 'Antigravity', kimi: 'Kimi Code', codebuddy: 'WorkBuddy' };
   const statuses = {
     check_failed: '检查失败，请确认网络、代理和托管目录后重试。',
     install_failed: '更新失败，请检查网络、Node.js 和目录权限后重新检查。',

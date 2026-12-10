@@ -452,6 +452,31 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--role-engine-choices-only')) {
+    const base = { ...fixture.roles[0], id: undefined, provider: 'native', locationId: 'local' };
+    const legacySlack = store.saveRole({ ...base, name: 'Legacy Slack', engine: 'slack-chat', slackChannel: 'DFIXTURE' });
+    const legacyWorkBuddy = store.saveRole({ ...base, name: 'Legacy WorkBuddy', engine: 'workbuddy' });
+    await js("(async()=>{ state=await api.snapshot(); showPage('roles'); editRole(null); })()");
+    const visibleEngines = () => js("[...$('r-engine').options].filter(option => !option.hidden).map(option => [option.value, option.textContent])");
+    const choices = await visibleEngines();
+    assert(!choices.some(([id]) => ['workbuddy', 'slack-chat'].includes(id)));
+    assert.deepEqual(choices.filter(([, label]) => label === 'WorkBuddy'), [['codebuddy', 'WorkBuddy']]);
+    for (const existing of [legacySlack, legacyWorkBuddy]) {
+      await js(`editRole(role(${JSON.stringify(existing.id)}))`);
+      assert.deepEqual(await visibleEngines(), choices);
+      assert.equal(await js("$('r-engine').value"), existing.engine);
+      await js("$('r-name').value += ' edited'; $('role-form').requestSubmit()");
+      for (let i = 0; i < 50 && !store.get('roles', existing.id).name.endsWith(' edited'); i++) await wait(20);
+      const saved = store.get('roles', existing.id);
+      assert.equal(saved.name, existing.name + ' edited');
+      assert.equal(saved.engine, existing.engine);
+      assert.equal(saved.slackChannel, existing.slackChannel);
+    }
+    assert.deepEqual(errors, []);
+    console.log('Role engine choices smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--local-provider-only')) {
     const original = fixture.roles[0];
     const baseUrl = 'http://192.0.2.10:11434/v1';

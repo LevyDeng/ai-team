@@ -1,6 +1,6 @@
 (() => {
   const stateLabels={ready:'已同步',pending:'尚未查询',unsupported:'暂不支持自动查询',not_signed_in:'登录或密钥需要检查',error:'查询失败'};
-  const names={codex:'Codex',claude:'Claude Code',antigravity:'Antigravity',kimi:'Kimi Code',cursor:'Cursor Agent',codebuddy:'CodeBuddy Code',workbuddy:'WorkBuddy',opencode:'OpenCode','custom-acp':'自定义 ACP',openai:'OpenAI API',gemini:'Gemini API','gemini-web':'Gemini 网页版',deepseek:'DeepSeek API',moonshot:'Moonshot API'};
+  const names={codex:'Codex',claude:'Claude Code',antigravity:'Antigravity',kimi:'Kimi Code',cursor:'Cursor Agent',codebuddy:'WorkBuddy',workbuddy:'WorkBuddy（兼容测试）',opencode:'OpenCode','custom-acp':'自定义 ACP',openai:'OpenAI API',gemini:'Gemini API','gemini-web':'Gemini 网页版',deepseek:'DeepSeek API',moonshot:'Moonshot API'};
   const time=value=>value&&Number.isFinite(value)?new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
   function summary(entry){
     if(!entry)return '额度未查询';
