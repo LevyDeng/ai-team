@@ -143,6 +143,13 @@ function Displace-Entry($Path, $Name) {
     if (Test-Path -LiteralPath $Path) { Move-Entry $Path (Join-Path $discard $Name) }
 }
 
+function Read-Sha256($Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { return [Convert]::ToBase64String($hash.ComputeHash($stream)) }
+    finally { $hash.Dispose(); $stream.Dispose() }
+}
+
 function Backup-Database {
     $database = Join-Path $job 'database'
     [void][IO.Directory]::CreateDirectory($database)
@@ -263,7 +270,7 @@ try {
             $installedManifest = Join-Path $installedDesktop 'portable-runtime.json'
             $stagedManifest = Join-Path $staged 'resources/app/desktop/portable-runtime.json'
             if ($installedPackage.version -ne $config.sourceVersion -or
-                (Get-FileHash -LiteralPath $installedManifest).Hash -ne (Get-FileHash -LiteralPath $stagedManifest).Hash) {
+                (Read-Sha256 $installedManifest) -cne (Read-Sha256 $stagedManifest)) {
                 throw 'The installed application changed after the small update was staged.'
             }
         }
