@@ -279,9 +279,9 @@ class Agents {
   }
   async run(chatId, role, project, signal, summary = false, context = {}) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
-    const detached = moderation?.kind === 'workflow-plan' && chatId === null;
+    const detached = ['workflow-plan', 'model-fingerprint'].includes(moderation?.kind) && chatId === null;
     const goalTask = moderation?.diagnosticKind === 'goal-brief' ? 'brief' : moderation?.goalPhase;
-    if (['workflow-route','workflow-plan','workflow-goal-decision'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
+    if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
     const location = this.store.get('locations', role.locationId);
     const directory = project.directories.find(d => d.locationId === location.id);
     if (!directory) throw new Error(formatMissingProjectDirectories(project, [role], () => location.name || location.id));
@@ -515,7 +515,8 @@ class Agents {
         const args = role.engine === 'zcode' ? zcode.taskArgs(role,launchSession,prompt) : argumentsFor(role,launchSession,openCodeFlags);
         // Isolated profiles have no saved Windows sandbox selection; otherwise exec can fall back to read-only.
         if (process.platform === 'win32' && role.engine === 'codex' && (role.permission || 'workspace-write') === 'workspace-write') args.unshift('-c', 'features.prefer_mxc=true', '-c', 'windows.sandbox="unelevated"');
-        if (role.engine === 'codex') args.unshift(...prepared.extra); else args.push(...prepared.extra);
+        if (role.engine === 'codex' && moderation?.kind === 'model-fingerprint') args.splice(-1, 0, ...prepared.extra);
+        else if (role.engine === 'codex') args.unshift(...prepared.extra); else args.push(...prepared.extra);
         if (role.engine === 'opencode') args.push(prompt);
         const command = prepared.executable;
         if (/\.cmd$/i.test(command)) throw new Error('Select the native .exe agent binary; command shims are not executed by this adapter.');
@@ -716,4 +717,4 @@ class Agents {
   forceStop(chatId) { for (const job of this.jobs.values()) if (job.chatId === chatId) job.cancel(true); }
   close() { for (const job of this.jobs.values()) job.cancel(); }
 }
-module.exports = { Agents, cleanEnv, findExecutable, argumentsFor, buildPrompt, parseEvent };
+module.exports = { Agents, cleanEnv, findExecutable, argumentsFor, buildPrompt, parseEvent, apiProviderDefaults: defaults };

@@ -13,7 +13,8 @@ const { messageData, messageView, readMessageDetail } = require('./workspace-db.
 const { isDeepStrictEqual } = require('node:util');
 const { Vault, Locations } = require('./locations.cjs');
 const { setupSshKey } = require('./ssh-key-setup.cjs');
-const { Agents, findExecutable } = require('./agents.cjs');
+const { Agents, findExecutable, apiProviderDefaults } = require('./agents.cjs');
+const { apiProbe, runFingerprint } = require('./model-fingerprint.cjs');
 const { ClaudeUpdater } = require('./claude-update.cjs');
 const { CliUpdates } = require('./cli-updates.cjs');
 const { AppReleaseUpdate, portableRoot, portableBoot } = require('./app-release-update.cjs');
@@ -371,6 +372,51 @@ handle('cli-update-install', engine => {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
   if (engine === 'local') return cliUpdates.runBatch('install', { localOnly: true });
   return engine === undefined ? cliUpdates.runBatch('install') : cliUpdates.install(engine);
+});
+let fingerprintBusy = false;
+handle('model-fingerprint', async id => {
+  if (fingerprintBusy || quitting || confirmingQuit) throw new Error('已有检测在运行，或应用正在退出。');
+  const role = { ...store.get('roles', id) };
+  const location = store.get('locations', role.locationId);
+  const native = role.provider === 'native';
+  const provider = Object.hasOwn(apiProviderDefaults, role.provider) && apiProviderDefaults[role.provider];
+  if (native ? !['codex', 'claude'].includes(role.engine) || (location.type !== 'local' && location.os !== 'linux')
+    : !provider || role.engine !== 'codex' || location.type !== 'local') {
+    throw new Error('当前连接不支持隔离指纹检测。');
+  }
+  if (!role.model?.trim()) throw new Error('请先保存明确的模型 ID，不能使用 CLI 默认模型。');
+  fingerprintBusy = true;
+  try {
+    if (!native) {
+      const key = vault.get('api:' + role.id);
+      if (!key && !role.baseUrl) throw new Error('请先保存 API 密钥。');
+      const request = await network.fetchFor(role);
+      return { route: 'api', requestedModel: role.model,
+        ...await runFingerprint((prompt, signal) => apiProbe({ role, provider, key, request }, prompt, signal)) };
+    }
+    const local = location.type === 'local';
+    const name = 'fingerprint-' + randomUUID();
+    const pathOnHost = local ? await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(), 'ai-team-fingerprint-'))
+      : '~/.local/share/relay-desk/' + name;
+    try {
+      const project = { directories: [{ locationId: role.locationId, path: pathOnHost }] };
+      const result = await runFingerprint(async (prompt, signal) => {
+        const message = await agents.run(null, role, project, signal, false,
+          { moderatorTask: { kind: 'model-fingerprint', prompt } });
+        signal.throwIfAborted();
+        if (message.status !== 'complete') {
+          const error = new Error('Native CLI fingerprint probe failed.');
+          error.code = 'FINGERPRINT_NATIVE';
+          throw error;
+        }
+        return message.activities?.length ? '' : message.text;
+      });
+      return { route: 'native', requestedModel: role.model, ...result };
+    } finally {
+      if (local) await fs.promises.rmdir(pathOnHost).catch(() => {});
+      else await locations.exec(role.locationId, 'rmdir -- "$HOME/.local/share/relay-desk/' + name + '"').catch(() => {});
+    }
+  } finally { fingerprintBusy = false; }
 });
 handle('models', (input, options) => modelCatalogs.request(input, options));
 handle('agent-info', async value => {

@@ -529,6 +529,61 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--model-fingerprint-only')) {
+    const reference = require('../test/fixtures/model-fingerprint-reference.json').map(({ text }) =>
+      JSON.stringify(text.match(/[0-9]+/g).slice(0, 300).map(Number)));
+    const seen = [], native = [];
+    const server = require('node:http').createServer(async (request, response) => {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      seen.push({ url: request.url, data: JSON.parse(body), key: request.headers.authorization });
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const delta = { type: 'response.output_text.delta', delta: reference[(seen.length - 1) % 3] };
+      response.end('data: ' + JSON.stringify(delta) + '\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const apiRole = store.saveRole({ ...fixture.roles[0], provider: 'openai', model: 'gpt-6.2-astra',
+        baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1' });
+      const nativeRole = store.saveRole({ ...fixture.roles[1], provider: 'native', model: 'claude-sonnet-4-6' });
+      services.agents.run = async (id, role, project, signal, summary, context) => {
+        native.push({ id, role, project, summary, context });
+        return { status: 'complete', text: reference[(native.length - 1) % 3], activities: [] };
+      };
+      const before = store.state.chats.map(item => [item.id, item.messages.length, item.draft]);
+      async function checkRole(role, expectedRoute) {
+        await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(role(${JSON.stringify(role.id)}));})()`);
+        assert.match(await js("$('role-fingerprint-hint').textContent"), expectedRoute);
+        await js("$('role-fingerprint').click()");
+        for (let i = 0; i < 100 && await js("$('role-fingerprint').disabled"); i++) await wait(30);
+        assert.match(await js("$('role-fingerprint-result').textContent"), /3\/3/);
+      }
+      await checkRole(apiRole, /API/);
+      assert.equal(seen.length, 3);
+      for (const { url, data, key } of seen) {
+        assert.equal(url, '/v1/responses');
+        assert.equal(key, undefined);
+        assert.equal(data.model, apiRole.model);
+        assert.equal(data.store, false);
+        assert.equal(data.input.length, 1);
+        assert(!data.previous_response_id && !data.tools);
+      }
+      await checkRole(nativeRole, /原生 CLI/);
+      assert.equal(native.length, 3);
+      for (const call of native) {
+        assert.equal(call.id, null);
+        assert.equal(call.role.id, nativeRole.id);
+        assert.equal(call.context.moderatorTask.kind, 'model-fingerprint');
+        assert(!call.context.moderatorTask.history);
+        assert.notEqual(call.project.directories[0].path, fixture.project.directories[0].path);
+      }
+      assert.deepEqual(store.state.chats.map(item => [item.id, item.messages.length, item.draft]), before);
+      assert.deepEqual(errors, []);
+      console.log('Model fingerprint role editor smoke checks passed.');
+    } finally { await new Promise(resolve => server.close(resolve)); }
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--local-provider-only')) {
     const original = fixture.roles[0];
     const baseUrl = 'http://192.0.2.10:11434/v1';

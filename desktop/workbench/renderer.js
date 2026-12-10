@@ -2560,6 +2560,36 @@ function editRole(r) {
   };
   $('r-clear-key').addEventListener('change', () => { if ($('r-clear-key').checked) $('r-key').value = ''; });
   $('r-key').addEventListener('input', () => { if ($('r-key').value) $('r-clear-key').checked = false; });
+  const fingerprint = document.createElement('div');
+  fingerprint.className = 'setting-card';
+  fingerprint.innerHTML = '<h3>模型指纹（实验）</h3><p class="hint" id="role-fingerprint-hint"></p><button type="button" id="role-fingerprint">开始检测</button><p class="hint" id="role-fingerprint-result" role="status" aria-live="polite"></p>';
+  if (!api.isMobileWeb) $('role-connection').append(fingerprint);
+  const fingerprintButton = fingerprint.querySelector('#role-fingerprint');
+  const fingerprintHint = fingerprint.querySelector('#role-fingerprint-hint');
+  const fingerprintResult = fingerprint.querySelector('#role-fingerprint-result');
+  const fingerprintLocation = r && locationOf(r.locationId);
+  const canFingerprint = r && (r.provider === 'native'
+    ? ['codex', 'claude'].includes(r.engine) && (fingerprintLocation?.type === 'local' || fingerprintLocation?.os === 'linux')
+    : r.engine === 'codex' && fingerprintLocation?.type === 'local');
+  fingerprintButton.disabled = !canFingerprint || !r.model;
+  const fingerprintRoute = r?.provider === 'native' ? '原生 CLI' : 'API';
+  fingerprintHint.textContent = !r ? '保存角色后可以检测。'
+    : !canFingerprint ? '此连接暂不能隔离执行检测。目前支持 API 角色及原生 Codex、Claude Code。'
+    : !r.model ? '请先保存明确的模型 ID，不能使用 CLI 默认模型。'
+    : '使用已保存的 ' + fingerprintRoute + '、模型和推理强度。最多发出 3 次独立测试，可能消耗额度。不会读取聊天历史；结果仅供参考。';
+  fingerprintButton.onclick = async () => {
+    if (fingerprintButton.disabled) return;
+    fingerprintButton.disabled = true;
+    fingerprintResult.textContent = '正在通过 ' + fingerprintRoute + ' 检测…';
+    try {
+      const result = await api['model-fingerprint'](r.id);
+      const verdict = result.verdict === 'match' ? '接近 ' + result.closest
+        : result.verdict === 'family' ? '只能判断家族：' + result.family : '无法判断';
+      fingerprintResult.textContent = verdict + '。配置模型：' + result.requestedModel +
+        '；有效样本 ' + result.valid + '/' + result.total + '；参考库 ' + result.bankSize + ' 个模型。' + (result.failure || '');
+    } catch (error) { fingerprintResult.textContent = uiError(error); }
+    finally { fingerprintButton.disabled = false; }
+  };
   $('role-connection').open=true;
   $('role-form').onsubmit = e => { e.preventDefault(); action(async () => { const next = await save();toast('角色已保存，下次发言生效'); editRole({...role(next.id),...next}); }); };
   $('exe-pick').onclick = () => action(async () => { const files = await api.pick('file'); if (files[0]) { $('r-executable').value = files[0]; $('r-executable').dispatchEvent(new Event('change')); } });
