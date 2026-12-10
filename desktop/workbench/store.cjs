@@ -1,3 +1,4 @@
+const { providerUrl } = require('./api/endpoint.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -320,7 +321,7 @@ class Store {
       throw new Error('请输入此 CLI 支持范围内的整数，0 为 CLI 默认。');
     next.nativeCompactTokens=nativeCompactionTokens({...next,nativeCompactTokens:value.nativeCompactTokens??previous.nativeCompactTokens});
     if (!next.nativeCompactTokens) delete next.nativeCompactTokens;
-    if (next.baseUrl) { const u = new URL(next.baseUrl); if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('Use an HTTPS API base URL without credentials.'); }
+    if (next.baseUrl) providerUrl(next.baseUrl);
     const cacheTtl = resolveCacheTtl(next,value.promptCacheTtl ?? previous.promptCacheTtl);
     if (value.promptCacheTtl !== undefined && value.promptCacheTtl !== '' &&
         !resolveCacheTtl(next,value.promptCacheTtl)) throw new Error('请选择有效的缓存保鲜时长。');

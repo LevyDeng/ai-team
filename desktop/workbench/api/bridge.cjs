@@ -159,6 +159,8 @@ async function readResponseUsage(body, contentType) {
   } catch { return undefined; }
 }
 
+const { authHeaders } = require('./endpoint.cjs');
+
 async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch, onRequest, onUsage }) {
   const token = crypto.randomBytes(32).toString('hex');
   const cache = new Map();
@@ -200,7 +202,7 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
       observation = {index:requestIndex++, at:Date.now(), model:body.model,
         ttl:body.prompt_cache_options?.ttl ?? '30m', retention:body.prompt_cache_retention};
-      const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
+      const upstream = await upstreamFetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) }, body: JSON.stringify(body), signal: controller.signal, redirect: 'error' });
       if (!upstream.ok) {
         // Provider error payloads can echo prompts or credentials; expose only status.
         await upstream.body?.cancel().catch(() => {});

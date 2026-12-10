@@ -399,14 +399,16 @@ handle('agent-install', async engine => {
   if (result.status === 'failed') throw new Error('安装失败，请检查网络、Node.js 和本机目录权限。');
   return result;
 });
+const { saveProviderCredential } = require('./api/endpoint.cjs');
 handle('role-save', value => {
   if (value.avatarId && !avatars.get(value.avatarId)) throw new Error('The selected avatar no longer exists. Choose it again.');
   const slackToken = value.engine === slackChatEngine && value.slackToken ? slackUserToken(value.slackToken) : '';
+  const previous = value.id ? store.get('roles', value.id) : null;
   const role = store.saveRole(value);
   if (slackToken) vault.set(slackTokenKey(role.id), slackToken);
   if (role.engine !== slackChatEngine && vault.has(slackTokenKey(role.id))) vault.remove(slackTokenKey(role.id));
-  if (value.apiKey && ![geminiWebEngine,slackChatEngine,'custom-acp'].includes(role.engine)) vault.set('api:' + role.id, value.apiKey);
-  emit(); return role;
+  saveProviderCredential(vault, previous, role, value);
+  emit(); return { ...role, hasKey: vault.has('api:' + role.id) };
 });
 handle('role-enabled', (id, enabled) => {
   if (enabled === false && interactiveAgents.list().some(entry => entry.roleId === id && entry.state !== 'ended')) {

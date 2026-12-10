@@ -1,3 +1,4 @@
+const { providerUrl, localEndpoint, sameEndpoint, authHeaders } = require('./api/endpoint.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -198,12 +199,9 @@ class ModelCatalogs {
       provider: draft.provider,
       officialDeepSeek: draft.provider === 'deepseek' && [bases.deepseek, bases.deepseek + '/v1'].includes(base),
     };
-    if (draft.provider !== 'native') {
-      const url = new URL(base); if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Use an HTTPS provider URL without embedded credentials.');
-    }
-    const matchingEndpoint = saved?.provider === draft.provider && String(saved.baseUrl || '').trim() === String(draft.baseUrl || '').trim();
-    const key = draft.provider === 'native' ? '' : String(draft.apiKey || (matchingEndpoint ? this.vault.get('api:' + saved.id) || '' : '')).trim();
-    if (draft.provider !== 'native' && !key) throw new Error('Enter an API key to load models. The role does not need to be saved first.');
+    if (draft.provider !== 'native') providerUrl(base);
+    const key = draft.provider === 'native' || draft.clearApiKey ? '' : String(draft.apiKey || (sameEndpoint(saved, draft) ? this.vault.get('api:' + saved.id) || '' : '')).trim();
+    if (draft.provider !== 'native' && !key && !localEndpoint(base)) throw new Error('Enter an API key to load models. The role does not need to be saved first.');
     const proxy = this.network?.policy(draft);
     const connection=[location.type,location.host,location.port,location.username,location.keyPath];
     const loginScope = vendors.supportsRemote(draft.engine, location) ? require('./native-sessions.cjs').loginScope(draft, location) : '';
@@ -228,7 +226,7 @@ class ModelCatalogs {
         let entries;
         if (draft.provider !== 'native') {
           const request = this.network ? await this.network.fetchFor(draft) : this.fetch;
-          const response = await request(base + '/models', { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(20000), redirect: 'error' });
+          const response = await request(base + '/models', { headers: authHeaders(key), signal: AbortSignal.timeout(20000), redirect: 'error' });
           if (!response.ok) throw new Error('Model list request failed (HTTP ' + response.status + '). Check the key and provider URL.');
           const body = await response.text(); if (body.length > 2 * 1024 * 1024) throw new Error('Model catalog exceeded its size limit.');
           entries = JSON.parse(body).data;

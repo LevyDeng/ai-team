@@ -452,6 +452,32 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--local-provider-only')) {
+    const original = fixture.roles[0];
+    const baseUrl = 'http://127.0.0.1:11434/v1';
+    await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(role(${JSON.stringify(original.id)}));})()`);
+    const fill = `$('r-engine').value='codex';$('r-engine').dispatchEvent(new Event('change'));
+      $('r-provider').value='openai';$('r-provider').dispatchEvent(new Event('change'));
+      $('r-url').value=${JSON.stringify(baseUrl)};$('r-url').dispatchEvent(new Event('change'));
+      $('r-model').value='local-fixture';`;
+    await js(fill + `$('role-form').requestSubmit();`);
+    for(let i=0;i<50 && store.get('roles',original.id).baseUrl !== baseUrl;i++)await wait(20);
+    assert.equal(store.get('roles',original.id).baseUrl,baseUrl);
+    assert.equal(store.get('roles',original.id).model,'local-fixture');
+    const readKey = `(async()=>(await api.snapshot()).roles.find(role=>role.id===${JSON.stringify(original.id)}).hasKey)()`;
+    assert.equal(await js(readKey),false);
+    await js(`$('r-key').value='local-fixture-key';$('role-form').requestSubmit();`);
+    for(let i=0;i<50 && await js("$('r-clear-key-field').hidden");i++)await wait(20);
+    assert.equal(await js(readKey),true);
+    assert.equal(await js("$('r-clear-key-field').hidden"),false);
+    await js(`$('r-clear-key').click();$('role-form').requestSubmit();`);
+    for(let i=0;i<50 && await js(readKey);i++)await wait(20);
+    assert.equal(await js(readKey),false);
+    assert.deepEqual(errors, []);
+    console.log('Local provider role editor smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--role-clone-only')) {
     const original = fixture.roles[0];
     const memberIds = [...fixture.chat.roleIds];

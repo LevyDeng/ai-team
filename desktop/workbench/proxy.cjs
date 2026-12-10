@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { localEndpoint } = require('./api/endpoint.cjs');
 const keys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy'];
 function settings(value = {}) {
   const mode = value.mode || 'system';
@@ -16,7 +17,7 @@ function settings(value = {}) {
 function policy(location, role = {}) {
   const override = role.proxyMode || 'inherit';
   if (!['inherit', 'direct', 'proxy'].includes(override)) throw new Error('Choose a supported role proxy mode.');
-  if (override === 'direct') return { mode: 'direct', url: '' };
+  if ((role.provider && role.provider !== 'native' && localEndpoint(role.baseUrl)) || override === 'direct') return { mode: 'direct', url: '' };
   const result = settings(location.proxy);
   if (override === 'proxy' && result.mode === 'direct') throw new Error('Configure a system or custom proxy on this location first.');
   return result;
