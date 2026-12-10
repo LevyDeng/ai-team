@@ -9,11 +9,14 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const { runtimeId, stageRuntime } = require('./portable-runtime.cjs');
+
 const repository = 'LevyDeng/ai-team';
 const latestUrl = `https://api.github.com/repos/${repository}/releases/latest`;
 const releasesUrl = `https://github.com/${repository}/releases`;
 const releaseBase = releasesUrl + '/download/';
 const packageName = /^ai-team-(\d+\.\d+\.\d+)-win-x64\.zip$/;
+const appPackageName = /^ai-team-(\d+\.\d+\.\d+)-win-x64-app-([a-f0-9]{64})\.zip$/;
 const releaseTag = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const maxZipSize = 1024 ** 3;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -47,6 +50,20 @@ function latestPackage(release) {
     if (!latest || hasUpdate(latest.version, version)) latest = { version, url, name: asset.name, digest, size };
   }
   return latest;
+}
+
+function matchingApplicationPackage(release, full, id) {
+  if (!id || !full.digest || !full.size) return;
+  for (const asset of release.assets) {
+    if (asset?.state !== 'uploaded' || typeof asset.name !== 'string') continue;
+    const match = appPackageName.exec(asset.name);
+    if (!match || match[1] !== full.version || match[2] !== id) continue;
+    const url = releaseBase + release.tag_name + '/' + asset.name;
+    const digest = /^sha256:([a-f0-9]{64})$/.exec(asset.digest)?.[1];
+    const size = asset.size;
+    if (asset.browser_download_url === url && digest && Number.isSafeInteger(size) && size > 0 && size < full.size)
+      return { url, digest, size, id };
+  }
 }
 
 class AppReleaseUpdate {
@@ -89,8 +106,10 @@ class AppReleaseUpdate {
     const target = latestPackage(release);
     if (!target) return { status: 'no-package' };
     if (!hasUpdate(this.version, target.version)) return { status: 'current', version: target.version };
+    if (this.directory) target.application = matchingApplicationPackage(release, target, await runtimeId(this.directory));
     const alreadyStaged = this.prepared?.target;
-    this.available = alreadyStaged?.url === target.url && alreadyStaged.digest === target.digest && alreadyStaged.size === target.size ? alreadyStaged : target;
+    this.available = alreadyStaged?.url === target.url && alreadyStaged.digest === target.digest && alreadyStaged.size === target.size &&
+      JSON.stringify(alreadyStaged.application) === JSON.stringify(target.application) ? alreadyStaged : target;
     return { status: 'available', version: target.version, direct: Boolean(this.directory && target.digest && target.size) };
   }
 
@@ -119,21 +138,32 @@ class AppReleaseUpdate {
     if (this.prepared?.target === target) return;
     if (this.staging) return this.staging;
     this.downloadAbort = new AbortController();
-    this.staging = this.stage(target, this.downloadAbort.signal).finally(() => {
+    const signal = this.downloadAbort.signal;
+    const prepareTarget = async () => {
+      if (target.application) {
+        try { return await this.stage(target, signal, target.application); }
+        catch (error) {
+          signal.throwIfAborted();
+          console.warn('Could not use the application-only update; falling back to the full package.', error);
+        }
+      }
+      return this.stage(target, signal);
+    };
+    this.staging = prepareTarget().finally(() => {
       this.staging = undefined;
       this.downloadAbort = undefined;
     });
     return this.staging;
   }
 
-  async stage(target, signal) {
+  async stage(target, signal, application) {
     const base = path.join(this.directory, updateDirectory);
     const job = path.join(base, randomUUID());
     try {
       await files.mkdir(job, { recursive: true });
-      await this.fetchPackage(target, path.join(job, 'release.zip'), signal);
+      await this.fetchPackage(application || target, path.join(job, 'release.zip'), signal);
       await files.copyFile(path.join(__dirname, 'portable-update.ps1'), path.join(job, 'portable-update.ps1'));
-      await files.writeFile(path.join(job, 'job.json'), JSON.stringify({ version: target.version, parentPid: process.pid }));
+      await files.writeFile(path.join(job, 'job.json'), JSON.stringify({ version: target.version, parentPid: process.pid, applicationOnly: Boolean(application), sourceVersion: this.version }));
       await files.writeFile(path.join(job, 'Recover update.cmd'),
         '@echo off\r\n"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0portable-update.ps1" -Mode Recover\r\nif errorlevel 1 pause\r\n');
       signal.throwIfAborted();
@@ -145,6 +175,7 @@ class AppReleaseUpdate {
         signal.throwIfAborted();
         if (code !== 0) throw new Error(await files.readFile(path.join(job, 'worker.log'), 'utf8'));
       } finally { signal.removeEventListener('abort', stop); }
+      if (application) await stageRuntime(this.directory, path.join(job, 'ai-team-' + target.version + '-win-x64'), application.id, signal);
       if (this.prepared) await files.rm(this.prepared.job, { recursive: true, force: true });
       this.prepared = { job, target };
     } catch (error) {

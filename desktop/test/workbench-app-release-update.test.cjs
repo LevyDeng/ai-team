@@ -134,3 +134,105 @@ test('pending update claims only its own restarted app and records acceptance du
   await fs.writeFile(path.join(base, 'result.json'), JSON.stringify({ status: 'installed', id }));
   assert.equal(boot.accepted(), true);
 });
+
+const { execFileSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const { manifestPath, depsPath, writeRuntimeManifest, stageRuntime } = require('../workbench/portable-runtime.cjs');
+
+const specAsset = (tag, name, bytes) => ({
+  name, state: 'uploaded', browser_download_url: downloads + tag + '/' + name,
+  size: bytes.length, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+});
+async function put(root, relative, bytes) {
+  const name = path.join(root, relative);
+  await fs.mkdir(path.dirname(name), { recursive: true });
+  await fs.writeFile(name, bytes);
+}
+async function fixtureRuntime(directory) {
+  for (const [name, bytes] of Object.entries({
+    'ai-team.exe': randomBytes(32768),
+    'resources.pak': 'portable runtime',
+    'locales/en-US.pak': 'runtime locale',
+    [depsPath + '/node-pty/package.json']: '{"name":"node-pty"}',
+  })) await put(directory, name, bytes);
+  return writeRuntimeManifest(directory);
+}
+test('Runtime reuse checks actual bytes, copies only listed dependencies, and rejects a mismatched manifest', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-team-runtime-check-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const old = path.join(dir, 'old'), stage = path.join(dir, 'stage');
+  const id = await fixtureRuntime(old);
+  await put(old, depsPath + '/.package-lock.json', '{"version":"0.1.16"}');
+  assert.equal(await writeRuntimeManifest(old), id);
+  await put(old, depsPath + '/not-in-release.txt', 'do not copy');
+  await put(stage, manifestPath, await fs.readFile(path.join(old, manifestPath)));
+  await stageRuntime(old, stage, id);
+  assert.match(await fs.readFile(path.join(stage, depsPath, 'node-pty/package.json'), 'utf8'), /node-pty/);
+  await assert.rejects(fs.access(path.join(stage, depsPath, 'not-in-release.txt')));
+  await assert.rejects(stageRuntime(old, stage, '0'.repeat(64)), /does not match/);
+  const damagedStage = path.join(dir, 'damaged');
+  await put(damagedStage, manifestPath, await fs.readFile(path.join(old, manifestPath)));
+  await put(old, depsPath + '/node-pty/package.json', '{"name":"changed"}');
+  await assert.rejects(stageRuntime(old, damagedStage, id), /verification/);
+});
+
+test('Windows staging skips versions with a complete app-only snapshot and falls back for old or damaged runtimes', { skip: process.platform !== 'win32' }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai-team-skip-update-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const installed = path.join(dir, 'installed');
+  const id = await fixtureRuntime(installed);
+  const manifest = await fs.readFile(path.join(installed, manifestPath));
+  const version = '0.1.20', tag = 'v' + version, name = 'ai-team-' + version + '-win-x64';
+  const source = path.join(dir, 'build', name);
+  const app = 'resources/app/';
+  await put(source, manifestPath, manifest);
+  await put(source, app + 'package.json', JSON.stringify({ name: 'ai-team', main: 'desktop/workbench/main.cjs', version }));
+  await put(source, app + 'desktop/package.json', JSON.stringify({ name: 'ai-team', version }));
+  await put(source, app + 'desktop/workbench/main.cjs', 'new application');
+  await put(source, app + 'desktop/workbench/portable-update.ps1', '# updater');
+  const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+  async function zip(label) {
+    const zipFile = path.join(dir, label + '.zip');
+    execFileSync(tar, ['-a', '-cf', zipFile, '-C', path.dirname(source), name]);
+    return fs.readFile(zipFile);
+  }
+  const small = await zip('small');
+  for (const p of ['ai-team.exe', 'resources.pak', 'locales/en-US.pak', depsPath + '/node-pty/package.json'])
+    await put(source, p, await fs.readFile(path.join(installed, p)));
+  const full = await zip('full');
+  const fullAsset = specAsset(tag, name + '.zip', full);
+  const liteAsset = specAsset(tag, name + '-app-' + id + '.zip', small);
+  const calls = [];
+  const update = new AppReleaseUpdate({ directory: installed, version: '0.1.15', request: async url => {
+    if (url === apiUrl) return Response.json(release(tag, [fullAsset, liteAsset]));
+    calls.push(url);
+    if (url === fullAsset.browser_download_url) return new Response(full);
+    if (url === liteAsset.browser_download_url) return new Response(small);
+    assert.fail('Unexpected download');
+  } });
+  const save = async expected => {
+    assert.deepEqual(await update.check(), { status: 'available', version, direct: true });
+    await update.prepare();
+    const folder = path.join(update.prepared.job, name);
+    const paths = (await fs.readFile(path.join(update.prepared.job, 'paths.txt'), 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/);
+    assert.equal(paths.includes('ai-team.exe'), expected === 'full');
+    assert.ok(paths.includes('resources/app/desktop'));
+    assert.equal(await fs.readFile(path.join(folder, app, 'desktop/workbench/main.cjs'), 'utf8'), 'new application');
+    assert.match(await fs.readFile(path.join(folder, depsPath, 'node-pty/package.json'), 'utf8'), /node-pty/);
+    await update.close();
+    update.prepared = undefined;
+  };
+  await put(installed, app + '.runtime/workbench/workspace.sqlite', 'original user database');
+  await put(installed, app + '.env', 'original user config');
+  await save('small');
+  assert.deepEqual(calls.splice(0), [liteAsset.browser_download_url]);
+  const exe = path.join(installed, 'ai-team.exe');
+  await fs.writeFile(exe, 'bad runtime bytes');
+  await save('full');
+  assert.deepEqual(calls.splice(0), [liteAsset.browser_download_url, fullAsset.browser_download_url]);
+  await fs.unlink(path.join(installed, manifestPath));
+  await save('full');
+  assert.deepEqual(calls, [fullAsset.browser_download_url]);
+  assert.equal(await fs.readFile(path.join(installed, app + '.runtime/workbench/workspace.sqlite'), 'utf8'), 'original user database');
+  assert.equal(await fs.readFile(path.join(installed, app + '.env'), 'utf8'), 'original user config');
+});

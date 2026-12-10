@@ -23,6 +23,7 @@ $outerFiles = @('ai-team.exe', 'ai-team_wer.dll', 'chrome_100_percent.pak', 'chr
     'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll', 'ffmpeg.dll', 'icudtl.dat',
     'LICENSE', 'LICENSES.chromium.html', 'resources.pak', 'snapshot_blob.bin',
     'v8_context_snapshot.bin', 'version', 'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll')
+$applicationOnly = $config.applicationOnly -eq $true
 $applicationFolders = @('desktop', 'bin', 'docs', 'server', 'android')
 $applicationFiles = @('.env.example', 'package.json', 'README.md', 'ai-team.cmd', 'antigravity-login.cmd',
     'claude-desk.cmd', 'codebuddy-login.cmd', 'Create-DesktopShortcut.ps1', 'Env.ps1', 'Export-RelayDesk.ps1',
@@ -75,6 +76,10 @@ function Expand-Package {
             if (-not $paths.Add($name.TrimEnd('/'))) { throw 'Duplicate ZIP entry.' }
             $relative = $parts[1..($parts.Count - 1)]
             $owned = Get-ManagedPath $relative $directory
+            if ($applicationOnly -and ($relative[0] -ne 'resources' -or
+                ($relative.Count -ge 4 -and $relative[2] -eq 'desktop' -and $relative[3] -eq 'node_modules'))) {
+                throw 'Unexpected runtime file in an application-only update.'
+            }
             if ($owned) { [void]$managed.Add($owned) }
             $destination = [IO.Path]::Combine($job, ($parts -join [IO.Path]::DirectorySeparatorChar))
             if (-not [IO.Path]::GetFullPath($destination).StartsWith($staged + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -87,9 +92,11 @@ function Expand-Package {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination)
         }
     } finally { $archive.Dispose() }
-    foreach ($file in @('ai-team.exe', 'resources.pak', 'locales/en-US.pak', 'resources/app/package.json',
-        'resources/app/desktop/workbench/main.cjs', 'resources/app/desktop/workbench/portable-update.ps1',
-        'resources/app/desktop/package.json')) {
+    $required = @('resources/app/package.json', 'resources/app/desktop/workbench/main.cjs',
+        'resources/app/desktop/workbench/portable-update.ps1', 'resources/app/desktop/package.json')
+    if ($applicationOnly) { $required += 'resources/app/desktop/portable-runtime.json' }
+    else { $required += @('ai-team.exe', 'resources.pak', 'locales/en-US.pak') }
+    foreach ($file in $required) {
         if (-not [IO.File]::Exists((Join-Path $staged $file))) { throw "Incomplete portable package, missing $file." }
     }
     $shim = Get-Content -LiteralPath (Join-Path $staged 'resources/app/package.json') -Encoding UTF8 -Raw | ConvertFrom-Json
@@ -98,7 +105,7 @@ function Expand-Package {
         $app.version -ne $config.version -or $shim.version -ne $config.version) { throw 'Unexpected application version or entry point.' }
     # Promote the executable last and restore it last so it always points to a complete program.
     $managed | Where-Object { $_ -ne 'ai-team.exe' } | Sort-Object | Set-Content -LiteralPath (Join-Path $job 'paths.txt') -Encoding UTF8
-    Add-Content -LiteralPath (Join-Path $job 'paths.txt') -Value 'ai-team.exe' -Encoding UTF8
+    if (-not $applicationOnly) { Add-Content -LiteralPath (Join-Path $job 'paths.txt') -Value 'ai-team.exe' -Encoding UTF8 }
     Remove-Item -LiteralPath (Join-Path $job 'release.zip')
 }
 
@@ -250,6 +257,16 @@ try {
             Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $exitDeadline)
         if ($other) { throw 'Other instances of this portable app are still running.' }
+        if ($applicationOnly) {
+            $installedDesktop = Join-Path $root 'resources/app/desktop'
+            $installedPackage = Get-Content -LiteralPath (Join-Path $installedDesktop 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            $installedManifest = Join-Path $installedDesktop 'portable-runtime.json'
+            $stagedManifest = Join-Path $staged 'resources/app/desktop/portable-runtime.json'
+            if ($installedPackage.version -ne $config.sourceVersion -or
+                (Get-FileHash -LiteralPath $installedManifest).Hash -ne (Get-FileHash -LiteralPath $stagedManifest).Hash) {
+                throw 'The installed application changed after the small update was staged.'
+            }
+        }
         Backup-Database
         $plan = @(Get-Content -LiteralPath (Join-Path $job 'paths.txt') -Encoding UTF8 | ForEach-Object {
             # Get-Content adds provider properties to strings in Windows PowerShell.
