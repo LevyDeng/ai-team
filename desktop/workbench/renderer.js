@@ -1433,7 +1433,13 @@ async function send(summary = false, mode = 'queue') {
       if(current){const ids=new Set(files.map(file=>file.id));current.draftAttachments=(current.draftAttachments||[]).filter(file=>!ids.has(file.id));}
       if(chatId===c.id){
         renderScheduleSelection(current);
-        if($('input').value===draft){$('input').value='';if(current)current.draft='';mentions.close();quickSettings();}
+        if ($('input').value === draft) {
+          $('input').value = '';
+          if (current) current.draft = '';
+          mentions.close();
+          setInputExpanded(false);
+          quickSettings();
+        }
       }
     }
   }
@@ -4279,7 +4285,14 @@ $('quick-model').onchange = () => action(async () => {
 $('quick-effort').onchange = () => action(saveQuick);
 $('reply-flow').onchange = () => action(async () => { await api['chat-flow'](chatId, $('reply-flow').value !== 'independent'); renderSpeakingOrder(); });
 $('group-order').onclick = openGroupOrder;
-$('expand-input').onclick = () => { $('composer').classList.toggle('expanded'); $('expand-input').textContent = $('composer').classList.contains('expanded') ? '收起' : '展开'; };
+function setInputExpanded(expanded) {
+  $('composer').classList.toggle('expanded', expanded);
+  const button = $('expand-input');
+  button.textContent = expanded ? '收起' : '展开';
+  button.title = expanded ? '收起输入' : '展开输入';
+  button.setAttribute('aria-expanded', String(expanded));
+}
+$('expand-input').onclick = () => setInputExpanded(!$('composer').classList.contains('expanded'));
 $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () => action(pasteImage); api.onFiles(paths=>{action(()=>insertPaths(paths));},dragging=>$('composer').classList.toggle('file-drag-over',dragging&&page==='projects'&&Boolean(chat())));
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = () => action(() => openTools(toolMode));

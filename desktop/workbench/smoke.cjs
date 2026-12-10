@@ -88,6 +88,24 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--composer-collapse-only')) {
+    services.agents.run = async (id, role) => {
+      const message = store.message(id, { kind:'assistant', roleId:role.id, roleName:role.name, text:'Fixture reply', status:'complete' });
+      services.agents.emit({chatId:id,message});
+      return message;
+    };
+    const inspect = () => js("[$('composer').classList.contains('expanded'), $('expand-input').getAttribute('aria-expanded'), $('input').value]");
+    await js("$('expand-input').click(); $('input').value='Fixture message'; $('rounds').value=51; $('send').onclick()");
+    assert.deepEqual(await inspect(), [true, 'true', 'Fixture message']);
+    assert(!fixture.chat.messages.some(message => message.text === 'Fixture message'));
+    await js("$('rounds').value=1; $('send').onclick()");
+    assert.deepEqual(await inspect(), [false, 'false', '']);
+    assert(fixture.chat.messages.some(message => message.text === 'Fixture message'));
+    assert.deepEqual(errors, []);
+    console.log('Composer collapse after send smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--tools-state-only')) {
     const panel = () => js("[$('tools-panel').hidden, $('tools-rail').hidden, $('tools-title').textContent, document.body.classList.contains('tools-wide')]");
     async function reload() {
