@@ -200,8 +200,8 @@ test('Windows staging skips versions with a complete app-only snapshot and falls
   for (const p of ['ai-team.exe', 'resources.pak', 'locales/en-US.pak', depsPath + '/node-pty/package.json'])
     await put(source, p, await fs.readFile(path.join(installed, p)));
   const full = await zip('full');
-  const fullAsset = specAsset(tag, name + '.zip', full);
-  const liteAsset = specAsset(tag, name + '-app-' + id + '.zip', small);
+  const fullAsset = specAsset(tag, 'ai-team-' + version + '-full.zip', full);
+  const liteAsset = specAsset(tag, 'ai-team-' + version + '-update-' + id + '.zip', small);
   const calls = [];
   const update = new AppReleaseUpdate({ directory: installed, version: '0.1.15', request: async url => {
     if (url === apiUrl) return Response.json(release(tag, [fullAsset, liteAsset]));
@@ -235,4 +235,27 @@ test('Windows staging skips versions with a complete app-only snapshot and falls
   assert.deepEqual(calls, [fullAsset.browser_download_url]);
   assert.equal(await fs.readFile(path.join(installed, app + '.runtime/workbench/workspace.sqlite'), 'utf8'), 'original user database');
   assert.equal(await fs.readFile(path.join(installed, app + '.env'), 'utf8'), 'original user config');
+});
+
+test('The updater prefers the full asset with the new name and still recognizes the legacy alias', async () => {
+  const opened = [];
+  const tag = 'v0.1.20', version = '0.1.20';
+  const legacy = asset(tag, version);
+  const full = specAsset(tag, 'ai-team-0.1.20-full.zip', Buffer.from('verified'));
+  const mac = specAsset(tag, 'ai-team-0.1.99-macos-arm64-full.zip', Buffer.from('another platform'));
+  let assets = [legacy, mac, full];
+  const update = new AppReleaseUpdate({
+    version: '0.1.15',
+    request: async () => Response.json(release(tag, assets)),
+    open: async url => opened.push(url),
+  });
+  assert.equal((await update.check()).version, version);
+  await update.download();
+  assets = [full, legacy];
+  await update.check();
+  await update.download();
+  assets = [legacy];
+  await update.check();
+  await update.download();
+  assert.deepEqual(opened, [full.browser_download_url, full.browser_download_url, legacy.browser_download_url]);
 });

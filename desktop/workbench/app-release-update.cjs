@@ -15,8 +15,8 @@ const repository = 'LevyDeng/ai-team';
 const latestUrl = `https://api.github.com/repos/${repository}/releases/latest`;
 const releasesUrl = `https://github.com/${repository}/releases`;
 const releaseBase = releasesUrl + '/download/';
-const packageName = /^ai-team-(\d+\.\d+\.\d+)-win-x64\.zip$/;
-const appPackageName = /^ai-team-(\d+\.\d+\.\d+)-win-x64-app-([a-f0-9]{64})\.zip$/;
+const packageName = /^ai-team-(\d+\.\d+\.\d+)-(full|win-x64)\.zip$/;
+const appPackageName = /^ai-team-(\d+\.\d+\.\d+)-(?:update|win-x64-app)-([a-f0-9]{64})\.zip$/;
 const releaseTag = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const maxZipSize = 1024 ** 3;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -41,13 +41,18 @@ function latestPackage(release) {
   let latest;
   for (const asset of release.assets) {
     if (asset?.state !== 'uploaded' || typeof asset.name !== 'string') continue;
-    const version = packageName.exec(asset.name)?.[1];
+    const match = packageName.exec(asset.name);
+    const version = match?.[1];
     if (!version || !stableVersion.test(version)) continue;
     const url = releaseBase + release.tag_name + '/' + asset.name;
     if (asset.browser_download_url !== url) continue;
     const digest = /^sha256:([a-f0-9]{64})$/.exec(asset.digest)?.[1];
     const size = Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= maxZipSize ? asset.size : undefined;
-    if (!latest || hasUpdate(latest.version, version)) latest = { version, url, name: asset.name, digest, size };
+    const canonical = match[2] === 'full';
+    const sameVersionBetter = latest?.version === version &&
+      (Boolean(digest && size) !== Boolean(latest.digest && latest.size)
+        ? Boolean(digest && size) : canonical && !latest.name.endsWith('-full.zip'));
+    if (!latest || hasUpdate(latest.version, version) || sameVersionBetter) latest = { version, url, name: asset.name, digest, size };
   }
   return latest;
 }
