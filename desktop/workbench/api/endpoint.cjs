@@ -2,9 +2,8 @@ const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 function providerUrl(value) {
   const url = new URL(value);
-  if (url.username || url.password || url.search || url.hash ||
-      (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback.has(url.hostname)))) {
-    throw new Error('Use an HTTPS API base URL, or HTTP on localhost.');
+  if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('Use an HTTP or HTTPS API base URL without embedded credentials, query, or fragment.');
   }
   return url;
 }

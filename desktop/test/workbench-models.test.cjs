@@ -54,9 +54,9 @@ test('Changing an SSH endpoint does not reuse the previous server catalog',async
 test('Changing provider never silently reuses another provider key and invalid URLs are rejected', async t => {
   const { manager, role } = fixture(t, { fetch: async () => { throw new Error('Should not fetch.'); } });
   await assert.rejects(manager.request({ ...role, provider: 'openai' }), /API key/);
-  await assert.rejects(manager.request({ ...role, baseUrl: 'http://example.invalid' }), /HTTPS/);
+  await assert.rejects(manager.request({ ...role, baseUrl: 'file:///tmp/model' }), /HTTP or HTTPS/);
 });
-test('Editing the API endpoint requires a draft key before requesting its catalog', async t => {
+test('Editing the API endpoint never sends the previously saved key', async t => {
   const calls = [];
   const { manager, role } = fixture(t, { fetch: async (url, options) => {
     calls.push([url, options.headers.Authorization]);
@@ -64,10 +64,11 @@ test('Editing the API endpoint requires a draft key before requesting its catalo
   } });
   await manager.request(role);
   const edited = { ...role, baseUrl: 'https://catalog.example.invalid/v1' };
-  await assert.rejects(manager.request(edited), /Enter an API key/);
+  await manager.request(edited);
   await manager.request({ ...edited, apiKey: 'replacement-fixture-key' });
   assert.deepEqual(calls, [
     ['https://api.deepseek.com/models', 'Bearer saved-fixture-key'],
+    ['https://catalog.example.invalid/v1/models', undefined],
     ['https://catalog.example.invalid/v1/models', 'Bearer replacement-fixture-key'],
   ]);
 });

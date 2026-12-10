@@ -10,10 +10,10 @@ const { providerUrl, saveProviderCredential } = require('../workbench/api/endpoi
 const { policy } = require('../workbench/proxy.cjs');
 const { createRuntimeDirectory } = require('./fixtures/runtime-directory.cjs');
 
-test('Only loopback endpoints can use HTTP; cloud endpoints retain HTTPS', () => {
-  for (const url of ['http://localhost:1234/v1', 'http://127.0.0.1:11434/v1', 'http://[::1]:8000/v1', 'https://example.invalid/v1'])
+test('Model endpoints accept HTTP and HTTPS without embedded secrets', () => {
+  for (const url of ['http://localhost:1234/v1', 'http://127.0.0.1:11434/v1', 'http://[::1]:8000/v1', 'http://192.168.1.2/v1', 'http://example.invalid/v1', 'https://example.invalid/v1'])
     assert.doesNotThrow(() => providerUrl(url));
-  for (const url of ['http://example.invalid/v1', 'http://192.168.1.2/v1', 'http://localhost.example.invalid', 'http://key@localhost/v1', 'http://localhost/v1?key=secret', 'http://localhost/v1#secret', 'file:///tmp/model'])
+  for (const url of ['http://key@localhost/v1', 'http://localhost/v1?key=secret', 'http://localhost/v1#secret', 'file:///tmp/model'])
     assert.throws(() => providerUrl(url), /HTTPS/);
   assert.deepEqual(policy({ proxy: { mode: 'system' } }, { provider: 'openai', baseUrl: 'http://127.0.0.1:1234/v1' }), { mode: 'direct', url: '' });
 });
@@ -79,4 +79,35 @@ test('Keyless loopback roles save, discover models and stream through both Codex
   const cloud = store.saveRole({ ...store.state.roles[0], provider:'openai', baseUrl:'', model:'fixture' });
   await assert.rejects(catalogs.request(cloud), /API key/);
   await assert.rejects(agents.prepareLocal(cloud, directory, { directories: [] }), /API key/);
+});
+
+test('A remote custom HTTP address can discover and stream without an API key', async t => {
+  const directory = createRuntimeDirectory('remote-provider-url-test-');
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const store = new Store(directory, directory);
+  const vault = { get: () => '' };
+  const baseUrl = 'http://192.0.2.10:11434/v1';
+  const calls = [];
+  const upstream = async (url, init) => {
+    calls.push(url);
+    assert.equal(init.headers.Authorization, undefined);
+    assert.equal(init.redirect, 'error');
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: 'remote-fixture' }] });
+    return new Response('event: response.completed\ndata: {"type":"response.completed","response":{}}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const role = store.saveRole({ ...store.state.roles[0], provider: 'openai', baseUrl, model: 'remote-fixture', executable: process.execPath });
+  assert.equal(role.baseUrl, baseUrl);
+  const catalogs = new ModelCatalogs({ directory, store, vault, fetch: upstream });
+  assert.equal((await catalogs.request(role)).models[0].id, 'remote-fixture');
+  const agents = new Agents(store, vault, {}, () => {}, { fetch: upstream });
+  const { bridge } = await agents.prepareLocal(role, directory, { directories: [] });
+  t.after(() => bridge.close());
+  const result = await fetch(bridge.url + '/responses', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + bridge.token },
+    body: JSON.stringify({ model: role.model, input: 'Reply.', stream: true }),
+  });
+  assert.equal(result.status, 200);
+  assert.match(await result.text(), /response.completed/);
+  assert.deepEqual(calls, [baseUrl + '/models', baseUrl + '/responses']);
 });

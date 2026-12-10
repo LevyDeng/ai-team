@@ -6,7 +6,6 @@ const { spawn, execFile } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const { shellQuote } = require('../config.cjs');
 const { startBridge } = require('./api/bridge.cjs');
-const { localEndpoint } = require('./api/endpoint.cjs');
 const { createTools } = require('./mcp-tools.cjs');
 const {createWorkflowEditTools,instruction:workflowEditInstruction} = require('./workflow-edit-tools.cjs');
 const { historyFor } = require('./conversations.cjs');
@@ -228,7 +227,7 @@ class Agents {
       }
       settings.promptCacheTtl = role.promptCacheTtl;
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
-      const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key && !localEndpoint(settings.baseUrl)) throw new Error('Save an API key for this role first.');
+      const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key && !role.baseUrl) throw new Error('Save an API key for this role first.');
       if(nativeSession)fs.mkdirSync(nativeSession.runtime,{recursive:true});
       bridge = await this.createBridge({ settings, apiKey: key, onUsage, cacheFile: path.join(nativeSession?.runtime||runHome, 'bridge-cache.json'), ...(this.network ? { upstreamFetch: await this.network.fetchFor(role) } : {}) });
       // API sessions retain their own runtime state across jobs.

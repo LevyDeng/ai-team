@@ -1,4 +1,4 @@
-const { providerUrl, localEndpoint, sameEndpoint, authHeaders } = require('./api/endpoint.cjs');
+const { providerUrl, sameEndpoint, authHeaders } = require('./api/endpoint.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -201,7 +201,7 @@ class ModelCatalogs {
     };
     if (draft.provider !== 'native') providerUrl(base);
     const key = draft.provider === 'native' || draft.clearApiKey ? '' : String(draft.apiKey || (sameEndpoint(saved, draft) ? this.vault.get('api:' + saved.id) || '' : '')).trim();
-    if (draft.provider !== 'native' && !key && !localEndpoint(base)) throw new Error('Enter an API key to load models. The role does not need to be saved first.');
+    if (draft.provider !== 'native' && !key && !String(draft.baseUrl || '').trim()) throw new Error('Enter an API key to load models. The role does not need to be saved first.');
     const proxy = this.network?.policy(draft);
     const connection=[location.type,location.host,location.port,location.username,location.keyPath];
     const loginScope = vendors.supportsRemote(draft.engine, location) ? require('./native-sessions.cjs').loginScope(draft, location) : '';

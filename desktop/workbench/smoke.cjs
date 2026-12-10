@@ -454,7 +454,7 @@ async function run(window,store,app,directory,services) {
   }
   if (process.argv.includes('--local-provider-only')) {
     const original = fixture.roles[0];
-    const baseUrl = 'http://127.0.0.1:11434/v1';
+    const baseUrl = 'http://192.0.2.10:11434/v1';
     await js(`(async()=>{state=await api.snapshot();showPage('roles');editRole(role(${JSON.stringify(original.id)}));})()`);
     const fill = `$('r-engine').value='codex';$('r-engine').dispatchEvent(new Event('change'));
       $('r-provider').value='openai';$('r-provider').dispatchEvent(new Event('change'));
