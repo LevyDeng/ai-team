@@ -14,30 +14,44 @@ function safePath(relative) {
   return relative.startsWith(depsPath + '/') || relative.startsWith('locales/') || /^[\w.-]+$/.test(relative) && relative !== manifestPath;
 }
 
-async function hashFile(file, signal) {
+async function hashFile(file, size, signal) {
+  if (size <= 1024 * 1024) return hashBytes(await files.readFile(file, { signal }));
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
   return hash.digest('hex');
 }
 
+// Bound disk work and wait for in-flight tasks before a failed stage is cleaned up.
+async function batchEach(items, work) {
+  for (let i = 0; i < items.length; i += 16) {
+    const results = await Promise.allSettled(items.slice(i, i + 16).map(work));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+  }
+}
+
 // Hash the installed bytes, not just the Electron version or npm lockfile.
 async function writeRuntimeManifest(root) {
-  const entries = [];
-  async function record(relative) {
+  const entries = [], inputs = [];
+  async function record(relative, entry) {
     // npm's cache includes the application version and is not needed at runtime.
     if (relative === depsPath + '/.package-lock.json') return;
     const file = path.join(root, relative);
-    const stat = await files.lstat(file);
-    if (stat.isDirectory()) {
-      for (const name of await files.readdir(file)) await record(relative + '/' + name);
+    const kind = entry || await files.lstat(file);
+    if (kind.isDirectory()) {
+      for (const child of await files.readdir(file, { withFileTypes: true })) await record(relative + '/' + child.name, child);
     } else {
-      if (!stat.isFile() || !safePath(relative)) throw new Error('Unexpected portable runtime path: ' + relative);
-      entries.push([relative, await hashFile(file)]);
+      if (!kind.isFile() || !safePath(relative)) throw new Error('Unexpected portable runtime path: ' + relative);
+      inputs.push(relative);
     }
   }
   for (const entry of await files.readdir(root, { withFileTypes: true })) if (entry.isFile()) await record(entry.name);
   await record('locales');
   await record(depsPath);
+  await batchEach(inputs, async relative => {
+    const file = path.join(root, relative);
+    entries.push([relative, await hashFile(file, (await files.lstat(file)).size)]);
+  });
   entries.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   const bytes = Buffer.from(JSON.stringify({ format: 1, entries }));
   await files.writeFile(path.join(root, manifestPath), bytes);
@@ -62,8 +76,8 @@ async function stageRuntime(root, staged, id, signal) {
   const { format, entries } = JSON.parse(bytes);
   if (format !== 1 || !Array.isArray(entries) || entries.length > 100000) throw new Error('Invalid portable runtime manifest.');
   const seen = new Set();
-  const dirs = new Set();
-  for (const entry of entries) {
+  const dirs = new Map();
+  await batchEach(entries, async entry => {
     signal?.throwIfAborted();
     if (!Array.isArray(entry) || entry.length !== 2) throw new Error('Invalid portable runtime entry.');
     const [relative, expected] = entry;
@@ -72,20 +86,20 @@ async function stageRuntime(root, staged, id, signal) {
     const parts = relative.split('/');
     for (let n = 1; n < parts.length; n++) {
       const dir = path.join(root, ...parts.slice(0, n));
-      if (dirs.has(dir)) continue;
-      if (!(await files.lstat(dir)).isDirectory()) throw new Error('Invalid installed runtime path.');
-      dirs.add(dir);
+      if (!dirs.has(dir)) dirs.set(dir, files.lstat(dir));
+      if (!(await dirs.get(dir)).isDirectory()) throw new Error('Invalid installed runtime path.');
     }
     const source = path.join(root, relative);
-    if (!(await files.lstat(source)).isFile()) throw new Error('Invalid installed runtime file.');
+    const stat = await files.lstat(source);
+    if (!stat.isFile()) throw new Error('Invalid installed runtime file.');
     let checked = source;
     if (relative.startsWith(depsPath + '/')) {
       checked = path.join(staged, relative);
       await files.mkdir(path.dirname(checked), { recursive: true });
       await files.copyFile(source, checked, fs.constants.COPYFILE_EXCL);
     }
-    if (await hashFile(checked, signal) !== expected) throw new Error('Installed runtime failed verification.');
-  }
+    if (await hashFile(checked, stat.size, signal) !== expected) throw new Error('Installed runtime failed verification.');
+  });
   if (!seen.has('ai-team.exe') || !seen.has('resources.pak') || !seen.has('locales/en-us.pak') ||
       !seen.has(depsPath + '/node-pty/package.json')) throw new Error('Incomplete portable runtime manifest.');
 }
