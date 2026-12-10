@@ -88,6 +88,34 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--tools-state-only')) {
+    const panel = () => js("[$('tools-panel').hidden, $('tools-rail').hidden, $('tools-title').textContent, document.body.classList.contains('tools-wide')]");
+    async function reload() {
+      const loaded = new Promise(resolve => window.webContents.once('did-finish-load', resolve));
+      window.webContents.reload();
+      await loaded;
+      for (let i = 0; i < 50 && !await js("Boolean(document.querySelector('[data-chat]'))"); i++) await wait(30);
+    }
+    assert.deepEqual((await panel()).slice(0, 2), [true, false]);
+    await js("$('tool-files').click(); $('tools-close').click(); $('toggle-tools').click()");
+    assert.deepEqual(await panel(), [false, true, '项目文件', false]);
+    await js("showPage('settings')");
+    assert.deepEqual((await panel()).slice(0, 2), [true, true]);
+    await js("showPage('projects')");
+    assert.deepEqual(await panel(), [false, true, '项目文件', false]);
+    await js("$('tools-wide').click()");
+    await reload();
+    assert.deepEqual(await panel(), [false, true, '项目文件', true]);
+    await js("$('tools-wide').click(); $('tools-close').click(); $('tool-activity').click(); $('tools-close').click()");
+    await reload();
+    assert.deepEqual((await panel()).slice(0, 2), [true, false]);
+    await js("$('toggle-tools').click()");
+    assert.deepEqual(await panel(), [false, true, '对话任务输出', false]);
+    assert.deepEqual(errors, []);
+    console.log('Tools sidebar state smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--tools-resize-only')) {
     const panelWidth = () => js("Math.round($('tools-panel').getBoundingClientRect().width)");
     await js("openTools('files')");

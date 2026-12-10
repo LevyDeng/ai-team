@@ -369,12 +369,14 @@ function showPage(next) {
   refreshPriorityView = undefined;
   if (page === 'settings') settingsSection = 'general';
   document.body.classList.toggle('editor-mode', page !== 'projects');
-  if (page !== 'projects') document.body.classList.remove('tools-wide');
   document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $('chat-view').hidden = page !== 'projects'; $('editor-view').hidden = page === 'projects'; $('tools-rail').hidden = page !== 'projects';
-  if (page !== 'projects') $('tools-panel').hidden = true;
+  if (page !== 'projects') hideToolsPanel();
   renderSidebar();
-  if (page === 'projects') activateChat();
+  if (page === 'projects') {
+    activateChat();
+    restoreToolsPanel();
+  }
   else if (page === 'roles') editRole(role(roleId) || state.roles[0]);
   else if(page==='skills')action(()=>editSkill(state.skills?.some(skill=>skill.id===skillId)?skillId:state.skills?.[0]?.id));
   else if (page === 'locations') editLocation(locationOf(locationId) || state.locations[0]);
@@ -3252,8 +3254,8 @@ function openWorkflowRecords(c,run) {
   closeWorkflowRecords();
   const toolsPanel=$('tools-panel');
   if (!toolsPanel.hidden) {
-    if (getComputedStyle(toolsPanel).position==='fixed') $('tools-close').click();
-    else if (document.body.classList.contains('tools-wide')) $('tools-wide').click();
+    if (getComputedStyle(toolsPanel).position==='fixed') hideToolsPanel();
+    else if (document.body.classList.contains('tools-wide')) setToolsWide(false);
   }
   const root=document.createElement('section');
   root.id='workflow-records';
@@ -3901,12 +3903,48 @@ function renderGroupWorkflows() {
   };
 }
 
-async function openTools(mode, directoryIndex) {
+const toolPanelStorageKey = 'ai-team.tools-panel-state';
+let toolPanelExpanded = false, toolPanelWide = false;
+function loadToolsPanelState() {
+  if (api.isMobileWeb) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(toolPanelStorageKey));
+    if (['terminal', 'files', 'activity', 'workflow'].includes(saved?.mode)) toolMode = saved.mode;
+    toolPanelExpanded = saved?.expanded === true;
+    toolPanelWide = saved?.wide === true;
+  } catch {}
+}
+function saveToolsPanelState() {
+  if (api.isMobileWeb) return;
+  try {
+    localStorage.setItem(toolPanelStorageKey, JSON.stringify({ mode: toolMode, expanded: toolPanelExpanded, wide: toolPanelWide }));
+  } catch {}
+}
+function setToolsWide(wide) {
+  document.body.classList.toggle('tools-wide', wide);
+  $('tools-wide').textContent = wide ? '还原' : '展开';
+}
+function hideToolsPanel() {
+  $('tools-panel').hidden = true;
+  $('tools-rail').hidden = page !== 'projects';
+  setToolsWide(false);
+}
+function restoreToolsPanel() {
+  if (api.isMobileWeb) return;
+  if (toolPanelExpanded && project()) {
+    if ($('tools-panel').hidden) action(() => openTools(toolMode, undefined, { restoring: true }));
+  } else hideToolsPanel();
+}
+async function openTools(mode, directoryIndex, { restoring = false } = {}) {
   if (!project()) return;
   exitMobileReading?.();
+  const wasHidden = $('tools-panel').hidden;
   toolMode = mode;
+  toolPanelExpanded = true;
+  if (!restoring) saveToolsPanelState();
   $('tools-panel').hidden = false;
   $('tools-rail').hidden = true;
+  if (wasHidden && !api.isMobileWeb) setToolsWide(toolPanelWide);
   $('terminal-tools').hidden = mode !== 'terminal';
   $('file-tools').hidden = mode !== 'files';
   $('activity-tools').hidden = mode !== 'activity';
@@ -3927,7 +3965,7 @@ async function openTools(mode, directoryIndex) {
     renderActivity();
   } else {
     await refreshTerminals();
-    if (!terminals.some(t => t.projectId === projectId)) toast('点击加号打开此项目的共享终端');
+    if (!restoring && !terminals.some(t => t.projectId === projectId)) toast('点击加号打开此项目的共享终端');
     fitTerminal();
   }
 }
@@ -4209,7 +4247,8 @@ $('group-order').onclick = openGroupOrder;
 $('expand-input').onclick = () => { $('composer').classList.toggle('expanded'); $('expand-input').textContent = $('composer').classList.contains('expanded') ? '收起' : '展开'; };
 $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () => action(pasteImage); api.onFiles(paths=>{action(()=>insertPaths(paths));},dragging=>$('composer').classList.toggle('file-drag-over',dragging&&page==='projects'&&Boolean(chat())));
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
-$('toggle-tools').onclick = $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
+$('toggle-tools').onclick = () => action(() => openTools(toolMode));
+$('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
 $('tools-panel').append($('workflow-tools'));
 if (api.isMobileWeb) installMobileReading($('chat-view'), $('messages'));
 else installToolsPanelResize();
@@ -4338,10 +4377,15 @@ $('agent-terminal-end').onclick=()=>action(async()=>{const t=selectedAgentTermin
 $('activity-run').onchange = e => { activityRunId = e.target.value; activityFollow = activityRunId === activityRuns?.list.findLast(m => m.roleId === activityRoleId)?.id; renderActivity(); };
 let activitySelection='';$('activity-copy').onpointerdown=()=>{const view=activityMode==='interactive'?agentTerminalViews.get(selectedAgentTerminal()?.id):activityView;activitySelection=view?.term.getSelection()||'';};
 $('activity-copy').onclick = () => action(async () => {const view=activityMode==='interactive'?agentTerminalViews.get(selectedAgentTerminal()?.id):activityView;await api.copy(activitySelection || view?.term.getSelection() || (view?window.relayTerminalUI.text(view.term):'') || '');activitySelection=''; toast('已复制任务输出'); });
-$('tools-close').onclick = () => { $('tools-panel').hidden = true; $('tools-rail').hidden = false; document.body.classList.remove('tools-wide'); $('tools-wide').textContent = '展开'; };
+$('tools-close').onclick = () => {
+  toolPanelExpanded = false;
+  saveToolsPanelState();
+  hideToolsPanel();
+};
 $('tools-wide').onclick = () => {
-  document.body.classList.toggle('tools-wide');
-  $('tools-wide').textContent = document.body.classList.contains('tools-wide') ? '还原' : '展开';
+  toolPanelWide = !document.body.classList.contains('tools-wide');
+  saveToolsPanelState();
+  setToolsWide(toolPanelWide);
   if (toolMode==='workflow'&&!$('group-workflow-board').hidden&&groupWorkflowEditor) {
     requestAnimationFrame(()=>groupWorkflowEditor?.read.fit());
   } else fitTerminal();
@@ -4448,5 +4492,7 @@ action(async () => {
   chatId = chats()[0]?.id;
   renderSidebar();
   activateChat();
+  loadToolsPanelState();
+  restoreToolsPanel();
   await api['app-update-ready']();
 });
