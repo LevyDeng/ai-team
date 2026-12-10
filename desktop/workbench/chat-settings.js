@@ -12,6 +12,12 @@
       ? 'run' : embedded ? 'chat' : 'step');
     return mode === 'chat' && !embedded ? 'step' : mode;
   }
+  function supportsNativeFingerprint(engine, location) {
+    if (!location) return false;
+    if (location.type === 'local') return ['codex', 'claude', 'antigravity', 'kimi', 'cursor', 'codebuddy'].includes(engine);
+    return location.os === 'linux' && (['codex', 'claude'].includes(engine) ||
+      engine === 'antigravity' && location.type === 'ssh' && location.control === 'ssh');
+  }
   const supportsCodexSpeed = role => role.engine === 'codex' && ['native', 'openai'].includes(role.provider || 'native');
   const officialOpenAi = role => role.engine === 'codex' && role.provider === 'openai' &&
     (!role.baseUrl || /^https:\/\/api\.openai\.com\/v1\/*$/i.test(role.baseUrl.trim()));
@@ -88,7 +94,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsNativeFingerprint, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

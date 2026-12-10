@@ -1,6 +1,6 @@
 const { shellQuote } = require('../config.cjs');
 const { stripVTControlCharacters } = require('node:util');
-const { AcpClient } = require('./acp-client.cjs');
+const { AcpClient, fingerprintAcpFlags } = require('./acp-client.cjs');
 const { environment } = require('./proxy.cjs');
 const { openRemoteCommand, waitForRemoteExit, waitForRemotePreparation } = require('./remote-exit.cjs');
 const { args, supportsRemote } = require('./vendor-agents.cjs');
@@ -97,7 +97,7 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
   signal.addEventListener('abort', abort, { once: true });
   try {
     stream.write(JSON.stringify({ acp: true, engine: 'antigravity', cwd, jobId, proxy,
-      nativeCompactTokens: role.moderatorTask ? 0 : nativeCompactionTokens(role), command: [remote.executable, ...args(role)] }) + '\n');
+      nativeCompactTokens: role.moderatorTask ? 0 : nativeCompactionTokens(role), command: [remote.executable, ...args(role), ...fingerprintAcpFlags(role)] }) + '\n');
     if (signal.aborted) cancel();
   } catch (error) {
     signal.removeEventListener('abort', abort);

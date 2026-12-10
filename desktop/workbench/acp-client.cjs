@@ -98,11 +98,20 @@ class AcpClient {
       }
     }
   }
+  stopFingerprint() {
+    const error = new Error('检测探针请求调用工具，已中止本次取样。');
+    error.code = 'FINGERPRINT_TOOL';
+    this.state.error = error.message;
+    try { if (this.sessionId) this.send({ method:'session/cancel', params:{sessionId:this.sessionId} }); } catch {}
+    this.close(error);
+  }
   notification(message) {
+    if (this.role.modelFingerprint && this.closed) return;
     if(['cursor/ask_question','cursor/create_plan'].includes(message.method)&&message.id!==undefined){this.send({id:message.id,result:{outcome:{outcome:'cancelled'}}});this.state.note='The agent requested an interactive question or plan approval. Reply in chat with your decision; this request was not auto-approved.';this.update();return;}
     if(message.method==='session/request_permission' && message.id!==undefined){
-      const selected=this.role.permission==='danger-full-access'?(message.params?.options || []).find(option=>option.kind==='allow_once'):null;
+      const selected=!this.role.modelFingerprint&&this.role.permission==='danger-full-access'?(message.params?.options || []).find(option=>option.kind==='allow_once'):null;
       this.send({id:message.id,result:{outcome:selected?{outcome:'selected',optionId:selected.optionId}:{outcome:'cancelled'}}});
+      if (this.role.modelFingerprint) { this.stopFingerprint(); return; }
       if (!selected) {
         const note = this.role.engine === 'custom-acp'
           ? 'Agent 请求了额外的工具权限，AI 小队未批准。请检查角色权限或 Agent 自身的设置。'
@@ -126,6 +135,7 @@ class AcpClient {
       if(kind==='agent_message_chunk' && item.content?.type==='text'){this.state.text+=item.content.text || '';terminal(this.state,item.content.text || '');}
       else if(kind==='agent_thought_chunk' && item.content?.type==='text'){this.state.thinking=((this.state.thinking || '')+(item.content.text || '')).slice(-65536);}
       else if(kind==='tool_call' || kind==='tool_call_update'){
+        if (this.role.modelFingerprint) { this.stopFingerprint(); return; }
         if(!message.params.sessionId || message.params.sessionId===this.sessionId)this.trackBackgroundCommand(item);
         this.state.activities ||= [];let tool=this.state.activities.find(tool=>tool.id===item.toolCallId);
         if(!tool){tool={id:item.toolCallId,title:item.title || item.kind || 'Tool',status:'running'};this.state.activities.push(tool);}
@@ -263,7 +273,7 @@ class AcpClient {
         if (option.currentValue !== choice.value) await select(option, choice.value);
       } else if (mode) {
         if (session.modes.currentModeId !== mode.id) await this.call('session/set_mode', { sessionId: this.sessionId, modeId: mode.id });
-      } else {
+      } else if (!(strict && this.role.modelFingerprint)) {
         throw new Error(custom ? '此 ACP Agent 未提供只读模式。请选择标准权限，或使用支持只读模式的 Agent。' : 'Antigravity cannot enforce a read-only ACP mode here. Select standard agent permissions or use its supported native mode.');
       }
     }
@@ -429,4 +439,7 @@ class AcpClient {
   }
   close(error=new Error('Agent protocol closed.')){if(this.closed)return;this.closed=true;this.closeError=error;this.backgroundWaiter?.reject(error);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();}
 }
-module.exports={AcpClient,requestTimeout};
+// Fingerprint probes use their own empty workspace plus Antigravity's terminal sandbox.
+const fingerprintAcpFlags = role => role.modelFingerprint && role.engine === 'antigravity'
+  ? ['--sandbox', '--include-default-customizations=false', '--disable-telemetry'] : [];
+module.exports={AcpClient,requestTimeout,fingerprintAcpFlags};

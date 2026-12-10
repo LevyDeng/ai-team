@@ -2569,22 +2569,23 @@ function editRole(r) {
   const fingerprintResult = fingerprint.querySelector('#role-fingerprint-result');
   const fingerprintLocation = r && locationOf(r.locationId);
   const canFingerprint = r && (r.provider === 'native'
-    ? ['codex', 'claude'].includes(r.engine) && (fingerprintLocation?.type === 'local' || fingerprintLocation?.os === 'linux')
+    ? window.deskChatSettings.supportsNativeFingerprint(r.engine, fingerprintLocation)
     : r.engine === 'codex' && fingerprintLocation?.type === 'local');
   fingerprintButton.disabled = !canFingerprint || !r.model;
   const fingerprintRoute = r?.provider === 'native' ? '原生 CLI' : 'API';
   fingerprintHint.textContent = !r ? '保存角色后可以检测。'
-    : !canFingerprint ? '此连接暂不能隔离执行检测。目前支持 API 角色及原生 Codex、Claude Code。'
+    : !canFingerprint ? '此连接暂不支持隔离检测。'
     : !r.model ? '请先保存明确的模型 ID，不能使用 CLI 默认模型。'
-    : '使用已保存的 ' + fingerprintRoute + '、模型和推理强度。最多发出 3 次独立测试，可能消耗额度。不会读取聊天历史；结果仅供参考。';
+    : '使用已保存的 ' + fingerprintRoute + '、模型和推理强度。最多发出 3 次独立测试，可能消耗额度。不会读取聊天历史。内置参考库目前仅收录部分 GPT 和 Claude 型号。';
   fingerprintButton.onclick = async () => {
     if (fingerprintButton.disabled) return;
     fingerprintButton.disabled = true;
     fingerprintResult.textContent = '正在通过 ' + fingerprintRoute + ' 检测…';
     try {
       const result = await api['model-fingerprint'](r.id);
-      const verdict = result.verdict === 'match' ? '接近 ' + result.closest
-        : result.verdict === 'family' ? '只能判断家族：' + result.family : '无法判断';
+      const nearest = result.verdict === 'match' ? '样本接近 ' + result.closest
+        : result.verdict === 'family' ? '样本接近家族：' + result.family : '样本没有明确匹配';
+      const verdict = result.referenceAvailable === false ? '参考库未收录配置模型，无法验证；' + nearest : nearest;
       fingerprintResult.textContent = verdict + '。配置模型：' + result.requestedModel +
         '；有效样本 ' + result.valid + '/' + result.total + '；参考库 ' + result.bankSize + ' 个模型。' + (result.failure || '');
     } catch (error) { fingerprintResult.textContent = uiError(error); }

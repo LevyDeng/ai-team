@@ -56,3 +56,17 @@ test('HTTP failures stop probing and omit provider error bodies', async () => {
   assert.match(result.failure, /401/);
   assert(!JSON.stringify(result).includes('secret'));
 });
+
+test('An unlisted model is flagged, and a tool call stops further requests', async () => {
+  let requests = 0;
+  const result = await runFingerprint(async () => {
+    requests++;
+    const error = new Error('Tool call');
+    error.code = 'FINGERPRINT_TOOL';
+    throw error;
+  }, 'gemini-4-hydrogen');
+  assert.equal(requests, 1);
+  assert.equal(result.referenceAvailable, false);
+  assert.equal(result.verdict, 'inconclusive');
+  assert.match(result.failure, /工具/);
+});

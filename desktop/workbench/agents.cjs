@@ -20,7 +20,7 @@ const {waitForRemoteExit,connectionClosed,openRemoteCommand,waitForRemotePrepara
 const vendors = require('./vendor-agents.cjs');
 const {nativeCompactionTokens}=require('./chat-settings.js');
 const nativeCompaction=require('./native-compaction.cjs');
-const { AcpClient } = require('./acp-client.cjs');
+const { AcpClient, fingerprintAcpFlags } = require('./acp-client.cjs');
 const remoteAntigravity = require('./remote-antigravity.cjs');
 const zcode = require('./zcode-cli.cjs');
 const discussion = require('./discussion.cjs');
@@ -73,7 +73,7 @@ function findExecutable(role) {
   throw new Error('Agent CLI not found. Install it or choose its executable in role settings.');
 }
 function argumentsFor(role,session,openCodeFlags) {
-  if(vendors.usesAcp(role.engine))return vendors.args(role);
+  if(vendors.usesAcp(role.engine))return [...vendors.args(role), ...fingerprintAcpFlags(role)];
   if (role.engine === 'codex') {
     const permission = role.permission || 'workspace-write';
     if (!['read-only', 'workspace-write', 'danger-full-access'].includes(permission)) throw new Error('Unsupported Codex permission mode.');
@@ -280,6 +280,7 @@ class Agents {
   async run(chatId, role, project, signal, summary = false, context = {}) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
     const detached = ['workflow-plan', 'model-fingerprint'].includes(moderation?.kind) && chatId === null;
+    if (moderation?.kind === 'model-fingerprint') role = {...role, modelFingerprint:true};
     const goalTask = moderation?.diagnosticKind === 'goal-brief' ? 'brief' : moderation?.goalPhase;
     if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
     const location = this.store.get('locations', role.locationId);
@@ -694,7 +695,7 @@ class Agents {
       if (['CODEX_LOGIN_REQUIRED','CODEX_LOGIN_CHECK_FAILED','CODEX_DESKTOP_LOGIN_REQUIRED','CODEX_DESKTOP_LOGIN_CHECK_FAILED',
         'CODEX_MODEL_REQUIRED','VENDOR_LOGIN_REQUIRED','WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE','REMOTE_CHANNEL_CLOSED',
         'REMOTE_AGENT_KILLED','REMOTE_STOP_UNCONFIRMED','VENDOR_PROTOCOL_TIMEOUT','CLI_SHUTDOWN_STALLED',
-        'AGY_BACKGROUND_TIMEOUT','ETIMEDOUT','ECONNRESET','EPIPE','NATIVE_SESSION_MISMATCH'].includes(error.code)) {
+        'AGY_BACKGROUND_TIMEOUT','FINGERPRINT_TOOL','ETIMEDOUT','ECONNRESET','EPIPE','NATIVE_SESSION_MISMATCH'].includes(error.code)) {
         message.errorCode = error.code;
       }
       if(error.code==='VENDOR_PROTOCOL_TIMEOUT')message.protocolTimeout={method:error.method,timeoutMs:error.timeoutMs};

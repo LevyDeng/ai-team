@@ -21,3 +21,20 @@ test('Closing the client cancels slow initialization immediately and removes its
 test('Synchronous protocol-write failures do not leave orphan pending requests or timeout rejections',async()=>{
   const f=fixture();f.child.stdin.write=()=>{throw new Error('Fixture closed pipe');};await assert.rejects(f.client.initialize(),/closed pipe/);assert.equal(f.client.pending.size,0);f.client.close();
 });
+
+test('Fingerprint ACP denies tools and ends the isolated probe before collecting a sample',async()=>{
+  const f=fixture();f.client.role.modelFingerprint=true;f.client.role.permission='danger-full-access';f.client.sessionId='fresh';
+  const waiting=f.client.call('session/prompt',{sessionId:'fresh'},0);
+  const rejected=assert.rejects(waiting,error=>error.code==='FINGERPRINT_TOOL');
+  f.client.notification({id:8,method:'session/request_permission',params:{options:[{kind:'allow_once',optionId:'allow'}]}});
+  await rejected;
+  assert.deepEqual(f.writes[1].result,{outcome:{outcome:'cancelled'}});
+  assert.equal(f.writes[2].method,'session/cancel');
+  assert.equal(f.client.closed,true);
+  const observed=fixture();observed.client.role.modelFingerprint=true;observed.client.sessionId='fresh';
+  const response=observed.client.call('session/prompt',{sessionId:'fresh'},0);
+  const stopped=assert.rejects(response,error=>error.code==='FINGERPRINT_TOOL');
+  observed.client.notification({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'tool_call'}}});
+  await stopped;
+  assert.equal(observed.writes[1].method,'session/cancel');
+});

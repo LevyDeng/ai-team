@@ -106,8 +106,11 @@ async function apiProbe({ role, provider, key, request }, prompt, signal) {
   return stopped ? text : '';
 }
 
-async function runFingerprint(probe) {
-  const [, challenges] = await bankAssets();
+async function runFingerprint(probe, requestedModel) {
+  const [, challenges, bank] = await bankAssets();
+  const name = requestedModel?.trim().toLowerCase();
+  const referenceAvailable = !name || bank.models.some(model =>
+    [model.id, model.display_name].some(id => id?.toLowerCase() === name));
   const outputs = [];
   let failure = '';
   for (const challenge of challenges.generateChallenges(probeCount)) {
@@ -117,12 +120,13 @@ async function runFingerprint(probe) {
     } catch (error) {
       failure = Number.isInteger(error.status) ? '接口拒绝了检测请求（HTTP ' + error.status + '）。' :
         /^(TimeoutError|AbortError)$/.test(error.name) ? '检测请求超时或已停止。' :
+        error.code === 'FINGERPRINT_TOOL' ? '模型尝试调用工具，已停止检测。' :
         error.code === 'FINGERPRINT_NATIVE' ? '原生 CLI 未正常完成。请检查角色登录、模型和运行位置。' :
         '检测请求失败。请检查角色的接口地址、网络代理和模型支持。';
       break;
     }
   }
-  return { ...await scoreOutputs(outputs), failure };
+  return { ...await scoreOutputs(outputs), referenceAvailable, failure };
 }
 
 module.exports = { acceptable, scoreOutputs, apiProbe, runFingerprint };

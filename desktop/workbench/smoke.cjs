@@ -569,10 +569,13 @@ async function run(window,store,app,directory,services) {
         assert(!data.previous_response_id && !data.tools);
       }
       await checkRole(nativeRole, /原生 CLI/);
-      assert.equal(native.length, 3);
+      const agyRole = store.saveRole({ ...fixture.roles[2], engine: 'antigravity', provider: 'native', model: 'gemini-4-hydrogen' });
+      await checkRole(agyRole, /原生 CLI/);
+      assert.match(await js("$('role-fingerprint-result').textContent"), /参考库未收录配置模型/);
+      assert.equal(native.length, 6);
       for (const call of native) {
         assert.equal(call.id, null);
-        assert.equal(call.role.id, nativeRole.id);
+        assert.equal(call.role.id, call.role.engine === 'antigravity' ? agyRole.id : nativeRole.id);
         assert.equal(call.context.moderatorTask.kind, 'model-fingerprint');
         assert(!call.context.moderatorTask.history);
         assert.notEqual(call.project.directories[0].path, fixture.project.directories[0].path);

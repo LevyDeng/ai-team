@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const child = require('node:child_process');
 
-test('Native fingerprint uses ephemeral Codex and Claude turns without reading or writing a chat', async t => {
+test('Native fingerprint uses isolated native CLI and ACP turns without accessing a chat', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fingerprint-native-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const spawn = child.spawn;
@@ -21,6 +21,22 @@ test('Native fingerprint uses ephemeral Codex and Claude turns without reading o
         const request = JSON.parse(line);
         if (request.id === 1) print({ id: 1, result: {} });
         if (request.id === 2) print({ id: 2, result: { config: { mcp_servers: { sample: {} } } } });
+      });
+    } else if (args.includes('acp') || args.includes('--acp')) {
+      rl.createInterface({input:process.stdin}).on('line', line => {
+        const request = JSON.parse(line);
+        if (request.method === 'initialize') print({ id:request.id, result:{ protocolVersion:1, agentCapabilities:{} } });
+        if (request.method === 'session/new') {
+          if (request.params.mcpServers.length) { process.exit(2); return; }
+          print({ id:request.id, result:{sessionId:'fresh', models:{currentModelId:'fixture',availableModels:[{modelId:'fixture'}]}} });
+        }
+        if (request.method === 'session/set_model') print({id:request.id,result:{}});
+        if (request.method === 'session/prompt') {
+          print({ method:'session/update', params:{sessionId:'fresh', update:{
+            sessionUpdate:'agent_message_chunk', content:{type:'text', text:request.params.prompt[0].text}
+          }} });
+          print({ id:request.id, result:{stopReason:'end_turn'} });
+        }
       });
     } else {
       const input = [];
@@ -49,11 +65,11 @@ test('Native fingerprint uses ephemeral Codex and Claude turns without reading o
   } };
   const agents = new Agents(store, {}, {}, () => assert.fail('A detached probe may not emit chat data.'));
   const project = { directories: [{ locationId: 'local', path: dir }] };
-  for (const engine of ['codex', 'claude']) {
+  for (const engine of ['codex', 'claude', 'antigravity', 'kimi', 'cursor', 'codebuddy']) {
     const result = await agents.run(null,
       { id:engine, engine, provider:'native', locationId:'local', executable:process.execPath, model:'fixture', permission:'danger-full-access' },
       project, AbortSignal.timeout(10000), false, { moderatorTask:{ kind:'model-fingerprint', prompt:'1, 23, 4' } });
-    assert.equal(result.status, 'complete', result.note);
+    assert.equal(result.status, 'complete', engine + ': ' + result.note);
     assert.equal(result.text, '1, 23, 4');
   }
   const codex = calls.find(call => call.argv.includes('exec')).argv;
@@ -64,5 +80,11 @@ test('Native fingerprint uses ephemeral Codex and Claude turns without reading o
   assert(claude.includes('--no-session-persistence') && claude.includes('--strict-mcp-config'));
   assert.equal(claude[claude.indexOf('--tools') + 1], '');
   assert.equal(claude[claude.indexOf('--max-turns') + 1], '1');
+  const acp = calls.find(call => call.argv.includes('acp')).argv;
+  assert(acp.includes('--process-per-session') && acp.includes('--sandbox'));
+  assert(!acp.includes('--dangerously-skip-permissions'));
+  assert(calls.some(({argv}) => argv.includes('acp') && argv.includes('--plan')));
+  assert(calls.some(({argv}) => argv.includes('acp') && argv.includes('ask')));
+  assert(calls.some(({argv}) => argv.includes('--acp') && argv.includes('plan')));
   assert(calls.every(call => call.options.cwd === dir || call.argv.includes('login')));
 });
