@@ -159,7 +159,7 @@ export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: W
           onPaste={(event) => {
             if ([...event.clipboardData.items].some((item) => item.type.startsWith('image/'))) {
               event.preventDefault()
-              void act(() => desk!.image(chat.id), '无法粘贴剪贴板图片。')
+              void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')
             }
           }}
           onKeyDown={(event) => {
@@ -192,8 +192,8 @@ export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: W
           const selected = await desk!.pick('files')
           if (selected.length) await desk!['attachment-stage'](chat.id, selected)
         }, '无法添加附件。')}><Paperclip /></Button>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="粘贴图片" disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), '无法粘贴剪贴板图片。')}><Camera /></Button>
-        {desk?.platform !== 'linux' && <Button type="button" size="icon-sm" variant="ghost" aria-label="开始语音听写" disabled={freeze} onClick={() => {
+        <Button type="button" size="icon-sm" variant="ghost" aria-label={desk?.isMobileWeb ? "选择图片" : "粘贴图片"} disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')}><Camera /></Button>
+        {!desk?.isMobileWeb && desk?.platform !== 'linux' && <Button type="button" size="icon-sm" variant="ghost" aria-label="开始语音听写" disabled={freeze} onClick={() => {
           input.current?.focus()
           void act(async () => { if (!(await desk!['voice-dictation']('start')).ok) throw new Error('无法开始听写。') }, '无法开始听写。')
         }}><Mic /></Button>}

@@ -73,7 +73,7 @@ export function WorkbenchMenu({ settings, triggerRef, openUsage }: {
         <Button variant="ghost" size="sm" disabled={!settings} onClick={() => { setOpen(false); openUsage() }}>
           <ChartNoAxesColumnIncreasing data-icon="inline-start" aria-hidden="true" />帐号用量
         </Button>
-        {actionGroups[0].map(renderAction)}
+        {actionGroups[0].filter(({ id }) => !desk?.isMobileWeb || id !== 'ui-legacy').map(renderAction)}
       </div>
       <div className="app-menu-group">{actionGroups[1].map(renderAction)}</div>
       {error && <p className="app-menu-error" role="alert">{error}</p>}

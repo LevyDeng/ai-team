@@ -6,7 +6,7 @@
   "supportUrl": "https://github.com/LevyDeng/ai-team",
   "main": "workbench/main.cjs",
   "scripts": {
-    "start": "electron .",
+    "start": "node start.cjs --foreground",
     "pack:windows": "node pack-portable.cjs",
     "test": "node --test test/*.test.cjs",
     "smoke": "electron . --legacy --smoke-test",

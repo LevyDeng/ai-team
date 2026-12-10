@@ -1,0 +1,60 @@
+import type { Message } from './desk'
+
+export interface WorkflowDefinition extends Record<string, unknown> {
+  id: string
+  title: string
+}
+
+export interface WorkflowProposal {
+  operation: 'create' | 'update'
+  definitionId?: string
+  revision?: string
+  draft: Record<string, unknown>
+}
+
+export interface WorkflowRun {
+  id: string
+  title?: string
+  definitionId?: string
+  type?: string
+  status: string
+  goal?: string
+  reason?: string
+  phase?: string
+  round?: number
+  criteria?: { id: string; text: string; state: string; implicit?: boolean }[]
+  moderatorRoleId?: string
+  finishPolicy?: 'requirements' | 'polish'
+  maxRounds?: number
+  independentVerify?: boolean
+  stopUnconfirmed?: boolean
+  supersededAt?: number
+  publishedAt?: number
+  acceptedAt?: number
+}
+
+export interface GoalInput {
+  goal: string
+  criteria: string[]
+  leaderId: string
+  finishPolicy: 'requirements' | 'polish'
+  maxRounds: number
+  independentVerify: boolean
+}
+
+export interface WorkflowDesk {
+  'workflow-group-save'(chatId: string, id: string | undefined, definition: Record<string, unknown>,
+    revision: string | null, creationId: string | null, confirmedRunIds: string[]): Promise<WorkflowDefinition>
+  'workflow-group-start'(chatId: string, id: string, goal: string, note: string): Promise<string>
+  'workflow-group-goal-start'(chatId: string, input: GoalInput & { requestId: string }): Promise<string>
+  'workflow-group-goal-edit'(chatId: string, id: string, input: GoalInput): Promise<unknown>
+  'workflow-group-goal-accept'(chatId: string, id: string): Promise<unknown>
+  'workflow-group-stop'(chatId: string, id: string, mode: 'immediate' | 'after-node'): Promise<void>
+  'workflow-group-resume'(chatId: string, id: string, guidance: string, resolution?: 'retry' | 'findings'): Promise<void>
+  'workflow-group-finish'(chatId: string, id: string): Promise<void>
+  'workflow-group-confirm-stop'(chatId: string, id: string): Promise<void>
+  'workflow-group-records'(chatId: string, id: string, options: { timeline: true; before?: string }): Promise<{ records: Message[]; older: string | null }>
+  'workflow-resume'(chatId: string, mode: 'retry', guidance: string): Promise<void>
+  'workflow-stop-after-node'(chatId: string): Promise<void>
+  'schedule-workflow'(chatId: string, id: string, goal: string, at: number, note: string): Promise<unknown>
+}

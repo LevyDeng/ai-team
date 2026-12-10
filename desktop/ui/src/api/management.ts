@@ -43,7 +43,8 @@ export interface PhoneState {
   publicBaseUrl: string; remoteLocationId: string; allowSensitiveRemote: boolean
   remoteTunnel: { candidates: { id: string; name: string }[] }
   pairing?: { qr: string; url: string; expiresAt: number } | null
-  devices: { id: string; name: string; online: boolean }[]
+  defaultDeviceDays: number
+  devices: { id: string; name: string; online: boolean; expiresAt: number }[]
 }
 
 export interface ManagementDesk {
@@ -76,5 +77,7 @@ export interface ManagementDesk {
   'phone-stop'(): Promise<PhoneState>
   'phone-pair'(value: { mode: 'lan' | 'public'; address?: string; baseUrl?: string }): Promise<PhoneState>
   'phone-settings'(value: Partial<Pick<PhoneState, 'remoteEnabled' | 'remoteLocationId' | 'publicBaseUrl' | 'allowSensitiveRemote'>>): Promise<PhoneState>
+  'phone-key-create'(options: { name: string; days: number }): Promise<{ id: string; key: string; expiresAt: number }>
+  'phone-key-renew'(id: string, days: number): Promise<PhoneState>
   'phone-revoke'(id: string): Promise<PhoneState>
 }

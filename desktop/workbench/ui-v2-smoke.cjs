@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 
-async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole }) {
+async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole, phoneBridge }) {
   assert.equal(uiV2, wantsV2, 'Build desktop/ui before running the UI v2 smoke test');
   const contents = window.webContents;
   if (contents.isLoadingMainFrame()) await once(contents, 'did-finish-load');
@@ -324,7 +324,9 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
     fs.writeFileSync(path.join(data, name + '.png'), (await contents.capturePage()).toPNG());
   };
   await verifyManagement({ evaluate, until, click, textButton, store, capture });
-  console.log('UI v2 smoke passed: conversations, tools, Antigravity usage, and M3 management pages');
+  await verifyWorkflow({ evaluate, until, click, textButton, store, emit, fixture });
+  await verifyPhone({ store, fixture, agents, until, bridge:phoneBridge });
+  console.log('UI v2 smoke passed: conversations, tools, usage, management, workflows and paired phone UI');
 
 }
 
@@ -380,6 +382,11 @@ async function verifyManagement({ evaluate, until, click, textButton, store, cap
   await textButton('手机连接', '.management-list ');
   await textButton('刷新状态', '.management-main ');
   await until(() => evaluate('document.querySelector(".management-main").textContent.includes("局域网连接")'), 'Phone status loaded');
+  await setFields({ '[name="name"]':'M4 device fixture' });
+  await textButton('生成连接密钥', '.management-main ');
+  await until(() => evaluate('document.querySelector(".management-main").textContent.includes("复制密钥")'), 'Desktop can issue a phone connection key');
+  await textButton('隐藏密钥', '.management-main ');
+  await until(() => evaluate('!document.querySelector(".management-main").textContent.includes("复制密钥")'), 'Issued key can be dismissed');
   await textButton('关于与快捷键', '.management-list ');
   await until(() => evaluate('document.querySelector(".shortcuts").textContent.includes("Shift")'), 'Shortcuts visible');
   await setFields({ 'label select':'ctrl-enter' });
@@ -396,6 +403,89 @@ async function verifyManagement({ evaluate, until, click, textButton, store, cap
   assert.equal(await evaluate(`document.querySelector('.composer textarea').dispatchEvent(
     new KeyboardEvent('keydown', { key:'Enter', ctrlKey:true, bubbles:true, cancelable:true }))`), false);
   await until(() => store.state.chats.some(chat => chat.messages.some(message => message.text === 'Shortcut fixture')), 'Configured shortcut sends through the composer');
+}
+
+async function verifyWorkflow({ evaluate, until, click, textButton, store, emit, fixture }) {
+  const chat = store.createChat({ projectId:fixture.project.id, name:'Workflow acceptance fixture', roleIds:fixture.chat.roleIds });
+  const role = fixture.roles[0];
+  role.executable = process.execPath;
+  emit();
+  await evaluate(`(() => {
+    const select = document.querySelector('.project-picker select');
+    select.value = ${JSON.stringify(fixture.project.id)};
+    select.dispatchEvent(new Event('change', { bubbles:true }));
+  })()`);
+  await until(() => evaluate('document.querySelector(".title-chat h1")?.textContent === "Workflow acceptance fixture"'), 'Workflow test chat selected');
+  await click('工作流与目标');
+  const fields = values => evaluate(`(() => {
+    for (const [selector,value] of Object.entries(${JSON.stringify(values)})) {
+      const input = document.querySelector('.workflow-panel ' + selector);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input,value);
+      input.dispatchEvent(new Event('input', { bubbles:true }));
+      input.dispatchEvent(new Event('change', { bubbles:true }));
+    }
+  })()`);
+  await fields({ 'input[maxlength="100"]':'Regression workflow', '[name="role"]':role.id, '[name="instruction"]':'Verify a fixture.' });
+  await textButton('保存流程', '.workflow-panel ');
+  await until(() => chat.workflowDefinitions?.[0]?.title === 'Regression workflow', 'Workflow definition persisted');
+  await until(() => evaluate('!!document.querySelector(".graph-canvas .drawflow-node")'), 'Saved workflow canvas renders');
+  await textButton('启动或预约', '.workflow-panel ');
+  await until(() => chat.workflowRuns?.some(run => run.definitionId === chat.workflowDefinitions[0].id), 'Saved workflow starts');
+  const workflow = chat.workflowRuns[0];
+  await until(() => ['complete','unresolved','needs_check','unavailable'].includes(workflow.status), 'Mock workflow finishes or pauses for review');
+  await textButton('读取运行记录', '.workflow-panel ');
+  await until(() => evaluate('!!document.querySelector(".workflow-records")'), 'Workflow records display');
+  await textButton('目标模式', '.workflow-panel ');
+  await fields({ '[name="goal"]':'Validate goal acceptance', '[name="leader"]':role.id, '[name="criteria"]':'Record evidence' });
+  await textButton('启动目标模式', '.workflow-panel ');
+  await until(() => chat.workflowRuns.some(run => run.type === 'goal' && run.goal === 'Validate goal acceptance'), 'Goal mode starts through the real workflow handler');
+  await textButton('关闭', '.workflow-panel ');
+}
+
+async function verifyPhone({ store, fixture, agents, until, bridge }) {
+  const { BrowserWindow } = require('electron');
+  const status = await bridge.start({ port:0, bindHost:'127.0.0.1', persist:false });
+  const base = 'http://127.0.0.1:' + status.port;
+  store.selectProject(fixture.project.id);
+  const chat = store.createChat({ projectId:fixture.project.id, name:'Paired phone fixture', roleIds:fixture.chat.roleIds });
+  const pairing = await bridge.createPairing({ mode:'lan', baseUrl:base });
+  const window = new BrowserWindow({ show:false, width:390, height:844, useContentSize:true,
+    webPreferences:{ sandbox:true, contextIsolation:true, backgroundThrottling:false } });
+  const page = source => window.webContents.executeJavaScript(source);
+  try {
+    await window.loadURL(base + '/workbench/');
+    await until(() => page('document.documentElement.dataset.mobileWorkbench === "v2" && !!document.querySelector("#mobile-pair-input")'), 'Phone shows shared v2 and pairing form');
+    await page(`document.querySelector('#mobile-pair-input').value = ${JSON.stringify(pairing.pairing.token)};
+      document.querySelector('#mobile-pair-form').requestSubmit()`);
+    await until(() => page('document.querySelector("#mobile-auth-screen").hidden && document.querySelector(".title-chat h1")?.textContent === "Paired phone fixture"'), 'Pairing loads v2 workspace state');
+    assert.equal(await page('document.documentElement.scrollWidth <= 390 && innerWidth === 390'), true);
+    await page('document.querySelector(".mobile-chat-toggle").click()');
+    await until(() => page('getComputedStyle(document.querySelector(".projects")).display === "flex"'), 'Mobile conversation drawer opens');
+    await page('document.querySelector(".chat-list button[aria-current=true]").click()');
+    await until(() => page('getComputedStyle(document.querySelector(".projects")).display === "none"'), 'Selecting a chat closes the drawer');
+    await page(`(() => {
+      const input = document.querySelector('.composer textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Phone v2 message fixture');
+      input.dispatchEvent(new Event('input',{ bubbles:true }));
+      document.querySelector('.composer form').requestSubmit();
+    })()`);
+    await until(() => chat.messages.some(message => message.kind === 'user' && message.text === 'Phone v2 message fixture'), 'Phone v2 submits through paired RPC');
+    const reply = store.message(chat.id, { kind:'assistant', roleId:fixture.roles[0].id, status:'complete', text:'Phone streamed reply fixture' });
+    agents.emit({ chatId:chat.id, message:reply });
+    await until(() => page('document.querySelector(".chat-scroll")?.textContent.includes("Phone streamed reply fixture")'), 'Phone receives the live reply');
+    if (process.env.AI_TEAM_UI_SMOKE_PHONE_CAPTURE) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      require('node:fs').writeFileSync(process.env.AI_TEAM_UI_SMOKE_PHONE_CAPTURE, (await window.webContents.capturePage()).toPNG());
+    }
+    await page('document.querySelector("button[aria-label=工作流与目标]").click()');
+    await page('[...document.querySelectorAll(".workflow-panel button")].find(button => button.textContent === "编辑多节点画布").click()');
+    await until(() => page('!!document.querySelector(".graph-canvas .drawflow-node")'), 'Mobile loads the shared canvas scripts');
+    await page('[...document.querySelectorAll(".workflow-tabs button")].find(button => button.textContent === "目标模式").click()');
+    await until(() => page('document.querySelector(".workflow-panel").textContent.includes("启动目标模式")'), 'Phone opens the shared workflow panel');
+  } finally {
+    window.destroy();
+    await bridge.stop({ persist:false });
+  }
 }
 
 module.exports = { run };

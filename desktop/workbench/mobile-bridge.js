@@ -3,6 +3,7 @@
 (() => {
   if (window.desk) return;
 
+  const uiV2 = document.documentElement.dataset.mobileWorkbench === 'v2';
   const TOKEN_KEY = 'ai_team_device_token';
   const LANDSCAPE_KEY = 'ai_team_mobile_landscape';
   const apiBase = new URL('../api/', window.location.href).href;
@@ -226,6 +227,7 @@
         document.body.appendChild(host);
       }
       host.hidden = false;
+      if (uiV2) document.getElementById('root').inert = true;
       host.innerHTML = `
         <div class="mobile-auth-card">
           <h1>AI 小队 · 手机连接</h1>
@@ -252,7 +254,7 @@
         btn.textContent = '正在连接…';
         try {
           await redeemPair(host.querySelector('#mobile-pair-input').value, host.querySelector('#mobile-device-name').value);
-          if (!document.querySelector('#sidebar-list')?.children.length) {
+          if (!uiV2 && !document.querySelector('#sidebar-list')?.children.length) {
             window.location.reload();
           }
         } catch (err) {
@@ -270,6 +272,8 @@
   function hideAuthScreen() {
     const host = document.getElementById('mobile-auth-screen');
     if (host) host.hidden = true;
+    const root = uiV2 && document.getElementById('root');
+    if (root) root.inert = false;
   }
 
   async function bootstrapAuth() {
@@ -399,7 +403,7 @@
             listEl.appendChild(btn);
           }
         } catch (err) {
-          listEl.innerHTML = `<p class="hint" style="padding:12px;">${err.message}</p>`;
+          listEl.textContent = err.message;
         }
       }
 
@@ -449,7 +453,7 @@
     'agent-terminal-close', 'agent-terminal-screen',
     'skill-get', 'skill-save', 'skill-delete', 'skill-cancel', 'skill-models', 'skill-sources-save',
     'skill-enabled', 'message-images', 'message-image-original',
-    'quota-query',
+    'quota-query', 'theme-set', 'attachment-thumbnail',
     'gemini-web-open', 'gemini-web-link', 'gemini-web-open-turn', 'gemini-web-clipboard-reply', 'gemini-web-reply',
     'chat-session-reset', 'chat-disband',
     'workflow-create', 'workflow-resume', 'workflow-stop-after-node', 'workflow-teams', 'workflow-plan', 'workflow-plan-cancel',
@@ -589,6 +593,13 @@
     if ('serviceWorker' in navigator && /^https?:$/.test(window.location.protocol)) {
       navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && authenticated) connectWs();
+    });
+    window.addEventListener('pageshow', () => { if (authenticated) connectWs(); });
+    window.addEventListener('online', () => { if (authenticated) connectWs(); });
+    if (uiV2) return;
 
     const backdrop = document.createElement('div');
     backdrop.id = 'mobile-backdrop';
@@ -754,11 +765,6 @@
       }
     } catch {}
 
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && authenticated) connectWs();
-    });
-    window.addEventListener('pageshow', () => { if (authenticated) connectWs(); });
-    window.addEventListener('online', () => { if (authenticated) connectWs(); });
   }
 
   window.addEventListener('DOMContentLoaded', installMobileUi, { once: true });

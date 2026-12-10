@@ -22,7 +22,7 @@ export function SettingsPage({ snapshot, shortcut, changeShortcut }: { snapshot:
     <main className="management-main">
       {section === 'general' && <GeneralSettings value={snapshot.settings} />}
       {section === 'cli' && <CliSettings value={snapshot.cliUpdates} />}
-      {section === 'phone' && <PhoneSettings initial={snapshot.phoneBridge} />}
+      {section === 'phone' && (desk?.isMobileWeb ? <div className="management-editor"><h2>手机连接</h2><p>已连接到工作台。可在电脑端管理配对和访问权限。</p></div> : <PhoneSettings initial={snapshot.phoneBridge} />)}
       {section === 'about' && <About version={snapshot.appVersion} shortcut={shortcut} changeShortcut={changeShortcut} />}
     </main>
   </>
@@ -111,6 +111,7 @@ function PhoneSettings({ initial }: { initial?: PhoneState | null }) {
   const [response, setResponse] = useState<{ baseline: typeof initial; value: PhoneState }>()
   const value = response?.baseline === initial ? response?.value || initial : initial
   const action = useManagementAction()
+  const [issuedKey, setIssuedKey] = useState<{ id: string; key: string }>()
   const pairing = value?.pairing
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -181,6 +182,35 @@ function PhoneSettings({ initial }: { initial?: PhoneState | null }) {
               await desk!.copy(pairing.url); action.setNotice('已复制配对链接。')
             }, '无法复制配对链接。')}>复制配对链接</Button></div></div> : <p>配对码已过期，请重新生成。</p>}
       </Section>}
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        const data = new FormData(form)
+        void action.run(async () => {
+          const key = await desk!['phone-key-create']({ name: String(data.get('name')).trim(), days: Number(data.get('days')) })
+          setIssuedKey(key)
+          form.reset()
+        }, '无法生成连接密钥，请检查设备名称、有效期和已授权设备数量。')
+      }}>
+        <Section title="连接密钥">
+          <div className="management-fields">
+            <label>设备名称<input name="name" required maxLength={60} /></label>
+            <label>有效天数<input name="days" type="number" required min={1} defaultValue={value.defaultDeviceDays} /></label>
+          </div>
+          <Button type="submit" disabled={action.busy}>生成连接密钥</Button>
+          {issuedKey && <>
+            <p>请复制密钥到手机。离开此设置后将无法再次查看密钥。</p>
+            <label>新连接密钥<input value={issuedKey.key} readOnly autoComplete="off" /></label>
+            <div className="management-actions">
+              <Button type="button" variant="outline" onClick={() => void action.run(async () => {
+                await desk!.copy(issuedKey.key)
+                action.setNotice('密钥已复制。')
+              }, '无法复制密钥。')}>复制密钥</Button>
+              <Button type="button" variant="ghost" onClick={() => setIssuedKey(undefined)}>隐藏密钥</Button>
+            </div>
+          </>}
+        </Section>
+      </form>
       <Section title="已连接设备">
         <label className="management-check"><Switch checked={value.allowSensitiveRemote} disabled={action.busy}
           aria-label="允许手机端执行敏感操作" onCheckedChange={(checked) => {
@@ -188,10 +218,21 @@ function PhoneSettings({ initial }: { initial?: PhoneState | null }) {
           }} />允许手机端执行敏感操作</label>
         {!value.devices.length && <p>暂无已配对设备。</p>}
         {value.devices.map((device) => <div className="management-row" key={device.id}>
-          <p>{device.name} · {device.online ? '在线' : '离线'}</p>
-          <Button variant="outline" size="sm" disabled={action.busy} onClick={() => {
-            if (confirm('撤销此设备的访问权限？')) perform(() => desk!['phone-revoke'](device.id), '设备访问权限已撤销。')
-          }}>撤销访问</Button>
+          <div><p>{device.name} · {device.online ? '在线' : '离线'}</p>
+            <small>{new Date(device.expiresAt).toLocaleString('zh-CN')} 到期</small></div>
+          <div className="management-actions">
+            <Button variant="outline" size="sm" disabled={action.busy} onClick={() => {
+              if (confirm(`为此设备续期 ${value.defaultDeviceDays} 天？`)) {
+                perform(() => desk!['phone-key-renew'](device.id, value.defaultDeviceDays), '设备授权已续期。')
+              }
+            }}>续期</Button>
+            <Button variant="outline" size="sm" disabled={action.busy} onClick={() => {
+              if (confirm('撤销此设备的访问权限？')) {
+                if (issuedKey?.id === device.id) setIssuedKey(undefined)
+                perform(() => desk!['phone-revoke'](device.id), '设备访问权限已撤销。')
+              }
+            }}>撤销访问</Button>
+          </div>
         </div>)}
       </Section>
     </>}

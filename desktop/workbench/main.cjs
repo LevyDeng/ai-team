@@ -50,7 +50,7 @@ const uiSmoke = process.argv.includes('--workbench-ui-smoke');
 const smoke = uiSmoke || process.argv.includes('--workbench-smoke');
 const uiFlag = process.argv.findLast(arg => arg.startsWith('--ui='));
 const v2Entry = path.join(__dirname, 'ui-dist', 'index.html');
-const wantsV2 = (uiSmoke || !smoke) && (uiFlag === '--ui=v2' || uiSmoke && !uiFlag);
+const wantsV2 = (uiSmoke || !smoke) && uiFlag !== '--ui=legacy';
 const uiV2 = wantsV2 && fs.existsSync(v2Entry);
 const workbenchEntry = uiV2 ? v2Entry : path.join(__dirname, 'index.html');
 const workbenchUrl = pathToFileURL(workbenchEntry).href;
@@ -2273,7 +2273,7 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
     return macDictation ? macDictation.invoke(action) : winVoiceTyping.invoke(action);
   }, true);
   phoneBridge = new (require('./phone-bridge.cjs').PhoneBridge)({
-    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store,
+    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store, useV2: uiV2,
     mcpTunnels: process.platform === 'win32' ? mcpTunnels : undefined,
   });
   handle('phone-status', () => phoneBridge.status());
@@ -2350,7 +2350,7 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSmoke) {
-      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole });
+      await require('./ui-v2-smoke.cjs').run(w, { uiV2, wantsV2, themes, store, emit, agents, data, interactiveAgents, quotaConsole, phoneBridge });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

@@ -1,5 +1,7 @@
 import type { CliRow, Location, ManagementDesk, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
 
+import type { WorkflowDefinition, WorkflowDesk, WorkflowProposal, WorkflowRun } from './workflow'
+
 export const themePreferences = [
   ['system', '跟随系统'],
   ['light', '浅色'],
@@ -19,14 +21,14 @@ export interface Attachment { id: string; name?: string; path: string; thumbnail
 export interface Chat {
   id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number; defaultReplyRoleIds?: string[]
   draft?: string; draftAttachments?: Attachment[]; lastMessage?: { text?: string }; unread?: boolean
-  workflow?: object; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
+  workflow?: WorkflowRun; workflowDefinitions?: WorkflowDefinition[]; workflowRuns?: WorkflowRun[]; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
   inputQueue?: { id: string; state?: string; value: { text?: string } }[]
   roleSettings?: Record<string, { model?: string; effort?: string }>
 }
 export interface Message {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; activityCount?: number
-  taskOutputOnly?: boolean; attachments?: Attachment[]; imagePaths?: string[]
+  workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; attachments?: Attachment[]; imagePaths?: string[]
 }
 export interface MessageEvent { chatId: string; message?: Message; atEnd?: boolean }
 export interface ImportSession {
@@ -70,8 +72,9 @@ export interface WorkspaceSnapshot {
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean }
   appVersion: string
 }
-interface Desk extends ManagementDesk {
-  platform: 'darwin' | 'win32' | 'linux'
+interface Desk extends ManagementDesk, WorkflowDesk {
+  platform?: 'darwin' | 'win32' | 'linux'
+  isMobileWeb?: boolean
   snapshot(): Promise<WorkspaceSnapshot>
   settings(input: { keepAwake: boolean; maxJobs: number }): Promise<void>
   'theme-set'(theme: ThemePreference): Promise<void>

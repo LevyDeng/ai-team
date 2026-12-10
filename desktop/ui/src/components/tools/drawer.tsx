@@ -165,7 +165,7 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
-  const local = project.directories?.[directory]?.locationId === 'local'
+  const local = !desk?.isMobileWeb && project.directories?.[directory]?.locationId === 'local'
 
   useEffect(() => {
     if (!desk || !project.directories?.length) return

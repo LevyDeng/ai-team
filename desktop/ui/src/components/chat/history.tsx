@@ -82,7 +82,7 @@ export function Avatar({ role, fallback }: { role?: Role; fallback?: string }) {
     ? <img src={role.avatarUrl} alt="" /> : (role?.name || fallback || 'AI').slice(0, 2)}</span>
 }
 
-function MessageRow({ chatId, projectId, message, role }: { chatId: string; projectId: string; message: Message; role?: Role }) {
+export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal }: { chatId: string; projectId: string; message: Message; role?: Role; onWorkflowProposal?: (message: Message) => void }) {
   const [copyStatus, setCopyStatus] = useState('')
   const [linkError, setLinkError] = useState('')
   const assistant = message.kind === 'assistant'
@@ -105,6 +105,9 @@ function MessageRow({ chatId, projectId, message, role }: { chatId: string; proj
         <li key={file.id || file.path}>{file.name || file.path}</li>)}</ul>}
       {(assistant || message.kind === 'skill') && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages chatId={chatId} messageId={message.id} />}
       {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
+      {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
+        {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
+      </Button>}
       {linkError && <p role="alert">{linkError}</p>}
       {message.note && <p className="message-note">{message.note}</p>}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
@@ -117,7 +120,7 @@ function MessageRow({ chatId, projectId, message, role }: { chatId: string; proj
   </article>
 }
 
-export function History({ chat, roles }: { chat: Chat; roles: Role[] }) {
+export function History({ chat, roles, onWorkflowProposal }: { chat: Chat; roles: Role[]; onWorkflowProposal?: (message: Message) => void }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [older, setOlder] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -187,6 +190,6 @@ export function History({ chat, roles }: { chat: Chat; roles: Role[] }) {
     {error && <p role="alert">{error} <Button size="sm" variant="ghost" onClick={() => { setError(''); setLoading(true); setReload((value) => value + 1) }}>重试</Button></p>}
     {loading && !messages.length && <p role="status">正在加载消息…</p>}
     {!loading && !error && !messages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
-    {messages.map((message) => <MessageRow key={message.id} chatId={chat.id} projectId={chat.projectId} message={message} role={roles.find((role) => role.id === message.roleId)} />)}
+    {messages.map((message) => <MessageRow key={message.id} chatId={chat.id} projectId={chat.projectId} message={message} onWorkflowProposal={chat.disbandedAt ? undefined : onWorkflowProposal} role={roles.find((role) => role.id === message.roleId)} />)}
   </div></div>
 }

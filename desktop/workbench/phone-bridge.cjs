@@ -29,7 +29,7 @@ const BLOCKED_REMOTE_METHODS = new Set([
   'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
   'phone-key-create', 'phone-key-renew',
   'app-update-download', 'app-update-prepare', 'app-update-install', 'app-update-ready',
-  'location-mcp-revoke-directories', 'location-mcp-revoke-commands', 'voice-dictation',
+  'location-mcp-revoke-directories', 'location-mcp-revoke-commands', 'voice-dictation', 'ui-legacy',
 ]);
 const SENSITIVE_REMOTE_METHODS = new Set(['workbench-quit', 'workbench-restart']);
 
@@ -196,11 +196,11 @@ class VirtualSender extends EventEmitter {
 class PhoneBridge {
   constructor({
     data, desktopDir, handlers, snapshot, avatars, attachments, emit, store, mcpTunnels,
-    listLanAddresses = lanAddresses, lanCacheTtlMs = LAN_CACHE_TTL_MS,
+    listLanAddresses = lanAddresses, lanCacheTtlMs = LAN_CACHE_TTL_MS, useV2 = false,
   }) {
     Object.assign(this, {
       data, desktopDir, handlers, snapshot, avatars, attachments, emit, store, mcpTunnels,
-      listLanAddresses, lanCacheTtlMs,
+      listLanAddresses, lanCacheTtlMs, useV2,
     });
     this.workbenchDir = path.join(desktopDir, 'workbench');
     this.uploadsDir = path.join(data, 'mobile-uploads');
@@ -689,12 +689,9 @@ class PhoneBridge {
     }
   }
 
-  _safeSnapshot() {
-    const snap = this.snapshot();
-    if (snap && snap.phoneBridge) {
-      snap.phoneBridge = { running: snap.phoneBridge.running, remoteClient: true, expiryPreferences: this.expiryPreferences() };
-    }
-    return snap;
+  _safeSnapshot(snap = this.snapshot()) {
+    if (!snap?.phoneBridge) return snap;
+    return { ...snap, phoneBridge: { running: snap.phoneBridge.running, remoteClient: true, expiryPreferences: this.expiryPreferences() } };
   }
 
   _requestToken(req) {
@@ -822,7 +819,8 @@ class PhoneBridge {
       if (!sender) throw new Error('实时连接尚未建立，请稍后重试。');
       return await entry.fn(sender, ...args);
     }
-    return await entry.fn(...args);
+    const result = await entry.fn(...args);
+    return name === 'account-usage' ? this._safeSnapshot(result) : result;
   }
 
   async _handleHttp(req, res) {
@@ -1003,7 +1001,9 @@ class PhoneBridge {
     }
 
     if (req.method === 'GET' && (pathname === '/workbench/' || pathname === '/workbench/index.html')) {
-      const htmlPath = path.join(this.workbenchDir, 'index.html');
+      const v2Entry = path.join(this.workbenchDir, 'ui-dist', 'index.html');
+      const v2 = this.useV2 && fs.existsSync(v2Entry);
+      const htmlPath = v2 ? v2Entry : path.join(this.workbenchDir, 'index.html');
       let html = fs.readFileSync(htmlPath, 'utf8');
       const mobileCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'";
       html = html.replace(
@@ -1022,16 +1022,25 @@ class PhoneBridge {
         /<meta http-equiv="Content-Security-Policy"[^>]*>/i,
         `<meta http-equiv="Content-Security-Policy" content="${mobileCsp}">`
       );
-      if (!html.includes('href="mobile.css"')) {
+      if (v2) {
+        // Keep the shell at /workbench/ so paired sessions and relative API URLs are shared.
+        html = html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-mobile-workbench="v2">')
+          .replace(/(src|href)="\.\/assets\//g, '$1="ui-dist/assets/')
+          .replace('<script type="module"', '<script defer src="mobile-bridge.js"></script><script type="module"')
+          .replaceAll('icons/app-icon.svg', 'icons/app-icon-v2.png')
+          .replace('rel="icon" type="image/svg+xml"', 'rel="icon" type="image/png"');
+      } else {
+        if (!html.includes('href="mobile.css"')) {
+          html = html.replace(
+            '<link rel="stylesheet" href="styles.css">',
+            '<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="mobile.css">'
+          );
+        }
         html = html.replace(
-          '<link rel="stylesheet" href="styles.css">',
-          '<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="mobile.css">'
+          '<script src="collaboration.js"></script>',
+          '<script src="mobile-bridge.js"></script><script src="collaboration.js"></script>'
         );
       }
-      html = html.replace(
-        '<script src="collaboration.js"></script>',
-        '<script src="mobile-bridge.js"></script><script src="collaboration.js"></script>'
-      );
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(html);
       return;
