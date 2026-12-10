@@ -3,9 +3,9 @@
   const modelDefault = 'model-default';
   const usesExternalConversation = engine => ['gemini-web','slack-chat'].includes(engine);
   const supportsEffort = engine => !usesExternalConversation(engine) && !['cursor','zcode'].includes(engine);
-  const effortNeedsCatalog = (engine, provider) => ['kimi', 'custom-acp', 'opencode'].includes(engine)
+  const effortNeedsCatalog = (engine, provider) => ['kimi', 'custom-acp', 'dsh', 'opencode'].includes(engine)
     || ['gemini', 'moonshot'].includes(provider);
-  const probesModelEffort = engine => ['antigravity', 'codebuddy', 'workbuddy', 'kimi', 'custom-acp'].includes(engine);
+  const probesModelEffort = engine => ['antigravity', 'codebuddy', 'workbuddy', 'kimi', 'custom-acp', 'dsh'].includes(engine);
   const workflowSessionModes = Object.freeze(['chat', 'run', 'step']);
   function workflowSessionMode(workflow, embedded) {
     const mode = workflow?.roleSessionMode || (workflow?.reuseRoleSessions === true || (embedded && workflow?.groupDelivery==='summary')

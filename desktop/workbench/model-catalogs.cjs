@@ -49,12 +49,12 @@ async function queryVendor(role,home,cwd,env) {
     const probe = await client.catalogModelOptions(session, role.model);
     return vendorModels(session, role.engine, probe);
   } catch (error) {
-    if (role.engine !== 'custom-acp') throw error;
+    if (!['custom-acp', 'dsh'].includes(role.engine)) throw error;
     const detail = custom.secrets.reduce((value, secret) => value.split(secret).join('[redacted]'), error.message);
     throw new Error('无法读取 ACP 模型。请在 Agent 自身的界面检查登录，也可以手动输入模型 ID。\n' + detail);
   } finally {
     client.close();
-    await vendors.stop(child, undefined, {graceful:role.engine==='custom-acp'});
+    await vendors.stop(child, undefined, {graceful:['custom-acp', 'dsh'].includes(role.engine)});
   }
 }
 function cursorParameters(options) {
@@ -250,7 +250,7 @@ class ModelCatalogs {
           entries = await this.native(draft, home, cwd, env, { force });
         } else throw new Error('This SSH location has no model-catalog adapter. Enter a model ID manually.');
         const models = normalize(entries, catalogOptions);
-        if (!models.length && draft.engine === 'custom-acp') throw new Error('此 ACP Agent 未提供模型列表。可手动输入模型 ID，或留空使用 Agent 的默认模型。');
+        if (!models.length && ['custom-acp', 'dsh'].includes(draft.engine)) throw new Error('此 ACP Agent 未提供模型列表。可手动输入模型 ID，或留空使用 Agent 的默认模型。');
         if (!models.length) throw new Error('The provider returned no selectable models. A model ID can still be entered manually.');
         const result = { models, updatedAt: Date.now(), source: draft.provider === 'native' ? 'cli' : 'api',
           ...(draft.engine === 'cursor' ? { cursorParameters: 1 } : {}) };

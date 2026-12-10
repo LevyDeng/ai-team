@@ -2010,6 +2010,7 @@ handle('role-login', async id => {
     }
     return { slackConnected: true };
   }
+  if (role.engine === 'dsh') throw new Error('请在 DeepSeek Harness 自身的配置中设置模型服务和密钥。');
   if (role.engine === 'custom-acp') throw new Error('请在 ACP Agent 自身的界面完成账号登录。');
   accountUsage.invalidate(id);
   const location = store.get('locations', role.locationId);

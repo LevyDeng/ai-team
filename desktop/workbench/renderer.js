@@ -28,7 +28,7 @@ const terminalConnectPending=new Set();
 const attachmentTasks=new Map(),sendingChats=new Set();
 const draftSchedules=new Map();
 const scheduleDateFormat=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-const vendorKinds = { antigravity:'Antigravity（反重力）',workbuddy:'WorkBuddy（兼容测试）',kimi:'Kimi Code',cursor:'Cursor Agent',codebuddy:'WorkBuddy',zcode:'ZCode（智谱 GLM）','custom-acp':'自定义 ACP' };
+const vendorKinds = { antigravity:'Antigravity（反重力）',workbuddy:'WorkBuddy（兼容测试）',kimi:'Kimi Code',cursor:'Cursor Agent',codebuddy:'WorkBuddy',zcode:'ZCode（智谱 GLM）',dsh:'DeepSeek Harness（DSH）','custom-acp':'自定义 ACP' };
 const acpPresets = {
   hermes: { label:'Hermes Agent', command:'hermes', args:['acp'] },
   pi: { label:'Pi（pi-acp）', command:'pi-acp', args:[] },
@@ -2362,7 +2362,7 @@ function editRole(r) {
     if ($('r-engine').value==='zcode') $('role-login').textContent = '登录智谱账号';
     if (useSlack()) $('role-login').textContent = '检查 Slack 授权';
     $('role-login').classList.toggle('primary', remoteAntigravity());
-    $('role-login').hidden = customAcp();
+    $('role-login').hidden = customAcp() || $('r-engine').value === 'dsh';
   };
   for (const id of ['r-engine','r-provider','r-location','r-login-source']) $(id).addEventListener('change',refreshLoginSource); refreshLoginSource();
   $('r-desktop-tools-toggle').onclick=()=>{$('r-desktop-tools').checked=!$('r-desktop-tools').checked;refreshLoginSource();};
@@ -2418,7 +2418,7 @@ function editRole(r) {
     if (engine === 'zcode') for (const id of ['r-location','r-provider','role-model-picker','r-effort','r-key','r-url','r-location-tools']) $(id).closest('label').hidden=true;
     for (const id of ['r-slack-channel-field','r-slack-token-field']) $(id).hidden=!useSlack();
     for (const id of ['r-acp-preset','r-acp-args','r-acp-env']) $(id).closest('label').hidden=!customAcp();
-    if (customAcp()) for (const id of ['r-provider','r-key','r-url']) $(id).closest('label').hidden = true;
+    if (customAcp() || engine === 'dsh') for (const id of ['r-provider','r-key','r-url']) $(id).closest('label').hidden = true;
     $('agent-runtime-guide').hidden = customAcp() && !$('r-acp-preset').value;
     $('agent-runtime-guide').textContent = customAcp() ? '查看预设安装说明' : '官方安装 / 登录说明';
     $('agent-runtime-detect').textContent = customAcp() ? '检查启动程序' : '检测引擎';
@@ -2434,6 +2434,10 @@ function editRole(r) {
       $('agent-runtime-help').textContent = $('r-acp-preset').value === 'mcode'
         ? '先在终端运行 mcode login（中国大陆）或 mcode login --region global（国际站）。模型留空时使用 MiniMax Code 的默认配置。'
         : '先安装并配置支持 ACP 的智能体。模型可刷新列表、输入 ID，或留空使用 Agent 的默认模型。';
+    } else if (engine === 'dsh') {
+      $('agent-runtime-title').textContent = vendorKinds[engine] + ' · 本机';
+      $('agent-runtime-help').textContent = '先安装 DSH，再通过 dsh web 在 DSH 的服务商设置中保存配置和密钥。AI 小队通过官方 ACP 接入，不读取密钥；模型留空时使用 DSH 默认配置。';
+      if ($('role-connection').open) action(detectRuntime);
     } else if(engine==='zcode'){
       $('agent-runtime-title').textContent='ZCode · 本机';
       $('agent-runtime-help').textContent='登录智谱账号后使用 ZCode 配置中的默认模型。可用「检测引擎」检查运行时路径。';

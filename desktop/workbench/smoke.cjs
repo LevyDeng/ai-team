@@ -529,6 +529,26 @@ async function run(window,store,app,directory,services) {
     app.exit(0);
     return;
   }
+  if (process.argv.includes('--dsh-role-only')) {
+    services.modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now(), cached: true });
+    const role = store.saveRole({ ...fixture.roles[0], engine:'dsh', provider:'native', model:'',
+      permission:'workspace-write', executable:'' });
+    const roleId = JSON.stringify(role.id);
+    await js("(async()=>{state=await api.snapshot();showPage('roles');editRole(role(" + roleId + "));})()");
+    assert.equal(await js("$('r-engine').value"), 'dsh');
+    assert.equal(await js("$('r-engine').selectedOptions[0].textContent"), 'DeepSeek Harness（DSH）');
+    assert.equal(await js("$('role-login').hidden && $('r-key').closest('label').hidden"), true);
+    assert.match(await js("$('agent-runtime-help').textContent"), /ACP/);
+    assert.equal(await js("[...$('r-location').options].filter(option => option.value !== 'local').every(option => option.disabled)"), true);
+    await js("$('r-name').value += ' DSH'; $('role-form').requestSubmit()");
+    for (let i = 0; i < 50 && !store.get('roles', role.id).name.endsWith(' DSH'); i++) await wait(20);
+    assert.equal(store.get('roles', role.id).name, role.name + ' DSH');
+    assert.equal(store.get('roles', role.id).engine, 'dsh');
+    assert.deepEqual(errors, []);
+    console.log('DSH role settings smoke checks passed.');
+    app.exit(0);
+    return;
+  }
   if (process.argv.includes('--model-fingerprint-only')) {
     const reference = require('../test/fixtures/model-fingerprint-reference.json').map(({ text }) =>
       JSON.stringify(text.match(/[0-9]+/g).slice(0, 300).map(Number)));

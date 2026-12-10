@@ -9,6 +9,7 @@ const catalog = {
   workbuddy: { label:'WorkBuddy', docs:'https://www.codebuddy.cn/workbuddy/', names:[], folder:'.workbuddy', config:'WORKBUDDY_CONFIG_DIR', effort:true },
   codebuddy: { label:'CodeBuddy Code', docs:'https://www.codebuddy.ai/docs/cli/installation', names:['codebuddy.exe','codebuddy'], folder:'.codebuddy', config:'CODEBUDDY_CONFIG_DIR', effort:true },
   zcode: { label:'ZCode', docs:'https://zcode.z.ai/cn/docs/install', names:['zcode.exe','zcode'], effort:false },
+  dsh: { label:'DeepSeek Harness（DSH）', docs:'https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.zh.md', names:['dsh.exe','dsh'], effort:true },
   'custom-acp': { label:'自定义 ACP', effort:false },
 };
 function isVendor(engine) { return Object.hasOwn(catalog,engine); }
@@ -123,8 +124,12 @@ function findCustom(command, directories, {home, local}) {
 }
 function find(role, { home = os.homedir(), local = process.env.LOCALAPPDATA || '', programFiles = process.env.ProgramFiles || 'C:/Program Files', searchPath = process.env.PATH || '' } = {}) {
   if (!isVendor(role.engine)) return '';
-  if (role.engine === 'custom-acp') {
-    return findCustom(role.executable, [...searchPath.split(path.delimiter), path.join(process.env.APPDATA || home, 'npm'), path.join(home, '.local', 'bin')], {home, local});
+  if (role.engine === 'dsh' || role.engine === 'custom-acp') {
+    const command = role.engine === 'dsh' ? role.executable || 'dsh' : role.executable;
+    if (role.engine === 'dsh' && path.isAbsolute(command) && /^dsh\.(cmd|ps1)$/i.test(path.basename(command))) {
+      return packageBin(path.join(path.dirname(command), 'node_modules', '@deepseek-ai/dsh'));
+    }
+    return findCustom(command, [...searchPath.split(path.delimiter), path.join(process.env.APPDATA || home, 'npm'), path.join(home, '.local', 'bin')], {home, local});
   }
   if (role.executable) {
     if (role.engine === 'zcode' && (!path.isAbsolute(role.executable) || !validEntry(role.executable) || /\.bat$/i.test(role.executable))) {
@@ -182,10 +187,14 @@ function launch(entry, args, env) {
 }
 function environment(role, env) {
   if (!isVendor(role.engine)) return env;
-  if(role.engine==='antigravity' || role.engine==='custom-acp' || role.engine==='zcode'){
+  if(role.engine==='antigravity' || role.engine==='custom-acp' || role.engine==='zcode' || role.engine==='dsh'){
     const result={...env};
     if (role.engine==='antigravity') for(const name of Object.keys(result))if(/^(?:AGY_|ANTIGRAVITY_|GOOGLE_CLOUD_|GCLOUD_|GOOGLE_APPLICATION_CREDENTIALS$)/i.test(name))delete result[name];
     for(const name of ['XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME']){if(process.env[name])result[name]=process.env[name];else delete result[name];}
+    if (role.engine === 'dsh') {
+      const modes = ['read-only', 'workspace-write', 'danger-full-access'];
+      result.DSH_PERMISSION_MODE = modes.includes(role.permission) ? role.permission : 'workspace-write';
+    }
     return result;
   }
   const config=catalog[role.engine],directory=process.env[config.config] || path.join(os.homedir(),config.folder);
@@ -214,6 +223,7 @@ function customEnvironment(role) {
 function args(role) {
   if (!usesAcp(role.engine)) throw new Error('Unsupported ACP agent.');
   if (role.engine === 'custom-acp') return customSettings(role).acpArgs;
+  if (role.engine === 'dsh') return ['--profile', 'acp'];
   if(role.engine==='antigravity')return ['acp','--process-per-session',...(role.permission==='danger-full-access'?['--dangerously-skip-permissions']:[])];
   const result=[];
   // Cursor ask mode rejects parameterized model IDs at startup; ACP applies the parameters after the session opens.

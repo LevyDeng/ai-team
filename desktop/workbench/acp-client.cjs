@@ -8,7 +8,7 @@ function reasoningOption(options) {
     || selects.find(option => /^(?:effort|reasoning[-_]?effort|thinking|thought[-_]?level)$/i.test(option.id));
 }
 function requestTimeout(engine, method) {
-  if (engine === 'antigravity' || engine === 'custom-acp') {
+  if (['antigravity', 'custom-acp', 'dsh'].includes(engine)) {
     if (method === 'initialize') return 60000;
     if (['session/new', 'session/load', 'session/resume'].includes(method)) return 120000;
   }
@@ -210,12 +210,13 @@ class AcpClient {
     const efforts = effort ? {
       efforts: effort.options.flatMap(item => item.options || [item]).map(item => item.value),
       defaultEffort: effort.currentValue,
-    } : Array.isArray(options) && ['antigravity', 'custom-acp', 'kimi'].includes(this.role.engine)
+    } : Array.isArray(options) && ['antigravity', 'custom-acp', 'kimi', 'dsh'].includes(this.role.engine)
       ? { efforts: [] } : {};
     return { modelId, options, efforts };
   }
 
   async configure(session) {
+    if (this.role.engine === 'dsh') return this.configureDsh(session);
     if (this.role.engine === 'cursor') return this.configureCursor(session);
     const strict=this.role.engine==='antigravity', custom=this.role.engine==='custom-acp';
     const kimiEffort=this.role.engine==='kimi' && this.role.effort;
@@ -276,6 +277,33 @@ class AcpClient {
       } else if (!(strict && this.role.modelFingerprint)) {
         throw new Error(custom ? '此 ACP Agent 未提供只读模式。请选择标准权限，或使用支持只读模式的 Agent。' : 'Antigravity cannot enforce a read-only ACP mode here. Select standard agent permissions or use its supported native mode.');
       }
+    }
+  }
+  async configureDsh(session) {
+    let options = session.configOptions || [];
+    const select = async (option, value, label) => {
+      if (!option?.options?.flatMap(item => item.options || [item]).some(item => item.value === value)) {
+        throw new Error('DeepSeek Harness 未提供所选' + label + '。请刷新模型列表或检查 DSH 服务配置。');
+      }
+      if (option.currentValue === value) return;
+      const result = await this.call('session/set_config_option', { sessionId: this.sessionId, configId: option.id, value });
+      if (!Array.isArray(result?.configOptions) || result.configOptions.find(entry => entry.id === option.id)?.currentValue !== value) {
+        throw new Error('DeepSeek Harness 未确认所选' + label + '。');
+      }
+      options = result.configOptions;
+    };
+    const model = options.find(option => option.category === 'model' || option.id === 'model');
+    if (this.role.model) {
+      await select(model, this.role.model, '模型');
+      this.state.actualModel = this.role.model;
+    } else if (session.restored && session.previousSettings?.model) {
+      throw new Error('请重置此角色的原生会话，以恢复 DeepSeek Harness 的默认模型。');
+    }
+    if (this.role.effort) await select(reasoningOption(options), this.role.effort, '推理强度');
+    else if (session.restored && session.previousSettings?.effort) {
+      const effort = reasoningOption(options);
+      if (effort?.options?.some(option => option.value === '')) await select(effort, '', '默认推理强度');
+      else throw new Error('请重置此角色的原生会话，以恢复 DeepSeek Harness 的默认推理强度。');
     }
   }
   async configureCursor(session) {

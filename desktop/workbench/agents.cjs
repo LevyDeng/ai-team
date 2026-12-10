@@ -553,11 +553,14 @@ class Agents {
         this.jobs.set(jobId, transport);child.stderr.on('data',consumeError);
         if(vendors.usesAcp(role.engine)){
           const client=new AcpClient(child,state,update,role);
-          if (role.engine === 'custom-acp') activeCustomClient = client;
+          if (['custom-acp', 'dsh'].includes(role.engine)) activeCustomClient = client;
           try{await runAcp(client,directory.path,prepared.mcp);}
           finally{
+            if (role.engine === 'dsh' && client.capabilities?.sessionCapabilities?.close && client.sessionId && !signal.aborted) {
+              await client.call('session/close', { sessionId: client.sessionId }, 3000).catch(() => {});
+            }
             client.close();
-            await vendors.stop(child,transport.cancel,{graceful:role.engine==='custom-acp'&&!signal.aborted});
+            await vendors.stop(child,transport.cancel,{graceful:['custom-acp', 'dsh'].includes(role.engine)&&!signal.aborted});
             if(signal.aborted || context.workflowAttemptId)await treeStop;
           }
         } else {
