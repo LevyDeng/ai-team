@@ -100,18 +100,20 @@ function App() {
 
   const dialogLabels = { new: '新建对话', import: '导入项目', 'chat-settings': '对话设置', usage: '帐号用量', workflow: '工作流与目标' }
 
+  const projectPicker = <div className="project-picker">
+    <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
+      {!projects.length && <option value="">没有项目</option>}
+      {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+    </select>
+    <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
+  </div>
+
   return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
     <header className="titlebar">
       {showingChat && <Button className="mobile-chat-toggle" variant="ghost" size="icon-sm" aria-label="会话列表"
         aria-controls="chat-sidebar" aria-expanded={showChats} onClick={() => setShowChats(!showChats)}><List /></Button>}
       <img className="title-logo" src={brandIcon} alt="AI 小队" />
-      {showingChat && <div className="project-picker">
-        <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
-          {!projects.length && <option value="">没有项目</option>}
-          {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
-      </div>}
+      {showingChat && <div className="title-project-picker">{projectPicker}</div>}
       <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pages.find((item) => item.id === page)?.label}</h1>
         {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
           {participants.slice(0, 5).map((role) => <Avatar key={role.id} role={role} />)}
@@ -141,6 +143,7 @@ function App() {
     {showChats && <button type="button" className="mobile-chat-scrim" aria-label="收起会话列表" onClick={() => setShowChats(false)} />}
     <aside className="projects" id="chat-sidebar" data-mobile-open={showChats}>
       <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={() => setDialog('new')}><Plus /></Button></header>
+      <div className="drawer-project-picker">{projectPicker}</div>
       <label className="chat-filter"><Search size={15} aria-hidden="true" />
         <input type="search" aria-label="筛选会话" placeholder="搜索会话" value={query} onChange={(event) => { setQuery(event.target.value); setChat('') }} /></label>
       <div className="filters" role="group" aria-label="会话类型">

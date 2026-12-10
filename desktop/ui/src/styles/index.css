@@ -289,7 +289,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 @media (hover: none) { .message-body footer button { opacity: 1; } }
 
 /* Composer controls share one visual weight across themes. */
-.composer > .composer-group { min-height: 24px; margin-bottom: 6px; padding: 0 4px; gap: 5px 8px; }
+.composer-strategy > .composer-group { min-height: 24px; margin-bottom: 6px; padding: 0 4px; gap: 5px 8px; }
 .composer .composer-group :is(select, input[type=number]) {
   height: 24px; padding-inline: 5px; border: 0; background: transparent; font-size: 12px;
 }
@@ -469,7 +469,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
   .management-workspace { grid-template-columns: 108px minmax(0, 1fr); }
 }
 
-.mobile-chat-toggle, .mobile-chat-scrim { display: none; }
+.mobile-chat-toggle, .mobile-chat-scrim, .drawer-project-picker, .composer-strategy .composer-strategy-toggle { display: none; }
 .workspace-dialog:has(.workflow-panel) { width: min(920px, 94vw); }
 .workflow-panel, .workflow-section { display: grid; gap: 12px; min-width: 0; }
 .workflow-panel > header, .workflow-actions, .workflow-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
@@ -510,9 +510,10 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
   }
   .titlebar { padding-inline: 6px; gap: 5px; }
   .titlebar .title-logo, .titlebar .participants { display: none; }
-  .titlebar .project-picker { width: min(33vw, 140px); gap: 2px; }
-  .titlebar .project-picker button { width: 26px; }
-  .title-chat h1 { font-size: 13px; }
+  .titlebar .title-project-picker { display: none; }
+  .drawer-project-picker { display: block; }
+  .drawer-project-picker .project-picker { width: 100%; }
+  .title-chat h1 { font-size: 15px; }
   .titlebar .mobile-chat-toggle { display: inline-flex; }
   .rail { grid-row: 3; grid-column: 1; z-index: 2; display: flex; justify-content: space-around; gap: 0; padding: 0 3px env(safe-area-inset-bottom); border-top: 1px solid var(--border-subtle); }
   .rail button { flex: 1; width: auto; max-width: 90px; height: 42px; }
@@ -529,6 +530,19 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
   .reading-column { padding-inline: 10px; }
   .composer { padding-inline: 6px; }
   .composer textarea { font-size: 16px; }
+  .composer textarea[rows="3"] { height: 60px; }
+  .composer-strategy { margin-bottom: 5px; }
+  .composer-strategy .composer-strategy-toggle {
+    display: inline-flex; min-height: 30px; border-radius: 999px; font-size: 12px;
+  }
+  .composer-strategy[data-expanded=false] .composer-group { display: none; }
+  .composer-strategy[data-expanded=true] .composer-group { margin: 4px 0 0; }
+  .composer-strategy[data-expanded=true] .composer-strategy-toggle svg { transform: rotate(180deg); }
+  .composer .composer-toolbar { gap: 3px; }
+  .composer-toolbar > button { height: 30px; }
+  .composer-toolbar > button[data-size=icon-sm] { width: 30px; }
+  .composer-toolbar .send-actions { gap: 3px; }
+  .composer-toolbar .send-actions button { padding-inline: 7px; font-size: 12px; }
   .management-workspace { grid-template-columns: minmax(94px, 28%) minmax(0, 1fr); }
   .management-list { padding-inline: 4px; }
   .management-editor { padding-inline: 8px; }

@@ -459,10 +459,33 @@ async function verifyPhone({ store, fixture, agents, until, bridge }) {
       document.querySelector('#mobile-pair-form').requestSubmit()`);
     await until(() => page('document.querySelector("#mobile-auth-screen").hidden && document.querySelector(".title-chat h1")?.textContent === "Paired phone fixture"'), 'Pairing loads v2 workspace state');
     assert.equal(await page('document.documentElement.scrollWidth <= 390 && innerWidth === 390'), true);
+    assert.equal(await page('document.querySelector(".title-project-picker").getClientRects().length === 0'), true);
+    assert.equal(await page('document.querySelector(".title-chat h1").scrollWidth <= document.querySelector(".title-chat h1").clientWidth'), true);
     await page('document.querySelector(".mobile-chat-toggle").click()');
     await until(() => page('getComputedStyle(document.querySelector(".projects")).display === "flex"'), 'Mobile conversation drawer opens');
+    await page(`document.querySelector('.drawer-project-picker button[aria-label="导入项目"]').click()`);
+    await until(() => page(`!!document.querySelector('dialog[aria-label="导入项目"][open]')`), 'Mobile import opens from the drawer');
+    await page(`document.querySelector('dialog[aria-label="导入项目"]').close()`);
+    await until(() => page(`!document.querySelector('dialog[aria-label="导入项目"]')`), 'Mobile import closes');
     await page('document.querySelector(".chat-list button[aria-current=true]").click()');
     await until(() => page('getComputedStyle(document.querySelector(".projects")).display === "none"'), 'Selecting a chat closes the drawer');
+    const height = await page('document.querySelector(".composer").getBoundingClientRect().height');
+    assert.equal(await page('getComputedStyle(document.querySelector(".composer-group")).display === "none"'), true);
+    await page('document.querySelector(".composer-strategy-toggle").click()');
+    assert.equal(await page('document.querySelector(".composer-strategy-toggle").getAttribute("aria-expanded") === "true"'), true);
+    assert((await page('document.querySelector(".composer").getBoundingClientRect().height')) > height);
+    const setRounds = rounds => page(`(() => {
+      const input = document.querySelector('.round-limit input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${rounds});
+      input.dispatchEvent(new Event('input', { bubbles:true }));
+    })()`);
+    await setRounds(2);
+    await page('document.querySelector(".composer-strategy-toggle").click()');
+    await until(() => page('document.querySelector(".composer-strategy-toggle").textContent.includes("最多 2 轮")'), 'Collapsed strategy reflects edited rounds');
+    assert.equal(await page('document.querySelector(".composer").getBoundingClientRect().height'), height);
+    await page('document.querySelector(".composer-strategy-toggle").click()');
+    await setRounds(1);
+    await page('document.querySelector(".composer-strategy-toggle").click()');
     await page(`(() => {
       const input = document.querySelector('.composer textarea');
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Phone v2 message fixture');

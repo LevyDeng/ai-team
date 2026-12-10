@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AtSign, Camera, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type WorkspaceSnapshot } from '@/api/desk'
 import { DropdownMenu } from 'radix-ui'
@@ -18,6 +18,8 @@ export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: W
   const [mention, setMention] = useState('')
   const [mentionIndex, setMentionIndex] = useState(0)
   const [expanded, setExpanded] = useState(false)
+  const [strategyExpanded, setStrategyExpanded] = useState(false)
+  const strategyId = useId()
   const input = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const request = useRef(false)
@@ -133,7 +135,14 @@ export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: W
         </div>)}
       </div>
     </details>}
-      {roster.length > 1 && <div className="composer-group">
+    {roster.length > 1 && <div className="composer-strategy" data-expanded={strategyExpanded}>
+      <Button className="composer-strategy-toggle" type="button" variant="secondary" size="sm"
+        aria-controls={strategyId} aria-expanded={strategyExpanded} aria-label="群聊策略"
+        onClick={() => setStrategyExpanded(!strategyExpanded)}>
+        <span>{chat.relayReplies === false ? '独立作答' : '接力讨论'} · 最多 {rounds} 轮</span>
+        <ChevronDown aria-hidden="true" />
+      </Button>
+      <div className="composer-group" id={strategyId}>
         <select aria-label="群聊上下文传递" value={chat.relayReplies === false ? 'independent' : 'relay'} disabled={freeze}
           onChange={(event) => { const relay = event.target.value === 'relay'; void act(() => desk!['chat-flow'](chat.id, relay), '无法更新群聊模式。') }}>
           <option value="relay">接力讨论</option><option value="independent">独立作答</option>
@@ -145,7 +154,8 @@ export function Composer({ chat, snapshot, shortcut }: { chat: Chat; snapshot: W
         <label className="round-limit">最多 <input type="number" aria-label="讨论轮数上限" min={1} max={50} value={rounds}
           onChange={(event) => setRounds(event.currentTarget.valueAsNumber || 1)} /> 轮</label>
         <label><Switch checked={autoStop} onCheckedChange={setAutoStop} aria-label="允许提前结束" /> AI 判断提前结束</label>
-      </div>}
+      </div>
+    </div>}
     <form className="composer-card" onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
       <div className="input-area">
         {matchingMentions.length > 0 && <div id="v2-mentions" className="mention-menu" aria-label="发言角色" role="listbox">
