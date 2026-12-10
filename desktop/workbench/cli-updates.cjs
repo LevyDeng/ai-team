@@ -177,7 +177,7 @@ class CliUpdates {
     }
   }
 
-  async runBatch(operation) {
+  async runBatch(operation, { localOnly = false } = {}) {
     if (this.batch || this.closed) return;
     this.batch = operation;
     this.batchResult = null;
@@ -186,10 +186,10 @@ class CliUpdates {
     try {
       const engines = Object.keys(this.local).filter(engine => {
         const row = this.row(engine);
-        return row.usingManaged && (operation === 'check' || row.available);
+        return operation === 'check' ? localOnly || row.usingManaged : row.usingManaged && row.available;
       });
       const remote = this.remoteState();
-      const includeRemote = remote.inUse && (operation === 'check' || remote.available);
+      const includeRemote = !localOnly && remote.inUse && (operation === 'check' || remote.available);
       if (operation === 'check') {
         const checks = engines.map(engine => this.check(engine));
         if (includeRemote) {

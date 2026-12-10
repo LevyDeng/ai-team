@@ -15,7 +15,10 @@ class ClaudeUpdater {
     this.state = { state: 'idle', phase: 'idle', installed: '', latest: '', canRollback: false };
     this.busy = false; this.closed = false; this.timer = null;
   }
-  snapshot() { return { ...this.state, busy: this.busy, enabled: this.store.state.locations.some(location => location.managed) }; }
+  snapshot() {
+    const locationId = this.store.state.locations.find(location => location.managed)?.id;
+    return { ...this.state, busy: this.busy, enabled: Boolean(locationId), locationId };
+  }
   publish(value) { this.state = normalize(value); this.changed(); return this.snapshot(); }
   async upload() {
     const client = this.backend.client;

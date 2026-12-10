@@ -214,7 +214,10 @@ form.editor > header > button[type=submit] { margin-inline-start:auto;flex:none;
 .account-usage-window small { font-size:11px;color:var(--muted); }
 .claude-version-summary { display:flex;gap:22px;flex-wrap:wrap;margin:14px 0;color:var(--muted-green);font-size:13px; }
 .claude-version-summary strong { color:var(--accent-ink);margin-left:6px; }
-.claude-update-actions { display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px; }
+.cli-location-header { display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-bottom:10px; }
+.cli-location-header h3 { margin:0; }
+#cli-other-locations:not(:empty) { display:grid;gap:16px; }
+#cli-other-locations:empty { display:none; }
 .setting-card .claude-update-state { color:var(--accent-ink);font-size:13px;margin:10px 0; }
 .cli-updates-page #cli-updates { display:grid;gap:16px; }
 .cli-update-preferences,.cli-update-actions { display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center; }

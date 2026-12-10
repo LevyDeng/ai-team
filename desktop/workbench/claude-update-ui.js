@@ -4,8 +4,15 @@
   window.createClaudeUpdateView = (container, { request, error }) => {
     let state = {}, pending = false;
     container.className = 'setting-card';
-    container.innerHTML = '<h3>服务器 Claude Code</h3><p>更新服务器 Claude Code，已有任务继续使用原版本。</p><div class="claude-version-summary"><span>当前版本 <strong class="claude-installed">待检查</strong></span><span>最新正式版 <strong class="claude-latest">待检查</strong></span></div><div class="claude-update-actions"><button type="button" data-claude-action="check">检查更新</button><button type="button" data-claude-action="update" class="primary">一键更新</button><button type="button" data-claude-action="rollback">回退上一版</button></div><p class="claude-update-state" role="status"></p><p class="hint">更新后保留上一版，可回退。</p>';
-    function render(next) {
+    container.innerHTML = '<div class="cli-location-header"><h3 class="claude-location-name"></h3><button type="button" data-claude-action="check">检查更新</button></div><div class="cli-update-row"><div><h4>Claude Code</h4><div class="claude-version-summary"><span>当前版本 <strong class="claude-installed">待检查</strong></span><span>最新正式版 <strong class="claude-latest">待检查</strong></span></div><p class="claude-update-state" role="status"></p></div><div class="cli-update-actions"><button type="button" data-claude-action="update" class="primary">一键更新</button><button type="button" data-claude-action="rollback">回退上一版</button></div></div><p class="hint">更新只影响新任务，保留上一版可回退。</p><p class="hint claude-location-other" hidden></p>';
+    let location = '', otherAgents = '';
+    function render(next, name = location, others = otherAgents) {
+      location = name;
+      otherAgents = others;
+      container.querySelector('.claude-location-name').textContent = location;
+      const other = container.querySelector('.claude-location-other');
+      other.textContent = otherAgents;
+      other.hidden = !otherAgents;
       state = next || {};
       container.querySelector('.claude-installed').textContent = state.installed || '待检查';
       container.querySelector('.claude-latest').textContent = state.latest || '待检查';

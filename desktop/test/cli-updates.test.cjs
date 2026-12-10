@@ -107,6 +107,18 @@ test('Batch update skips busy engines, proceeds after failure, and reports serve
   assert.equal(f.updates.snapshot().rows.find(row => row.engine === 'kimi').status, 'install_failed');
 });
 
+test('Location-scoped batch checks every local runtime but never checks or updates the server', async t => {
+  const f = fixture(t);
+  f.add('codex');
+  f.add('claude', { locationId: 'managed' });
+  await f.updates.runBatch('check', { localOnly: true });
+  assert.deepEqual(f.calls, ['check:codex', 'check:antigravity', 'check:kimi', 'check:codebuddy']);
+  assert.equal(f.updates.snapshot().batchResult.checked, 4);
+  await f.updates.runBatch('install', { localOnly: true });
+  assert.deepEqual(f.calls.slice(4), ['install:codex']);
+  assert.equal(f.updates.snapshot().batchResult.installed, 1);
+});
+
 test('A newly enabled role and a manual install share version checks and installation locks', async t => {
   const f = fixture(t);
   f.add('codex', { enabled: false });

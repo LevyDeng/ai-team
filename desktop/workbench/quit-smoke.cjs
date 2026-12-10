@@ -107,11 +107,12 @@ async function run({window, store, app, services, fixture, js, mode}) {
       await js(`document.querySelector('[data-settings-section="updates"]').click()`);
       assert.equal(await js(`Boolean($('app-update-check'))`), app.isPackaged);
       if (!app.isPackaged) assert.match(await js(`$('app-update-title').parentElement.textContent`), /Git/);
-      await js(`$('app-update-release-page').click()`);
+      assert.equal(await js(`Boolean($('app-update-release-page'))`), false);
+      await js(`document.querySelector('[data-settings-section="about"]').click()`);
+      await js(`$('about-release-link').click()`);
       await until(() => Boolean(opened));
       assert.equal(opened, supportUrl + '/releases');
       opened = undefined;
-      await js(`document.querySelector('[data-settings-section="about"]').click()`);
       assert.equal(await js(`$('about-title').textContent`), '关于');
       assert.equal(await js(`document.querySelector('.about-intro .pill').textContent`), 'v' + require('../package.json').version);
       assert.equal(await js(`$('about-notice-title').textContent.trim()`), '合规提示与免责声明');

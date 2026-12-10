@@ -366,9 +366,10 @@ let updateAccepted = false;
 handle('app-update-ready', () => {
   if (updateBoot.job && !updateAccepted) fs.writeFileSync(path.join(updateBoot.job, 'ready'), String(process.pid));
 });
-handle('cli-update-check', engine => engine === undefined ? cliUpdates.runBatch('check') : cliUpdates.check(engine));
+handle('cli-update-check', engine => engine === 'local' ? cliUpdates.runBatch('check', { localOnly: true }) : engine === undefined ? cliUpdates.runBatch('check') : cliUpdates.check(engine));
 handle('cli-update-install', engine => {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
+  if (engine === 'local') return cliUpdates.runBatch('install', { localOnly: true });
   return engine === undefined ? cliUpdates.runBatch('install') : cliUpdates.install(engine);
 });
 handle('models', (input, options) => modelCatalogs.request(input, options));

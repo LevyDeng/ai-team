@@ -337,6 +337,16 @@ async function run(window,store,app,directory,services) {
     role.executable = executable;
     role.enabled = true;
     for (const peer of store.state.roles) if (peer !== role) peer.enabled = false;
+    const managed = store.state.locations.find(location => location.managed) ||
+      { id: 'managed-test-host', name: 'Managed Test VPS', type: 'ssh', os: 'linux', managed: true };
+    if (!store.state.locations.includes(managed)) store.state.locations.push(managed);
+    store.state.locations.push({ id: 'external-test-host', name: 'External Test VPS', type: 'ssh', os: 'linux' });
+    store.state.roles.push({ ...role, id: 'external-test-role', engine: 'cursor', locationId: 'external-test-host', enabled: false });
+    const serverCalls = [];
+    services.claudeUpdater.request = async operation => {
+      serverCalls.push(operation);
+      return services.claudeUpdater.publish({ state: 'complete', installed: '2.1.308', latest: '2.1.325', available: true });
+    };
     let installed = '1.9.0';
     const calls = [];
     updates.fetchLocal = async () => () => { throw new Error('Unexpected network'); };
@@ -360,6 +370,13 @@ async function run(window,store,app,directory,services) {
     await expect('document.querySelector("#cli-nav-badge").textContent', '1');
     await js('document.querySelector("[data-page=settings]").click();document.querySelector("[data-settings-section=updates]").click()');
     await expect('document.querySelector(".cli-update-notice").textContent', '1 个 CLI 有可用更新。');
+    assert.equal(await js("$('cli-managed-title').textContent"), '本机');
+    assert.equal(await js("document.querySelector('.claude-location-name').textContent"), managed.name);
+    assert.equal(await js("$('cli-other-locations').querySelector('h3').textContent"), 'External Test VPS');
+    assert.equal(await js("$('cli-other-locations').querySelector('button').disabled"), true);
+    assert.equal(await js("document.querySelectorAll('.cli-check').length"), 0);
+    assert.equal(await js("Boolean($('app-update-release-page'))"), false);
+    assert.equal(await js("Boolean($('app-update-check'))"), app.isPackaged);
     await js('document.querySelector("[data-settings-section=messages]").click(); document.querySelector("#s-update-badge").click(); document.querySelector("#message-settings-form button[type=submit]").click()');
     await expect('window.desk.snapshot().then(value => value.cliUpdates.reminders)', false);
     await expect('document.querySelector("#cli-nav-badge").hidden', true);
@@ -373,6 +390,13 @@ async function run(window,store,app,directory,services) {
     await js('document.querySelector("[data-cli-action=install]").click()');
     await expect('document.querySelector(".cli-update-batch-status").textContent', '1 项已更新');
     assert.deepEqual(calls, ['check', 'check', 'install']);
+    assert.deepEqual(serverCalls, []);
+    await js("document.querySelector('[data-claude-action=check]').click()");
+    await expect("document.querySelector('.claude-installed').textContent", '2.1.308');
+    assert.deepEqual(serverCalls, ['check']);
+    assert.deepEqual(calls, ['check', 'check', 'install']);
+    await js("document.querySelector('[data-settings-section=about]').click()");
+    assert.equal(await js("Boolean($('about-release-link'))"), true);
     assert.deepEqual(errors, []);
     console.log('CLI update center smoke checks passed.');
     app.exit(0);

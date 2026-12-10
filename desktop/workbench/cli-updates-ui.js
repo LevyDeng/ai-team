@@ -23,18 +23,18 @@
         <div class="checks cli-update-preferences">
           <label><input type="checkbox" data-cli-preference="autoCheck">启动时在后台检查更新</label>
         </div>
-        <p>启动时检查启用角色正在使用的本机托管 CLI，每 12 小时最多成功检查一次。服务器 Claude Code 可手动检查。</p>
+        <p>启动时检查启用角色正在使用的本机托管 CLI，每 12 小时最多成功检查一次。服务器上的更新需要手动检查。</p>
       </section>
       <section class="setting-card" aria-labelledby="cli-managed-title">
-        <h3 id="cli-managed-title">托管 CLI</h3>
-        <p>批量检查和更新仅包含启用角色正在使用的托管 CLI。更新时跳过有任务或终端占用的本机 CLI。</p>
-        <div class="cli-update-actions">
-          <button type="button" data-cli-action="check">检查全部更新</button>
-          <button type="button" data-cli-action="install" class="primary">更新全部可用项</button>
-        </div>
+        <div class="cli-location-header"><h3 id="cli-managed-title">本机</h3><div class="cli-update-actions">
+          <button type="button" data-cli-action="check" aria-label="检查本机 Agent 更新">检查更新</button>
+          <button type="button" data-cli-action="install" class="primary">更新在用项</button>
+        </div></div>
+        <p>批量更新仅包含启用角色正在使用的托管 CLI，并跳过被任务或终端占用的版本。</p>
         <p class="cli-update-notice" role="status" hidden></p>
         <p class="cli-update-batch-status" role="status" hidden></p>
         <div class="cli-update-rows"></div>
+        <p class="hint" id="cli-local-other" hidden></p>
       </section>`;
     const find = selector => container.querySelector(selector);
     const preferences = [...container.querySelectorAll('[data-cli-preference]')];
@@ -54,23 +54,21 @@
       catch (problem) { error(problem); }
       finally { saving.delete(key); render(state); }
     };
-    for (const button of container.querySelectorAll('[data-cli-action]')) button.onclick = () => run(button.dataset.cliAction);
+    for (const button of container.querySelectorAll('[data-cli-action]')) button.onclick = () => run(button.dataset.cliAction, 'local');
 
     function addRow(engine) {
       const element = document.createElement('section');
       element.className = 'cli-update-row';
-      element.innerHTML = `<div><h4>${names[engine]} <span class="hint">· 本机</span></h4>
+      element.innerHTML = `<div><h4>${names[engine]}</h4>
         <p class="cli-update-versions"></p><p class="cli-update-source"></p><p class="cli-update-status" role="status"></p>
         </div><div class="cli-update-actions">
-          <button type="button" class="cli-check">检查</button><button type="button" class="cli-install">更新</button>
+          <button type="button" class="cli-install">更新</button>
         </div>`;
       const get = selector => element.querySelector(selector);
       const row = {
         versions: get('.cli-update-versions'), source: get('.cli-update-source'), status: get('.cli-update-status'),
-        check: get('.cli-check'), install: get('.cli-install'),
+        install: get('.cli-install'),
       };
-      row.check.setAttribute('aria-label', '检查 ' + names[engine] + ' 更新');
-      row.check.onclick = () => run('check', engine);
       row.install.onclick = () => run('install', engine);
       find('.cli-update-rows').append(element);
       rows.set(engine, row);
@@ -91,8 +89,8 @@
       const summary = find('.cli-update-batch-status');
       summary.textContent = batchStatus(state);
       summary.hidden = !summary.textContent;
-      find('[data-cli-action="check"]').disabled = Boolean(state.batch) || !state.canCheckAll;
-      find('[data-cli-action="install"]').disabled = Boolean(state.batch) || !state.count;
+      find('[data-cli-action="check"]').disabled = Boolean(state.batch) || !state.rows?.some(item => !item.pending);
+      find('[data-cli-action="install"]').disabled = Boolean(state.batch) || !state.rows?.some(item => item.usingManaged && item.available && !item.pending && !item.blockers.length);
       for (const item of state.rows || []) {
         if (!Object.hasOwn(names, item.engine)) continue;
         const row = rows.get(item.engine) || addRow(item.engine);
@@ -107,7 +105,6 @@
             item.latest && !item.managed ? '可以安装托管版本。' :
             item.installed && item.latest ? (item.installed === item.latest ? '已是最新版。' : '当前版本无需更新。') : '');
         row.status.hidden = !row.status.textContent;
-        row.check.disabled = Boolean(item.pending);
         row.install.disabled = Boolean(state.batch || item.pending || item.blockers.length || (item.managed ? !item.available : !item.latest));
         row.install.textContent = item.managed ? '更新' : '安装';
         row.install.setAttribute('aria-label', row.install.textContent + ' ' + names[item.engine]);

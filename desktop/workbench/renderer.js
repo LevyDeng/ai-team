@@ -2792,6 +2792,7 @@ function renderAbout() {
         <p class="about-summary">在同一个项目内组织多个 AI 角色单聊、接力讨论或按工作流分工，支持接入本机或 Linux VPS 上的 Claude Code、Codex CLI 等工具，并在工作台内直接查看项目文件与共享终端。</p>
         <p class="about-summary">对话记录、API 密钥和登录态均保存在本地。</p>
         <div class="about-links">
+          <button type="button" id="about-release-link" class="quiet about-repo-button">GitHub 发布页</button>
           <button type="button" id="about-repo-link" class="quiet about-repo-button">${icon('brand-github')}GitHub 仓库 · LevyDeng/ai-team${icon('external-link')}</button>
         </div>
       </div>
@@ -2823,6 +2824,7 @@ function renderAbout() {
   const openRepo = () => action(() => api['workbench-support']());
   $('about-github').onclick = openRepo;
   $('about-repo-link').onclick = openRepo;
+  $('about-release-link').onclick = () => action(() => api['app-update-release-page']());
 }
 function renderSettings() {
   const themeList = window.deskThemes?.themes || [
@@ -2956,21 +2958,42 @@ function renderAppUpdate() {
   $('app-update-install').hidden = appUpdate.status !== 'ready';
 }
 
+function renderCliUpdateLocations(value) {
+  cliUpdatesView.render(value.cliUpdates);
+  const extras = (locationId, handled) => {
+    const names = [...new Set(value.roles.filter(r => r.locationId === locationId && !handled.includes(r.engine))
+      .map(r => engineLabel(r.engine)))];
+    return names.length ? '需自行管理：' + names.join('、') : '';
+  };
+  const localOther = $('cli-local-other');
+  localOther.textContent = extras('local', (value.cliUpdates?.rows || []).map(row => row.engine));
+  localOther.hidden = !localOther.textContent;
+  const managedId = value.claudeUpdate?.locationId;
+  const managed = value.locations.find(location => location.id === managedId);
+  const claudePanel = $('claude-updater');
+  claudePanel.hidden = !managed;
+  if (managed) claudeUpdateView.render(value.claudeUpdate, managed.name, extras(managed.id, ['claude']));
+  $('cli-other-locations').innerHTML = value.locations.filter(location =>
+    location.id !== 'local' && location.id !== managedId && value.roles.some(role => role.locationId === location.id))
+    .map(location => `<section class="setting-card"><div class="cli-location-header">
+      <h3>${esc(location.name)}</h3><button type="button" disabled>检查更新</button></div>
+      <p>${esc(extras(location.id, []))}</p><p class="hint">此位置未接入更新管理，请在该机器上自行检查。</p></section>`).join('');
+}
+
 function renderUpdateCenter() {
   const source = state.appPackaged === false;
   $('editor-view').innerHTML = `<div class="editor simple-form cli-updates-page"><header><h1>更新中心</h1></header>
     <section class="setting-card" aria-labelledby="app-update-title">
       <h3 id="app-update-title">应用更新</h3>
-      ${source ? '<p>当前从源码启动。通过 Git 同步代码后，重启应用即可使用更新。</p>' : `<p>当前版本 v${esc(state.appVersion)}</p>`}
+      ${source ? '<p>源码版不支持应用内更新，请通过 Git 同步后重启。</p>' : `<p>当前版本 v${esc(state.appVersion)}</p>`}
       <div class="cli-update-actions">
         ${source ? '' : `<button type="button" id="app-update-check">检查应用更新</button>
         <button type="button" id="app-update-download" hidden>下载更新</button>
         <button type="button" id="app-update-install" hidden>更新并重启</button>`}
-        <button type="button" id="app-update-release-page">查看 GitHub 发布页</button>
       </div>
       ${source ? '' : '<p class="hint" id="app-update-status" role="status"></p>'}
     </section>
-    <div id="cli-updates"></div><div id="claude-updater"></div><p class="hint">包括 Claude Code、OpenCode、Cursor Agent、WorkBuddy 以及自定义 ACP 角色正在使用的 CLI，可在此检查并安装可用更新。</p></div>`;
+    <div id="cli-updates"></div><div id="claude-updater"></div><div id="cli-other-locations"></div></div>`;
   cliUpdatesView = window.createCliUpdatesView($('cli-updates'), {
     request: (verb, ...args) => api['cli-update-' + verb](...args),
     error: problem => toast(problem.message),
@@ -2978,9 +3001,7 @@ function renderUpdateCenter() {
   claudeUpdateView = window.createClaudeUpdateView($('claude-updater'), {
     request: operation => api['claude-cli'](operation), error: problem => toast(problem.message),
   });
-  cliUpdatesView.render(state.cliUpdates);
-  claudeUpdateView.render(state.claudeUpdate);
-  $('app-update-release-page').onclick = () => action(() => api['app-update-release-page']());
+  renderCliUpdateLocations(state);
   if (source) return;
   $('app-update-check').onclick = async () => {
     appUpdate = { status: 'checking' };
@@ -4362,8 +4383,7 @@ api.on('state', value => {
   }
   if ($('usage-center') && $('dialog').open) usageCenter?.render(value);
   if (page === 'settings' && settingsSection === 'updates') {
-    cliUpdatesView?.render(value.cliUpdates);
-    claudeUpdateView?.render(value.claudeUpdate);
+    if (cliUpdatesView) renderCliUpdateLocations(value);
   }
   if (page === 'projects' && !project() && state.projects.length) {
     projectId = orderedProjects()[0]?.id;
