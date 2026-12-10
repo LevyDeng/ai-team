@@ -7,10 +7,22 @@ let backgroundRemaining=0;
 let cursor;
 const cursorEffort = { id:'reasoning_effort', category:'thought_level', type:'select', currentValue:'high',
   options:['low','medium','high','xhigh'].map(value => ({value, name:value})) };
+const flatCursorModels = ['auto', 'grok-4.7-low', 'grok-4.7-high', 'grok-4.7-high-fast'];
+const flatCursor = process.argv.includes('--fixture-flat-cursor');
+const legacyCursor = process.argv.includes('--fixture-legacy-cursor');
 const cursorOptions = [
   {id:'model',category:'model',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'},{value:'grok-4.7',name:'Grok 4.7'}]},
   cursorEffort,
+  {id:'context',category:'model_config',currentValue:'128k',options:['128k','256k'].map(value=>({value,name:value}))},
+  {id:'fast',category:'model_config',currentValue:'false',options:['false','true'].map(value=>({value,name:value}))},
 ];
+if (flatCursor) {
+  const modelOption = cursorOptions[0];
+  modelOption.currentValue = 'auto';
+  modelOption.options = flatCursorModels.map(value => ({value,name:value}));
+  cursorOptions.length = 1;
+}
+let legacyModel = 'auto';
 function commandUpdate(id, status, extra = {}) {
   const sessionUpdate = status === 'in_progress' ? 'tool_call' : 'tool_call_update';
   notify({sessionUpdate, toolCallId:id, name:'run_command', status, kind:'execute', ...extra});
@@ -20,6 +32,12 @@ input.on('line',line=>{
   if(message.method==='initialize'){
     cursor=message.params.clientCapabilities?._meta?.parameterizedModelPicker;
     return send({id:message.id,result:{protocolVersion:1,agentCapabilities:{mcpCapabilities:{http:!process.argv.includes('--no-http')}}}});
+  }
+  if(cursor && legacyCursor && message.method==='session/new')return send({id:message.id,result:{sessionId:'fixture-session',models:{currentModelId:legacyModel,availableModels:flatCursorModels.map(modelId=>({modelId,name:modelId}))}}});
+  if(cursor && legacyCursor && message.method==='session/set_model'){
+    if (!flatCursorModels.includes(message.params.modelId)) return send({id:message.id,error:{code:-32602,message:'Invalid model'}});
+    legacyModel=message.params.modelId;
+    return send({id:message.id,result:{}});
   }
   if(message.method==='session/new'){servers=message.params.mcpServers;return send({id:message.id,result:{sessionId:'fixture-session',models:{availableModels:[{modelId:'fixture-model',name:'Fixture model'}]},modes:{availableModes:[{id:'plan',name:'Plan'}]},configOptions:cursor ? cursorOptions : [{id:'model',category:'model',options:[{value:'fixture-model',name:'Fixture model'}]},{id:'thought_level',category:'thought_level',options:[{value:'high',name:'High'},{value:'medium',name:'Medium'}]}]}});}
   if(message.method==='cursor/list_available_models')return send({id:message.id,result:{models:[
@@ -39,6 +57,11 @@ input.on('line',line=>{
   if(message.method==='session/prompt'){
     prompt=message;
     const text=message.params.prompt[0].text;
+    if ((flatCursor || legacyCursor) && text==='CURSOR_FLAT_FIXTURE') {
+      const model = legacyCursor ? legacyModel : cursorOptions[0].currentValue;
+      notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Selected '+model}});
+      return send({id:message.id,result:{stopReason:'end_turn'}});
+    }
     if(text.startsWith('Continue the same workflow step.')){
       if(backgroundRemaining || message.params.sessionId!=='fixture-session'){
         return send({id:message.id,error:{code:-32603,message:'Background validation started before exit or in another session'}});

@@ -34,8 +34,8 @@ test('A normal ACP chat turn can create its first editable workflow through MCP'
   assert.equal(chat.workflowRuns,undefined);
 });
 
-function client(t,permission='workspace-write'){
-  const child=spawn(process.execPath,[entry],{windowsHide:true,stdio:['pipe','pipe','pipe']});const state={text:''};const acp=new AcpClient(child,state,()=>{},{permission});t.after(()=>{acp.close();child.kill();});return {acp,state};
+function client(t,permission='workspace-write',flags=[]){
+  const child=spawn(process.execPath,[entry,...flags],{windowsHide:true,stdio:['pipe','pipe','pipe']});const state={text:''};const acp=new AcpClient(child,state,()=>{},{permission});t.after(()=>{acp.close();child.kill();});return {acp,state};
 }
 test('ACP carries long prompts on stdin, streams output and refuses extra permissions by default',async t=>{
   const {acp,state}=client(t);await acp.initialize();await acp.session(process.cwd(),{fixture:{command:'node',args:['fixture.js'],env:{FIXTURE:'value'}},http:{url:'https://example.test/mcp',headers:{Authorization:'Bearer fixture'}}});await acp.prompt('x'.repeat(160000));
@@ -207,20 +207,41 @@ test('Stopping a custom ACP workflow notifies its native session before stopping
 });
 test('Cursor applies the saved model parameter through ACP and reports the confirmed value',async t=>{
   const {acp,state}=client(t);
-  acp.role={engine:'cursor',model:'grok-4.7[reasoning_effort=low]'};
+  acp.role={engine:'cursor',model:'grok-4.7[context=256k,reasoning_effort=low,fast=true]'};
   await acp.initialize();
   const session=await acp.session(process.cwd(),{});
   await acp.configure(session);
   assert.equal(state.actualModel,'grok-4.7');
-  assert.match(state.terminal,/Cursor confirmed session model\] grok-4\.7\[reasoning_effort=low\]/);
+  assert.match(state.terminal,/Cursor confirmed session model\] grok-4\.7\[reasoning_effort=low,context=256k,fast=true\]/);
+  assert.equal(state.note, undefined);
   acp.role.model='grok-4.7[reasoning_effort=invalid]';
   await assert.rejects(acp.configure(session),/invalid/);
 });
-test('Cursor ask mode starts with the base model ID and leaves parameters to ACP',()=>{
+test('Cursor defers parameterized models until ACP can inspect the installed CLI catalog',()=>{
   const model='grok-4.7[context=256k,fast=true]';
-  assert.deepEqual(vendors.args({engine:'cursor',model,permission:'read-only'}),['--model','grok-4.7','--mode','ask','acp']);
-  assert.deepEqual(vendors.args({engine:'cursor',model,permission:'workspace-write'}),['--model',model,'acp']);
+  assert.deepEqual(vendors.args({engine:'cursor',model,permission:'read-only'}),['--mode','ask','acp']);
+  assert.deepEqual(vendors.args({engine:'cursor',model,permission:'workspace-write'}),['acp']);
+  assert.deepEqual(vendors.args({engine:'cursor',model,permission:'danger-full-access'}),['--force','acp']);
+  assert.deepEqual(vendors.args({engine:'cursor',model:'grok-4.7-high-fast',permission:'workspace-write'}),['--model','grok-4.7-high-fast','acp']);
 });
+for (const flavor of ['flat', 'legacy']) {
+  test('Cursor selects the advertised variant before sending a prompt: '+flavor,async t=>{
+    const {acp,state}=client(t,'workspace-write',['--fixture-'+flavor+'-cursor']);
+    acp.role={engine:'cursor',model:'grok-4.7[context=256k,reasoning_effort=high,fast=true]'};
+    await acp.initialize();
+    const session=await acp.session(process.cwd(),{});
+    await acp.configure(session);
+    await acp.prompt('CURSOR_FLAT_FIXTURE');
+    assert.equal(state.actualModel,'grok-4.7-high-fast');
+    assert.equal(state.text,'Selected grok-4.7-high-fast');
+    assert.match(state.note,/256k/);
+    assert.match(state.terminal,/Cursor confirmed session model\] grok-4\.7-high-fast/);
+    acp.role.model='grok-4.7[reasoning_effort=low,fast=true]';
+    await assert.rejects(acp.configure(session),/Cursor/);
+    acp.role.model='grok-4.7[reasoning_effort=high,fast=true,unknown=value]';
+    await assert.rejects(acp.configure(session),/Cursor/);
+  });
+}
 test('Antigravity workflow waits for every finite background command and verifies in the same session', {timeout:10000}, async t=>{
   const directory=fixture(t);
   const store=new Store(directory,directory);

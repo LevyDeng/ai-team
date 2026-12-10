@@ -226,8 +226,9 @@ function args(role) {
   if (role.engine === 'dsh') return ['--profile', 'acp'];
   if(role.engine==='antigravity')return ['acp','--process-per-session',...(role.permission==='danger-full-access'?['--dangerously-skip-permissions']:[])];
   const result=[];
-  // Cursor ask mode rejects parameterized model IDs at startup; ACP applies the parameters after the session opens.
-  if(role.model)result.push('--model',role.engine==='cursor'&&role.permission==='read-only'?require('./chat-settings.js').parseCursorModel(role.model).id:role.model);
+  // Cursor CLI startup may accept only flat IDs, even when its ACP picker exposes parameters.
+  const deferCursorModel = role.engine === 'cursor' && require('./chat-settings.js').parseCursorModel(role.model).parameters.size;
+  if(role.model && !deferCursorModel)result.push('--model',role.model);
   if(role.effort && catalog[role.engine].effort)result.push('--effort',role.effort);
   if(role.engine==='kimi') {
     if(role.permission==='read-only')result.push('--plan');

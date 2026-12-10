@@ -312,14 +312,28 @@ class AcpClient {
     const modelOption = options.find(option => option.category === 'model' || option.id === 'model');
     let selected = modelOption?.currentValue || session.models?.currentModelId;
     const matchModel = values => {
-      if (values.includes(this.role.model)) return this.role.model;
-      const variants = requested.parameters.size ? [] : values.filter(value => parseCursorModel(value).id === requested.id);
-      return variants.length === 1 ? variants[0] : undefined;
+      if (values.includes(this.role.model)) return { id: this.role.model };
+      if (!requested.parameters.size) {
+        const variants = values.filter(value => parseCursorModel(value).id === requested.id);
+        return variants.length === 1 ? { id: variants[0] } : undefined;
+      }
+      // Only use a flat variant the current session explicitly advertises. Do not
+      // silently downgrade reasoning, speed, or model family.
+      const effort = requested.parameters.get('reasoning_effort');
+      const fast = requested.parameters.get('fast');
+      if ([...requested.parameters.keys()].some(key => !['reasoning_effort', 'fast', 'context'].includes(key)) ||
+          (effort !== undefined && !/^(none|minimal|low|medium|high|xhigh|extra-high|max)$/.test(effort)) ||
+          (fast !== undefined && !['true', 'false'].includes(fast))) return;
+      const id = requested.id + (effort ? '-' + effort : '') + (fast === 'true' ? '-fast' : '');
+      if (values.includes(id)) return { id, unappliedContext: requested.parameters.get('context') };
     };
+    let unappliedContext;
     if (requested.id && modelOption) {
       const choices = modelOption.options.flatMap(item => item.options || [item]);
       const parameterized = choices.some(choice => choice.value === requested.id);
-      const target = parameterized ? requested.id : matchModel(choices.map(choice => choice.value));
+      const match = parameterized ? { id: requested.id } : matchModel(choices.map(choice => choice.value));
+      const target = match?.id;
+      unappliedContext = match?.unappliedContext;
       if (!target) {
         throw new Error('Cursor 未提供此模型或变体。请刷新列表并重新选择。');
       }
@@ -347,7 +361,9 @@ class AcpClient {
       }
       selected = target;
     } else if (requested.id && selected !== this.role.model) {
-      const target = matchModel((session.models?.availableModels || []).map(model => model.modelId));
+      const match = matchModel((session.models?.availableModels || []).map(model => model.modelId));
+      const target = match?.id;
+      unappliedContext = match?.unappliedContext;
       if (!target) {
         throw new Error('Cursor 无法确认此模型。请刷新列表并重新选择。');
       }
@@ -362,6 +378,11 @@ class AcpClient {
       }
     }
     this.state.actualModel = confirmed.id;
+    if (unappliedContext) {
+      const note = 'Cursor 当前只提供模型档位 ' + confirmed.id + '，无法单独指定 ' + unappliedContext + ' 上下文；本轮使用该档位的默认上下文。';
+      this.state.note = [this.state.note, note].filter(Boolean).join('\n');
+      terminal(this.state, '\r\n' + note + '\r\n');
+    }
     terminal(this.state, '\r\n[Cursor confirmed session model] ' + formatCursorModel(confirmed.id, confirmed.parameters) + '\r\n');
     this.update();
   }
