@@ -44,6 +44,7 @@ async function run(window, { uiV2, wantsV2, themes, store, emit, agents, data, i
     return message;
   };
   emit();
+  await until(() => evaluate('document.querySelector(".title-brand").textContent.trim() === "AI 小队" && document.querySelector(".title-logo")?.naturalWidth === 128'), 'Branded desktop title bar and compact icon render');
   await until(() => evaluate('document.querySelectorAll(".chat-list li").length === 4 && document.querySelectorAll(".message").length === 4'), 'Project, chat and message list load');
   const menuTrigger = '.app-menu-trigger';
   const toggleMenu = () => evaluate(`document.querySelector('${menuTrigger}').click()`);
@@ -454,6 +455,7 @@ async function verifyPhone({ store, fixture, agents, until, bridge }) {
   const page = source => window.webContents.executeJavaScript(source);
   try {
     await window.loadURL(base + '/workbench/');
+    assert.equal(await page(`document.querySelector('link[rel="apple-touch-icon"]').getAttribute('href')`), 'icons/app-icon-v2.png');
     await until(() => page('document.documentElement.dataset.mobileWorkbench === "v2" && !!document.querySelector("#mobile-pair-input")'), 'Phone shows shared v2 and pairing form');
     await page(`document.querySelector('#mobile-pair-input').value = ${JSON.stringify(pairing.pairing.token)};
       document.querySelector('#mobile-pair-form').requestSubmit()`);

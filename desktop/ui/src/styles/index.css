@@ -136,6 +136,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 /* Workbench shell and conversation */
 .workspace { height: 100dvh; min-height: 0; }
 .titlebar { z-index: 2; gap: 10px; }
+.title-brand { display: flex; align-items: center; flex: none; gap: 4px; font-size: 12px; font-weight: 650; }
 .title-logo { width: 26px; height: 26px; flex: none; }
 .titlebar[data-full-screen] { isolation: isolate; }
 .titlebar :is(details, summary, label, input) { -webkit-app-region: no-drag; }
@@ -282,7 +283,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 @media (max-width: 620px) {
   .workspace { --sidebar-width: min(31vw, 172px); }
   .composer { padding-inline: 10px; }
-  .participants, .title-logo { display: none; }
+  .participants, .title-brand { display: none; }
   .reading-column { padding-inline: 12px; }
   .message-user .message-body { max-width: 90%; }
 }
@@ -509,7 +510,7 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
   .titlebar { padding-inline: 6px; gap: 5px; }
-  .titlebar .title-logo, .titlebar .participants { display: none; }
+  .titlebar .title-brand, .titlebar .participants { display: none; }
   .titlebar .title-project-picker { display: none; }
   .drawer-project-picker { display: block; }
   .drawer-project-picker .project-picker { width: 100%; }

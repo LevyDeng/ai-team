@@ -10,15 +10,9 @@
   "theme_color": "#17a74e",
   "icons": [
     {
-      "src": "icons/app-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "icons/message-circle.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "icons/app-icon-v2.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

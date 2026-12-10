@@ -1,5 +1,8 @@
 const executorArg = process.argv.indexOf('--local-task-executor');
-if (executorArg !== -1) { require('./local-executor-entry.cjs').launch(process.argv[executorArg + 1]); }
+if (executorArg !== -1) {
+  if (process.platform === 'darwin') require('electron').app.setActivationPolicy('accessory');
+  require('./local-executor-entry.cjs').launch(process.argv[executorArg + 1]);
+}
 else if (process.argv.includes('--legacy')) { require('../main.cjs'); } else {
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, nativeImage, safeStorage, nativeTheme, net, session } = require('electron');
 const fs = require('node:fs');
@@ -2287,8 +2290,8 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
   handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
-    if (uiV2 && process.platform === 'darwin') {
-      app.setName('AI 小队');
+    if (process.platform === 'darwin') {
+      if (uiV2) app.setName('AI 小队');
       app.dock.setIcon(brandIcon);
     }
     const w = createWindow();
@@ -2305,7 +2308,7 @@ async function requestQuit(restart = false, applyUpdate = false, launchOptions) 
       { role: 'quit', label: '退出' },
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      { label: macDictation ? app.name : '文件', submenu: appCommands },
+      { label: macDictation ? 'AI 小队' : '文件', submenu: appCommands },
       { role: 'editMenu', label: '编辑', submenu: [
         { label: '撤销', role: 'undo' }, { label: '重做', role: 'redo' }, { type: 'separator' },
         { label: '剪切', role: 'cut' }, { label: '复制', role: 'copy' },

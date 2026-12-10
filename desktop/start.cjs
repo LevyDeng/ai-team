@@ -73,7 +73,7 @@ if (process.argv.findLast(arg => arg.startsWith('--ui=')) !== '--ui=legacy') {
   const stamp = fs.statSync(index, { throwIfNoEntry: false })?.mtimeMs || 0;
   const lock = path.join(ui, 'package-lock.json');
   const sourceFiles = fs.existsSync(lock)
-    ? ['index.html', 'vite.config.ts', 'package.json', 'package-lock.json', '../workbench/graph-workflow-ui.js', '../workbench/icons/app-icon-v2.svg',
+    ? ['index.html', 'vite.config.ts', 'package.json', 'package-lock.json', '../workbench/graph-workflow-ui.js', '../workbench/icons/app-mark.png',
       ...fs.readdirSync(path.join(ui, 'src'), { recursive: true, withFileTypes: true })
         .filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name))]
     : [];
@@ -91,6 +91,13 @@ if (process.argv.findLast(arg => arg.startsWith('--ui=')) !== '--ui=legacy') {
       console.error('Unable to build the workbench:', build.error?.message || build.status);
       process.exit(build.status || 1);
     }
+  }
+}
+if (process.platform === 'darwin') {
+  try { binary = require('./macos-app.cjs').prepareMacApp(binary, path.join(root, '.runtime')); }
+  catch (error) {
+    console.error('无法准备 AI 小队应用外壳，请检查磁盘空间和项目目录权限。', error.message);
+    process.exit(1);
   }
 }
 const env = { ...process.env };

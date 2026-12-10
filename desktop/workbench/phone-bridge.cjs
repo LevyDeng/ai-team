@@ -1014,8 +1014,8 @@ class PhoneBridge {
         '<meta name="apple-mobile-web-app-capable" content="yes">' +
         '<meta name="apple-mobile-web-app-status-bar-style" content="default">' +
         '<meta name="apple-mobile-web-app-title" content="AI 小队">' +
-        '<link rel="icon" type="image/svg+xml" href="icons/app-icon.svg">' +
-        '<link rel="apple-touch-icon" href="icons/app-icon.svg">' +
+        '<link rel="icon" type="image/png" href="icons/app-icon-v2.png">' +
+        '<link rel="apple-touch-icon" href="icons/app-icon-v2.png">' +
         '<link rel="manifest" href="manifest.webmanifest">'
       );
       html = html.replace(
@@ -1026,9 +1026,7 @@ class PhoneBridge {
         // Keep the shell at /workbench/ so paired sessions and relative API URLs are shared.
         html = html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-mobile-workbench="v2">')
           .replace(/(src|href)="\.\/assets\//g, '$1="ui-dist/assets/')
-          .replace('<script type="module"', '<script defer src="mobile-bridge.js"></script><script type="module"')
-          .replaceAll('icons/app-icon.svg', 'icons/app-icon-v2.png')
-          .replace('rel="icon" type="image/svg+xml"', 'rel="icon" type="image/png"');
+          .replace('<script type="module"', '<script defer src="mobile-bridge.js"></script><script type="module"');
       } else {
         if (!html.includes('href="mobile.css"')) {
           html = html.replace(

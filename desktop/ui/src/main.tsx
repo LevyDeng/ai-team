@@ -17,7 +17,7 @@ import { WorkflowPanel } from '@/components/chat/workflows'
 import { Composer } from '@/components/chat/composer'
 import { ImportProjects, NewChat } from '@/components/chat/project-dialogs'
 import { connectWorkspace, useWorkspace } from '@/stores/workspace'
-import brandIcon from '../../workbench/icons/app-icon-v2.svg'
+import brandIcon from '../../workbench/icons/app-mark.png'
 import './styles/index.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
@@ -112,7 +112,7 @@ function App() {
     <header className="titlebar">
       {showingChat && <Button className="mobile-chat-toggle" variant="ghost" size="icon-sm" aria-label="会话列表"
         aria-controls="chat-sidebar" aria-expanded={showChats} onClick={() => setShowChats(!showChats)}><List /></Button>}
-      <img className="title-logo" src={brandIcon} alt="AI 小队" />
+      <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
       <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pages.find((item) => item.id === page)?.label}</h1>
         {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
