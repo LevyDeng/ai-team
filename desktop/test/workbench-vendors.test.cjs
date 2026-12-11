@@ -64,8 +64,8 @@ test('New native engines validate local account use, preserve permissions, and d
     const role=store.saveRole({...base,id:undefined,engine,model:'fixture-model',effort:'high',permission:'danger-full-access',codexLoginSource:'isolated'});
     assert.equal(store.saveRole({...role,permission:undefined}).permission,'danger-full-access');
     assert.equal(role.effort,engine==='cursor'?'':'high');
-    const args=vendors.args(role);if(engine!=='antigravity')assert(args.includes('fixture-model'));assert(!args.includes('--api-key'));
-    assert.equal(args.includes('--effort'),vendors.catalog[engine].effort&&engine!=='antigravity');
+    const args=vendors.args(role);if(engine==='dsh')assert.deepEqual(args,['--profile','acp']);else if(engine!=='antigravity')assert(args.includes('fixture-model'));assert(!args.includes('--api-key'));
+    assert.equal(args.includes('--effort'),vendors.catalog[engine].effort&&!['antigravity','dsh'].includes(engine));
     assert.throws(()=>store.saveRole({...role,provider:'openai'}),/Codex adapter/);
   }
   const moonshot=store.saveRole({...base,provider:'moonshot'});assert.equal(moonshot.provider,'moonshot');
@@ -123,6 +123,8 @@ test('Built-in ACP adapters complete fixture jobs and query models without a pro
       assert.deepEqual(models.find(model=>model.id==='grok-4.7')?.parameters,[
         {id:'reasoning_effort',category:'thought_level',defaultValue:'high',values:['low','medium','high','xhigh']},
       ]);
+    }else if(engine==='dsh'){
+      assert.deepEqual(models,[{id:'fixture-model',label:'Fixture model',description:undefined,efforts:['high','medium'],defaultEffort:'medium'}]);
     }else assert.deepEqual(models,engine==='antigravity'?[{id:'fixture-model',label:'Fixture model'}]:[{id:'fixture-model',label:'Fixture model',description:undefined}]);
   }
 });

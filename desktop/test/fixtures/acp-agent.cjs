@@ -5,6 +5,11 @@ const input=readline.createInterface({input:process.stdin});
 let prompt,servers=[];
 let backgroundRemaining=0;
 let cursor;
+const dsh = process.argv.includes('--profile') && process.argv.includes('acp');
+const dshOptions = [
+  {id:'model',category:'model',currentValue:'',options:[{value:'fixture-model',name:'Fixture model'}]},
+  {id:'thought_level',category:'thought_level',currentValue:'medium',options:[{value:'high',name:'High'},{value:'medium',name:'Medium'}]},
+];
 const cursorEffort = { id:'reasoning_effort', category:'thought_level', type:'select', currentValue:'high',
   options:['low','medium','high','xhigh'].map(value => ({value, name:value})) };
 const flatCursorModels = ['auto', 'grok-4.7-low', 'grok-4.7-high', 'grok-4.7-high-fast'];
@@ -39,15 +44,15 @@ input.on('line',line=>{
     legacyModel=message.params.modelId;
     return send({id:message.id,result:{}});
   }
-  if(message.method==='session/new'){servers=message.params.mcpServers;return send({id:message.id,result:{sessionId:'fixture-session',models:{availableModels:[{modelId:'fixture-model',name:'Fixture model'}]},modes:{availableModes:[{id:'plan',name:'Plan'}]},configOptions:cursor ? cursorOptions : [{id:'model',category:'model',options:[{value:'fixture-model',name:'Fixture model'}]},{id:'thought_level',category:'thought_level',options:[{value:'high',name:'High'},{value:'medium',name:'Medium'}]}]}});}
+  if(message.method==='session/new'){servers=message.params.mcpServers;return send({id:message.id,result:{sessionId:'fixture-session',models:{availableModels:[{modelId:'fixture-model',name:'Fixture model'}]},modes:{availableModes:[{id:'plan',name:'Plan'}]},configOptions:cursor ? cursorOptions : dsh ? dshOptions : [{id:'model',category:'model',options:[{value:'fixture-model',name:'Fixture model'}]},{id:'thought_level',category:'thought_level',options:[{value:'high',name:'High'},{value:'medium',name:'Medium'}]}]}});}
   if(message.method==='cursor/list_available_models')return send({id:message.id,result:{models:[
     {value:'fixture-model',name:'Fixture model',configOptions:[]},
     {value:'grok-4.7',name:'Grok 4.7',configOptions:[cursorEffort]},
   ]}});
-  if(cursor && message.method==='session/set_config_option'){
-    const option=cursorOptions.find(item=>item.id===message.params.configId);
+  if((cursor || dsh) && message.method==='session/set_config_option'){
+    const options = dsh ? dshOptions : cursorOptions; const option=options.find(item=>item.id===message.params.configId);
     if(option?.options.some(choice=>choice.value===message.params.value))option.currentValue=message.params.value;
-    return send({id:message.id,result:{configOptions:cursorOptions}});
+    return send({id:message.id,result:{configOptions:options}});
   }
   if(['session/set_config_option','session/set_mode','session/set_model'].includes(message.method))return send({id:message.id,result:{}});
   if(message.method==='session/cancel' && prompt?.params.prompt[0].text.includes('CUSTOM_CANCEL_FIXTURE')){
