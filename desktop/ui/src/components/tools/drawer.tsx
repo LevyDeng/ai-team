@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
+import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -267,8 +267,9 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, w
         onLostPointerCapture={() => { drag.current = null }} />}
       <header>
         <h2>{modes.find((item) => item.id === mode)?.label}</h2>
-        <Button className="tools-wide-toggle" type="button" variant="outline" size="sm" aria-pressed={isWide}
-          onClick={() => setWide(current => !current)}>{isWide ? '还原' : '展开'}</Button>
+        <Button className="tools-wide-toggle" type="button" variant="ghost" size="icon-sm" aria-pressed={isWide}
+          aria-label={isWide ? '还原' : '展开'} title={isWide ? '还原' : '展开'}
+          onClick={() => setWide(current => !current)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>
       </header>
       {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
         disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>

@@ -18,11 +18,15 @@ async function verifyTools(page) {
   await page('document.querySelector(".tools-buttons button[title=任务输出]").click()');
   await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
   assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-right") !== null'), true);
-  assert(await page(drawer + '.querySelector("header .tools-wide-toggle")?.textContent === "展开"'));
+  assert(await page(drawer + '.querySelector("header .tools-wide-toggle")?.getAttribute("aria-label") === "展开"'));
+  const expandIcon = await page(drawer + '.querySelector(".tools-wide-toggle svg")?.innerHTML');
+  assert.ok(expandIcon);
   await page(drawer + '.querySelector(".tools-wide-toggle").click()');
   await untilPage(page, 'document.querySelector(".tools-wrapper[data-wide=true]") !== null');
+  assert(await page(drawer + '.querySelector(".tools-wide-toggle")?.getAttribute("aria-label") === "还原"'));
+  assert.notEqual(await page(drawer + '.querySelector(".tools-wide-toggle svg")?.innerHTML'), expandIcon);
   await page(drawer + '.querySelector(".tools-wide-toggle").click()');
-  await untilPage(page, drawer + '.querySelector(".tools-wide-toggle")?.textContent === "展开"');
+  await untilPage(page, drawer + '.querySelector(".tools-wide-toggle")?.getAttribute("aria-label") === "展开"');
   await page(toggle + '.click()');
   await untilPage(page, '!' + drawer);
   assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-left") !== null'), true);
