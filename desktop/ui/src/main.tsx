@@ -60,6 +60,7 @@ function App() {
   }, [])
   const [selectedProject, setProject] = useState('')
   const [selectedChat, setChat] = useState('')
+  const [startWithChat, setStartWithChat] = useState(false)
   const [showChats, setShowChats] = useState(false)
   const [workflowRequest, setWorkflowRequest] = useState<{ chatId: string; proposal: Message; sequence: number }>()
   const [filter, setFilter] = useState<Filter>('all')
@@ -148,6 +149,12 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = theme }, [theme])
 
   async function chooseProject(id: string) {
+    if (id !== project?.id) {
+      setStartWithChat(true)
+      setActivityRequest(undefined)
+      setWorkflowRequest(undefined)
+      setRunView(undefined)
+    }
     setLogin(undefined)
     setProject(id)
     setChat('')
@@ -310,7 +317,7 @@ function App() {
     </main>
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
       roles={snapshot?.roles || []} loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
-      workflow={workflow} workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
+      startCollapsed={startWithChat} workflow={workflow} workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}
       ref={bindDialog} onClose={event => {

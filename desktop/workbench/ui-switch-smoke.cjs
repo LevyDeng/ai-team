@@ -574,6 +574,28 @@ async function verifyPhonePresentation(phone, page) {
   await untilPage(page, '!document.querySelector(".tools-drawer")');
 }
 
+async function verifyProjectSwitchReturnsToChat(page, sourceChat, otherChat) {
+  const project = '.title-project-picker select';
+  const drawer = 'document.querySelector(".tools-drawer")';
+  const action = '[...document.querySelectorAll(".reading-column .message-assistant footer button")].find(button => button.textContent === "任务输出")';
+  await untilPage(page, 'Boolean(' + action + ')');
+  await page(action + '.click()');
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  await untilPage(page, 'Boolean(document.querySelector(".tools-wrapper[data-wide=true]"))');
+  for (const chat of [otherChat, sourceChat]) {
+    await fieldValue(page, project, chat.projectId);
+    await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === ' + JSON.stringify(chat.name));
+    assert(await page('!' + drawer));
+    assert.equal(await page('getComputedStyle(document.querySelector(".chat-main")).visibility'), 'visible');
+  }
+  await page('document.querySelector(".tools-buttons button[aria-label=展开工具面板]").click()');
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
+  assert.equal(await page('document.querySelector(".tools-wrapper").dataset.wide'), 'false');
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await untilPage(page, '!' + drawer);
+}
+
 async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mobile = false) {
   const scope = mobile ? '.drawer-project-picker' : '.title-project-picker';
   const select = scope + ' select';
@@ -808,6 +830,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
     await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
     await verifyChatSettingsParity(evaluate, store, chat.id);
+    await verifyProjectSwitchReturnsToChat(evaluate, chat, crossChat);
     await verifyProjectUnread(evaluate, store, emit, chat, crossChat);
     await verifyPhone(phoneBridge, store, emit, chat, crossChat);
     await verifyWorkflowLifecycle(evaluate, store, emit, agents, chat);

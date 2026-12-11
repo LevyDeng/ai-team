@@ -212,17 +212,17 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, workflowRequest, activityRequest }: {
-  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; messageId?: string; sequence: number }
+export function ToolsDrawer({ project, chat, roles, loginTerminalId, startCollapsed, workflow, workflowRequest, activityRequest }: {
+  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; startCollapsed?: boolean; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; messageId?: string; sequence: number }
 }) {
   const storageKey = 'ai-team.ui-v2.tools'
   const initial = (() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean; wide?: boolean } }
+    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean } }
     catch { return {} }
   })()
   const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial?.mode) ? initial.mode! : 'terminal')
-  const [expanded, setExpanded] = useState(() => !!loginTerminalId || initial?.expanded === true)
-  const [wide, setWide] = useState(() => initial?.wide === true)
+  const [expanded, setExpanded] = useState(() => !!loginTerminalId || (!startCollapsed && initial?.expanded === true))
+  const [wide, setWide] = useState(false)
   const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
   const mode = expanded ? lastAvailable : undefined
   const isWide = !!mode && wide
@@ -239,8 +239,8 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, w
     if (next) setLast(next)
   }
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded, wide })) } catch {}
-  }, [last, expanded, wide])
+    try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded })) } catch {}
+  }, [last, expanded])
   const handledActivity = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (!activityRequest || handledActivity.current === activityRequest.sequence) return
