@@ -59,7 +59,13 @@ function persistDraft(chatId: string, value: string) {
 }
 const efforts = [['', '跟随角色'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '很高']]
 
-export function Composer({ chat, snapshot, shortcut }: { chat: ComposerChat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut }) {
+export function Composer({ chat, snapshot, shortcut, changeShortcut }: {
+  chat: ComposerChat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (mode: SendShortcut) => void
+}) {
+  const modifiedSend = shortcut === 'ctrl-enter'
+  const modifier = desk?.platform === 'darwin' ? 'Cmd' : 'Ctrl'
+  const shortcutLabel = modifiedSend ? modifier + ' + Enter 发送，Enter 换行' : 'Enter 发送，Shift + Enter 换行'
+  const shortcutHint = modifiedSend ? '点击切换为：Enter 发送，Shift + Enter 换行' : '点击切换为：Enter 换行，' + modifier + ' + Enter 发送'
   const [text, setText] = useState(() => drafts.get(chat.id) ?? chat.draft ?? '')
   const [rounds, setRounds] = useState(chat.maxRounds ?? 1)
   const [autoStop, setAutoStop] = useState(chat.autoStop ?? true)
@@ -444,6 +450,11 @@ export function Composer({ chat, snapshot, shortcut }: { chat: ComposerChat; sna
               <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
+        <Button type="button" size="sm" variant="ghost" className="composer-shortcut-toggle"
+          title={shortcutHint} aria-label={shortcutLabel + '（' + shortcutHint + '）'} aria-pressed={modifiedSend}
+          onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
+          {shortcutLabel}
+        </Button>
         {single && <><input aria-label="对话模型" value={model} maxLength={200} onChange={(event) => setModel(event.target.value)} placeholder={single.model || '跟随角色模型'} />
           <select aria-label="推理强度" value={effort} onChange={(event) => setEffort(event.target.value)}>
             {effort && !efforts.some(([key]) => key === effort) && <option value={effort}>{effort}</option>}

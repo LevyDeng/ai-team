@@ -221,7 +221,7 @@ function App() {
       {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} />}
       {page === 'skills' && <SkillsPage snapshot={snapshot} />}
       {page === 'locations' && <LocationsPage snapshot={snapshot} />}
-      {page === 'settings' && <SettingsPage snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut}
+      {page === 'settings' && <SettingsPage snapshot={snapshot}
         section={settingsSection} chooseSection={setSettingsSection} />}
     </div>}
     {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
@@ -254,7 +254,7 @@ function App() {
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {chat && snapshot ? <><History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} onWorkflowProposal={openWorkflowProposal}
         jump={messageJump?.chatId === chat.id ? messageJump : undefined} />
-        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut} /></> :
+        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut} /></> :
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
           {project && <Button size="sm" variant="secondary" onClick={openNewChat}>新建对话</Button>}</div>}
     </main>

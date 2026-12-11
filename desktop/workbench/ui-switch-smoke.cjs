@@ -350,6 +350,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   assert.equal(snapshot.interfaceMode.v2Available, true);
   assert.equal(snapshot.chats.find(row => row.id === chat.id).draft, 'Shared draft fixture');
   if (stage === '3') {
+    await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');
     assert.equal(snapshot.chats.find(row => row.id === chat.id).roleSettings[chat.roleIds[0]].nativeCompactTokens, 150000);
     assert(snapshot.projects.some(project => project.name === '手动新建项目 · 验证'));
     await until('Boolean(document.querySelector("#chat-settings"))');
@@ -386,6 +387,12 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".management-main h2")?.textContent === "通用设置"');
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "手机连接").click()');
     await until('document.querySelector(".management-main h2")?.textContent === "手机连接"');
+    await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "关于").click()');
+    await until('document.querySelector(".about-v2")?.textContent.includes("合规提示与免责声明")');
+    assert(await evaluate('document.querySelector(".about-v2").textContent.includes("打赏完全自愿")'));
+    assert(await evaluate('!document.querySelector(".about-v2").textContent.includes("对话快捷键")'));
+    await until('[...document.querySelectorAll(".about-v2 img")].some(img => img.alt === "微信赞赏码" && img.naturalWidth === 720)');
+    await until('[...document.querySelectorAll(".about-v2 img")].some(img => img.alt === "支付宝收钱码" && img.naturalWidth === 480)');
     await evaluate('document.querySelector(".rail button[title=项目]").click()');
     await until('!document.querySelector(".project-workspace").hidden');
     const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'));
@@ -437,7 +444,16 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     };
     // Send through the installed renderer/IPC, with no model or provider processes.
     await evaluate('document.querySelector(".composer-expand").click()');
-    await evaluate('document.querySelector(".composer form").requestSubmit()');
+    const sendKey = 'document.querySelector(".composer-shortcut-toggle")';
+    await until(sendKey + '?.textContent.includes("Shift + Enter 换行")');
+    await evaluate(sendKey + '.click()');
+    await until(sendKey + '?.getAttribute("aria-pressed") === "true"');
+    assert.equal(await evaluate('localStorage.getItem("ai_team_send_shortcut")'), 'ctrl-enter');
+    const keyEvent = options => evaluate('document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown", ' +
+      JSON.stringify({ key:'Enter', bubbles:true, cancelable:true, ...options }) + '))');
+    assert.equal(await keyEvent({}), true);
+    assert.equal(dispatched.length, 0);
+    assert.equal(await keyEvent({ ctrlKey:true }), false);
     await until('document.querySelector(".composer-expand")?.getAttribute("aria-expanded") === "false"');
     await until('document.querySelector(".reading-column")?.textContent.includes("Fixture reply")');
     assert.ok(dispatched.length);

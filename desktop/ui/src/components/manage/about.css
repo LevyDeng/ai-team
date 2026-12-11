@@ -1,0 +1,21 @@
+.about-v2 { display: grid; gap: 14px; min-width: 0; }
+.about-v2 > header, .about-v2-title, .about-v2-brand, .about-v2-links { display: flex; align-items: center; gap: 8px; }
+.about-v2 > header { justify-content: space-between; }
+.about-v2 > header h2 { font-size: 18px; font-weight: 650; }
+.about-v2-card { display: grid; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-elevated); line-height: 1.7; }
+.about-v2-card h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; }
+.about-v2-brand { gap: 14px; margin-bottom: 4px; }
+.about-v2-brand-icon { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--text-primary); }
+.about-v2-title { flex-wrap: wrap; }
+.about-v2-title h3 { font-size: 20px; }
+.about-v2-title span { padding: 0 7px; border-radius: 12px; background: var(--accent-soft); font-size: 12px; }
+.about-v2-hint { color: var(--text-muted); font-size: 13px; }
+.about-v2-links { flex-wrap: wrap; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border-default); }
+.about-v2-github-icon { display: inline-block; width: 16px; height: 16px; flex: none; background: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; }
+.about-v2-notices { list-style: disc; padding-inline-start: 18px; font-size: 13.5px; }
+.about-v2-notices li + li { margin-top: 6px; }
+.about-v2-support-codes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; max-width: 690px; margin-top: 6px; }
+.about-v2-support-codes figure { margin: 0; padding: 14px; border: 1px solid var(--border-default); border-radius: 10px; text-align: center; }
+.about-v2-support-codes figcaption { margin-bottom: 12px; font-weight: 650; }
+.about-v2-support-codes img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; margin: auto; border-radius: 6px; background: #fff; }
+@media (max-width: 800px) { .about-v2-support-codes { grid-template-columns: minmax(0, 1fr); max-width: 390px; } }

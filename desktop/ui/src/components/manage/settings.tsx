@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { desk, themePreferences, type AppUpdate, type ThemePreference, type WorkspaceSnapshot } from '@/api/desk'
-import type { SendShortcut } from '@/lib/send-shortcut'
 import type { PhoneState } from '@/api/management'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { switchToLegacy } from '@/components/workbench-menu'
 import { Feedback, ManagementList, Section, useManagementAction } from './shared'
+import { About } from './about'
 
 const panels = [{ id: 'general', label: '通用设置' }, { id: 'cli', label: '更新中心' },
-  { id: 'phone', label: '手机连接' }, { id: 'about', label: '关于与快捷键' }] as const
+  { id: 'phone', label: '手机连接' }, { id: 'about', label: '关于' }] as const
 export type SettingsSection = (typeof panels)[number]['id']
 const palette: Record<ThemePreference, string[]> = {
   system: ['#fff', '#1a1e25', '#117342'], light: ['#e9edf0', '#fff', '#117342'],
@@ -17,8 +17,8 @@ const palette: Record<ThemePreference, string[]> = {
   'forest-night': ['#101713', '#1b2520', '#59bb83'], 'warm-night': ['#151211', '#241e1b', '#65ba89'],
 }
 
-export function SettingsPage({ snapshot, shortcut, changeShortcut, section, chooseSection }: {
-  snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (value: SendShortcut) => void
+export function SettingsPage({ snapshot, section, chooseSection }: {
+  snapshot: WorkspaceSnapshot
   section: SettingsSection; chooseSection: (value: SettingsSection) => void
 }) {
   return <>
@@ -28,7 +28,7 @@ export function SettingsPage({ snapshot, shortcut, changeShortcut, section, choo
       {section === 'general' && <GeneralSettings value={snapshot.settings} />}
       {section === 'cli' && <UpdateCenter snapshot={snapshot} />}
       {section === 'phone' && (desk?.isMobileWeb ? <div className="management-editor"><h2>手机连接</h2><p>已连接到工作台。可在电脑端管理配对和访问权限。</p></div> : <PhoneSettings initial={snapshot.phoneBridge} />)}
-      {section === 'about' && <About version={snapshot.appVersion} shortcut={shortcut} changeShortcut={changeShortcut} />}
+      {section === 'about' && <About version={snapshot.appVersion} />}
     </main>
   </>
 }
@@ -287,26 +287,5 @@ function PhoneSettings({ initial }: { initial?: PhoneState | null }) {
         </div>)}
       </Section>
     </>}
-  </div>
-}
-
-function About({ version, shortcut, changeShortcut }: { version: string; shortcut: SendShortcut; changeShortcut: (value: SendShortcut) => void }) {
-  const action = useManagementAction()
-  const modifier = desk?.platform === 'darwin' ? '⌘' : 'Ctrl'
-  return <div className="management-editor">
-    <header><h2>关于与快捷键</h2></header><Feedback {...action} />
-    <Section title="AI 小队"><p>版本 {version}</p>
-      <Button variant="outline" onClick={() => void action.run(async () => { await desk!['workbench-support']() }, '无法打开帮助页面。')}>帮助与反馈</Button>
-    </Section>
-    <Section title="对话快捷键">
-      <label>发送快捷键<select value={shortcut} onChange={(event) => {
-        const next = event.target.value as SendShortcut
-        void action.run(async () => { changeShortcut(next); action.setNotice('发送快捷键已保存。') }, '无法保存发送快捷键。')
-      }}><option value="enter">Enter 发送</option><option value="ctrl-enter">{modifier} + Enter 发送</option></select></label>
-      <dl className="shortcuts">
-      <div><dt>输入换行</dt><dd>{shortcut === 'enter' && <><kbd>Shift</kbd> + </>}<kbd>Enter</kbd></dd></div>
-      <div><dt>点名角色</dt><dd><kbd>@</kbd></dd></div>
-
-    </dl></Section>
   </div>
 }
