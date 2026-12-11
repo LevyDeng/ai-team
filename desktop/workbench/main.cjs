@@ -2189,7 +2189,7 @@ function showQuitDialog(options) {
   return workbenchWindow ? dialog.showMessageBox(workbenchWindow, options) : dialog.showMessageBox(options);
 }
 
-function restartResources() {
+function restartResources(switching = false) {
   const tasks = [], terminals = [];
   const roleName = id => store.state.roles.find(role => role.id === id)?.name;
   const projectName = id => store.state.projects.find(project => project.id === id)?.name;
@@ -2201,6 +2201,11 @@ function restartResources() {
       tasks.push(label('正在生成工作流', project?.name, roleName(job.roleId)));
     } else {
       tasks.push(label(job.controller.signal.aborted ? '正在停止任务' : '对话任务', chatById(id)?.name, roleName(job.roleId)));
+    }
+  }
+  if (switching) for (const chat of store.state.chats) {
+    if ([chat.workflow, ...(chat.workflowRuns || [])].some(flow => ['queued', 'running'].includes(flow?.status))) {
+      tasks.push(label('工作流', chat.name));
     }
   }
   for (const job of skills.jobs.values()) tasks.push(label('技能任务', chatById(job.chatId)?.name));
@@ -2229,20 +2234,21 @@ function describeQuitResources(items) {
   return shown.join('\n');
 }
 
-async function confirmRestart() {
-  let { tasks, terminals } = restartResources();
+async function confirmRestart(switching = false) {
+  const title = switching ? '切换界面' : '重启工作台';
+  let { tasks, terminals } = restartResources(switching);
   if (!tasks.length && terminals.length) {
     const result = await showQuitDialog({
-      type: 'warning', title: '重启工作台', message: '重启前需要关闭以下终端。',
+      type: 'warning', title, message: switching ? '切换界面需要重启，并关闭以下终端。' : '重启前需要关闭以下终端。',
       detail: describeQuitResources(terminals) + '\n\n关闭终端可能中断其中的命令。后台执行器管理的本机任务会继续运行。',
-      buttons: ['取消', '关闭终端并重启'], defaultId: 0, cancelId: 0, noLink: true,
+      buttons: ['取消', switching ? '关闭终端并切换' : '关闭终端并重启'], defaultId: 0, cancelId: 0, noLink: true,
     });
     if (result.response !== 1) return false;
-    tasks = restartResources().tasks;
+    tasks = restartResources(switching).tasks;
   }
   if (!tasks.length) return true;
   await showQuitDialog({
-    type: 'info', title: '重启工作台', message: '以下任务或角色终端暂时阻止重启。',
+    type: 'info', title, message: switching ? '以下任务暂时不能中断，请等待结束后再切换界面。' : '以下任务或角色终端暂时阻止重启。',
     detail: describeQuitResources(tasks) + '\n\n请等待任务结束，或在对应对话的「对话任务输出」中检查角色终端。后台执行器管理的本机任务会继续运行。',
     buttons: ['确定'], noLink: true,
   });
@@ -2265,7 +2271,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
       return;
     }
     if (restart) {
-      if (!await confirmRestart()) return;
+      if (!await confirmRestart(Boolean(beforeQuit))) return false;
     } else if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
       [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
       const result = await showQuitDialog({
@@ -2342,15 +2348,14 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
   }
   return true;
 }
-  handle('ui-switch', (sender, next) => {
+  handle('ui-switch', async (sender, next) => {
     if (sender !== workbenchWindow?.webContents) throw new Error('请在桌面工作台切换界面。');
     if (!uiMode.valid(next) || (next === 'v2' && !v2Available)) throw new Error('新版界面尚未构建，请重新通过项目启动脚本启动。');
     if (next === mode) return false;
-    if (uiSwitchSmoke) { uiMode.save(data, next); return true; }
-    if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
-        store.state.chats.some(chat => [chat.workflow,...(chat.workflowRuns||[])].some(flow => ['queued','running'].includes(flow?.status))) ||
-        [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
-      throw new Error('请先结束运行中的任务并关闭终端，再切换界面。');
+    if (uiSwitchSmoke) {
+      if (!await confirmRestart(true)) return false;
+      uiMode.save(data, next);
+      return true;
     }
     return requestQuit(true, false, () => uiMode.save(data, next));
   }, true);

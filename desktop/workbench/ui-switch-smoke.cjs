@@ -91,6 +91,36 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".context-ring")?.title.includes("40%")');
     await verifyTools(evaluate);
     await verifyPhone(phoneBridge);
+    const { dialog } = require('electron');
+    const showMessageBox = dialog.showMessageBox;
+    const switchDialogs = [];
+    const readMode = () => require('./ui-mode.cjs').select({ directory: store.directory, available: true });
+    const terminalId = await evaluate('window.desk["terminal-open"](' + JSON.stringify(chat.projectId) + ', 0)');
+    try {
+      dialog.showMessageBox = async (...args) => {
+        switchDialogs.push(args.at(-1));
+        return { response: 0 };
+      };
+      assert.equal(await evaluate('window.desk["ui-switch"]("legacy")'), false);
+      assert.equal(readMode(), 'v2');
+      assert.deepEqual(switchDialogs[0]?.buttons, ['取消', '关闭终端并切换']);
+      assert.match(switchDialogs[0].detail, /项目终端 · 幻想乡 ARPG/);
+      assert.equal(await evaluate('window.desk.terminals().then(list => list.some(item => item.id === ' +
+        JSON.stringify(terminalId) + ' && item.state !== "ended"))'), true);
+
+      const originalWorkflow = chat.workflow;
+      try {
+        chat.workflow = { status: 'running' };
+        assert.equal(await evaluate('window.desk["ui-switch"]("legacy")'), false);
+        assert.deepEqual(switchDialogs[1]?.buttons, ['确定']);
+        assert.match(switchDialogs[1].detail, /工作流 · 项目讨论组/);
+        assert.equal(readMode(), 'v2');
+      } finally { chat.workflow = originalWorkflow; }
+    } finally {
+      dialog.showMessageBox = showMessageBox;
+      await evaluate('window.desk["terminal-close"](' + JSON.stringify(terminalId) + ')');
+    }
+    await until('window.desk.terminals().then(list => list.every(item => item.state === "ended"))');
     const dispatched = [];
     agents.run = async (chatId, role) => {
       dispatched.push(role.id);
