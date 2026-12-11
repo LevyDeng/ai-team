@@ -21,7 +21,22 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 已经使用源码 ZIP？如果当前版本已有「更新并重启」，可在发现新版后点同一个按钮。应用会检查本地源码是否匹配对应的正式标签，匹配后原地接入 Git 再更新，保留 `.runtime/` 和 `.env`。不匹配时会停止，不会覆盖文件。
 
-如果旧 ZIP 没有「更新并重启」（例如 v0.1.9），先从 [发布页](https://github.com/LevyDeng/ai-team/releases/latest) 单独下载 Git 接入脚本 source-git-connect.cjs。退出应用，在旧 ZIP 的解压目录运行 `node /脚本所在目录/source-git-connect.cjs`，接入成功后运行 `git pull --ff-only`，再打开 `ai-team.command`。若源码不是正式版或已改动，请保留原目录，另外克隆并迁移 `.runtime/` 和 `.env`（如有）。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
+如果旧源码 ZIP 没有「更新并重启」（v0.1.9 及更早版本），无需单独下载脚本或手动迁移数据：先退出应用，在原解压目录的终端里执行下面这条命令即可原地接入 Git 并升级到最新 `main`（会保留 `.runtime/`、`.env` 和 `desktop/node_modules/`；如自己修改过项目源码请先备份）：
+
+```sh
+test -f ai-team.command && test ! -e .git && (
+  git init -q && git symbolic-ref HEAD refs/heads/main &&
+  git remote add origin https://github.com/LevyDeng/ai-team.git &&
+  git fetch origin main --tags &&
+  ver=$(node -p "require('./desktop/package.json').version" 2>/dev/null || true) &&
+  { [ -n "$ver" ] && git rev-parse -q --verify "refs/tags/v$ver" >/dev/null && git read-tree "refs/tags/v$ver" || true; } &&
+  git reset --hard origin/main &&
+  git branch --set-upstream-to=origin/main main ||
+  { rm -rf .git; echo "接入未完成，现有聊天和配置未受影响，请检查网络后重试。"; false; }
+)
+```
+
+完成后重新双击 `ai-team.command` 启动，之后即可直接在「设置 → 更新中心」点「更新并重启」。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
 
 在 macOS 的「系统设置 → 键盘 → 听写」中开启系统听写，再点击消息框旁的麦克风。识别文字会进入草稿，可按 Esc 结束听写。也可在输入框内使用键盘麦克风键或系统听写快捷键。
 
