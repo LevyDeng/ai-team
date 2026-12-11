@@ -17,10 +17,8 @@ if (fs.readFileSync(path.join(electron, 'version'), 'utf8').trim() !== packageJs
 }
 
 const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
-const publicName = `ai-team-${packageJson.version}`;
-const output = path.join(releaseDir, publicName + '-full.zip');
-const legacyOutput = path.join(releaseDir, name + '.zip');
-for (const file of [output, legacyOutput]) if (fs.existsSync(file)) throw new Error(`Release already exists: ${file}`);
+const output = path.join(releaseDir, name + '.zip');
+if (fs.existsSync(output)) throw new Error(`Release already exists: ${output}`);
 fs.mkdirSync(releaseDir, { recursive: true });
 const stage = fs.mkdtempSync(path.join(releaseDir, 'pack-'));
 const bundle = path.join(stage, name);
@@ -54,7 +52,7 @@ async function pack() {
       ? await writeRuntimeManifest(bundle) : undefined;
     if (runtime) {
       fs.cpSync(app, liteApp, { recursive: true, filter: source => source !== path.join(app, 'desktop', 'node_modules') });
-      const liteName = publicName + '-update-' + runtime + '.zip';
+      const liteName = name + '-app-' + runtime + '.zip';
       const liteZip = path.join(stage, liteName);
       execFileSync(tar, ['-a', '-cf', liteZip, '-C', payloadRoot, name], { stdio: 'inherit' });
       fs.copyFileSync(liteZip, path.join(releaseDir, liteName), fs.constants.COPYFILE_EXCL);
@@ -62,14 +60,7 @@ async function pack() {
     }
     execFileSync(tar, ['-a', '-cf', zip, '-C', stage, name], { stdio: 'inherit' });
     fs.copyFileSync(zip, output, fs.constants.COPYFILE_EXCL);
-    // Older updaters only recognize the original asset name. Both ZIPs contain identical bytes.
-    try { fs.linkSync(output, legacyOutput); }
-    catch (error) {
-      if (!['ENOSYS', 'ENOTSUP', 'EPERM', 'EXDEV', 'EOPNOTSUPP'].includes(error.code)) throw error;
-      fs.copyFileSync(output, legacyOutput, fs.constants.COPYFILE_EXCL);
-    }
     console.log(output);
-    console.log('Legacy updater asset: ' + legacyOutput);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

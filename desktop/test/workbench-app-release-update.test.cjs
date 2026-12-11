@@ -200,10 +200,10 @@ test('Windows staging skips versions with a complete app-only snapshot and falls
   for (const p of ['ai-team.exe', 'resources.pak', 'locales/en-US.pak', depsPath + '/node-pty/package.json'])
     await put(source, p, await fs.readFile(path.join(installed, p)));
   const full = await zip('full');
-  const fullAsset = specAsset(tag, 'ai-team-' + version + '-full.zip', full);
-  const liteAsset = specAsset(tag, 'ai-team-' + version + '-update-' + id + '.zip', small);
+  const fullAsset = specAsset(tag, name + '.zip', full);
+  const liteAsset = specAsset(tag, name + '-app-' + id + '.zip', small);
   const calls = [];
-  const update = new AppReleaseUpdate({ directory: installed, version: '0.1.15', request: async url => {
+  const update = new AppReleaseUpdate({ directory: installed, version: '0.1.9', request: async url => {
     if (url === apiUrl) return Response.json(release(tag, [fullAsset, liteAsset]));
     calls.push(url);
     if (url === fullAsset.browser_download_url) return new Response(full);
