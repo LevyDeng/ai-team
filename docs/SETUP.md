@@ -1,6 +1,10 @@
 # 安装与连接指南
 
-## 本机使用
+## Windows 本机使用
+
+想直接运行桌面程序？在[发布页](https://github.com/LevyDeng/ai-team/releases/latest)下载文件名以 **-win-x64.zip** 结尾的完整包，解压后双击 ai-team.exe。带 -app- 的 ZIP 由应用更新器使用，不是独立安装包。
+
+以下是 Windows 源码启动方式：
 
 1. 在 Windows 上安装带 npm 的 Node.js 24。在 PowerShell 里用 `node --version` 和 `npm --version` 确认可用。
 2. 下载或克隆仓库，解压到自己可写的目录，再双击根目录中的 `ai-team.cmd`。首次运行会安装 Electron 和项目依赖。
@@ -8,6 +12,18 @@
 4. 新建项目，在项目设置中为「本机」选一个目录，将角色加入项目。新建对话后发送一条短消息，确认能得到回复。
 
 快捷方式可通过 `Create-DesktopShortcut.ps1` 生成。使用官方 CLI 登录时，按提供方的网页或终端步骤完成授权。
+
+## macOS 本机使用
+
+安装 Git 和带 npm 的 Node.js 24，然后在终端运行：
+
+```sh
+git clone https://github.com/LevyDeng/ai-team.git
+cd ai-team
+./ai-team.command
+```
+
+首次启动会下载 Electron 和依赖。以后有新版时，在「设置 → 更新中心」点「更新并重启」。不要下载 Windows ZIP 或把 GitHub 自动生成的 Source code (zip) 当作 Mac 安装包。已经使用源码 ZIP 的用户请看 [README 的迁移说明](../README.md#快速上手)。
 
 ## Linux VPS 上的角色
 
