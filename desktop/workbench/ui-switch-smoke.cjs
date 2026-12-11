@@ -55,6 +55,118 @@ async function verifyWorkflowEntry(page) {
   await untilPage(page, '!' + drawer);
 }
 
+async function verifyWorkflowLifecycle(page, store, emit, agents, sourceChat) {
+  const chat = store.createChat({ projectId: sourceChat.projectId, name: '工作流回归测试', roleIds: sourceChat.roleIds });
+  const runAgent = agents.run;
+  const calls = [];
+  agents.run = async (chatId, role, _project, signal, _summary, context) => {
+    assert.equal(chatId, chat.id, 'Only the isolated workflow should invoke the fixture agent');
+    const run = chat.workflowRuns.find(item => item.id === context.workflowContextRunId);
+    const call = { id: run.id, title: run.title, instruction: run.nodes[0].instruction };
+    calls.push(call);
+    const message = store.message(chat.id, { kind: 'assistant', roleId: role.id, roleName: role.name,
+      workflowRunId: run.id, workflowTitle: run.title, workflowPath: context.workflowPath,
+      workflowAttemptId: context.workflowAttemptId, status: 'running', text: '' });
+    if (calls.length === 1 || calls.length === 3) {
+      if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      Object.assign(message, { status: 'cancelled', text: 'Paused fixture', stopConfirmed: true });
+    } else {
+      Object.assign(message, { status: 'complete', text: 'Verified fixture result for ' + run.title + '\nWORKFLOW: EXIT 1' });
+    }
+    agents.emit({ chatId, message });
+    return message;
+  };
+  const panel = 'document.querySelector(".workflow-panel")';
+  const hasText = text => panel + '?.textContent.includes(' + JSON.stringify(text) + ')';
+  const button = label => '[...' + panel + '.querySelectorAll("button")].find(b => b.textContent.trim() === ' + JSON.stringify(label) + ')';
+  const click = async label => {
+    try { await untilPage(page, button(label) + '?.disabled === false'); }
+    catch (error) {
+      const buttons = await page('Array.from(' + panel + '?.querySelectorAll("button") || [], b => [b.textContent.trim(), b.disabled])');
+      throw new Error('Workflow button not available: ' + label + '; choices: ' + JSON.stringify(buttons), { cause: error });
+    }
+    await page(button(label) + '.click()');
+  };
+  const chooseRun = async id => fieldValue(page, '.workflow-panel > label > select', id);
+  const titleInput = '.workflow-panel .workflow-section input[maxlength="100"]';
+  const restoreConfirm = 'if (window.fixtureWorkflowConfirm) { window.confirm = window.fixtureWorkflowConfirm; delete window.fixtureWorkflowConfirm; }';
+  const oldTitle = 'Workflow lifecycle fixture';
+  const newTitle = 'Workflow lifecycle fixture revised';
+  try {
+    emit();
+    const chatButton = '[...document.querySelectorAll(".chat-list button")].find(b => b.querySelector("strong")?.textContent === "工作流回归测试")';
+    await untilPage(page, 'Boolean(' + chatButton + ')');
+    await page(chatButton + '.click()');
+    await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "工作流回归测试"');
+    await page('document.querySelector(".tools-buttons button[aria-label=工作流]").click()');
+    await untilPage(page, hasText('已保存流程'));
+    await fieldValue(page, titleInput, oldTitle);
+    await fieldValue(page, '.workflow-panel select[name=role]', chat.roleIds[0]);
+    await fieldValue(page, '.workflow-panel textarea[name=instruction]', 'Check a local fixture and report the result.');
+    await click('保存流程');
+    await untilPage(page, hasText('启动已保存流程'));
+    assert.equal(chat.workflowDefinitions[0].title, oldTitle);
+
+    await click('启动或预约');
+    await untilPage(page, hasText(oldTitle + ' · 运行中'));
+    await click('暂停');
+    await untilPage(page, hasText(oldTitle + ' · 已暂停'));
+    const initialId = chat.workflowRuns[0].id;
+    await fieldValue(page, '.workflow-panel .workflow-section textarea', 'Continue with test-only guidance.');
+    await click('继续运行');
+    await untilPage(page, hasText(oldTitle + ' · 已完成'));
+    assert.deepEqual(calls.slice(0, 2).map(item => item.id), [initialId, initialId]);
+    assert(chat.messages.some(row => row.workflowRunId === initialId && row.text === 'Continue with test-only guidance.'));
+    await click('读取运行记录');
+    await untilPage(page, hasText('Verified fixture result for ' + oldTitle));
+
+    await click('流程配置');
+    await click('启动或预约');
+    await untilPage(page, hasText(oldTitle + ' · 运行中'));
+    await click('暂停');
+    await untilPage(page, hasText(oldTitle + ' · 已暂停'));
+    const pausedId = chat.workflowRuns[1].id;
+    await click('流程配置');
+    await untilPage(page, '!!document.querySelector(".workflow-panel .graph-canvas")');
+    await fieldValue(page, titleInput, newTitle);
+    const instruction = '.workflow-panel textarea[data-field=instruction]';
+    await untilPage(page, '!!document.querySelector(' + JSON.stringify(instruction) + ')');
+    await fieldValue(page, instruction, 'Run the revised local check and attach evidence.');
+    await page('window.fixtureWorkflowConfirm = window.confirm; window.confirm = message => { window.fixtureWarning = message; return false; }; void 0;');
+    await click('保存流程');
+    await untilPage(page, 'window.fixtureWarning?.includes("旧运行将无法继续")');
+    assert.equal(chat.workflowDefinitions[0].title, oldTitle);
+    assert.equal(chat.workflowRuns[1].status, 'paused');
+
+    await page('window.confirm = () => true; void 0;');
+    await click('保存流程');
+    await untilPage(page, 'document.querySelector(".workflow-panel > label > select option:checked")?.textContent === ' + JSON.stringify(newTitle));
+    assert.equal(chat.workflowRuns[1].id, pausedId);
+    assert(chat.workflowRuns[1].supersededAt);
+    await click('运行记录');
+    await chooseRun(pausedId);
+    await untilPage(page, hasText('原运行记录已保留'));
+    assert.equal(await page('Boolean(' + button('继续运行') + ')'), false);
+    await click('流程配置');
+    await click('启动或预约');
+    await untilPage(page, hasText(newTitle + ' · 已完成'));
+    assert.equal(chat.workflowRuns.length, 3);
+    assert.notEqual(calls.at(-1).id, pausedId);
+    assert.equal(calls.at(-1).title, newTitle);
+    assert.equal(calls.at(-1).instruction, 'Run the revised local check and attach evidence.');
+    assert.equal(store.persisted().chats.find(item => item.id === chat.id).workflowRuns[2].status, 'complete');
+    await click('打开运行对话');
+    await untilPage(page, 'document.querySelector(".run-timeline")?.textContent.includes(' + JSON.stringify('Verified fixture result for ' + newTitle) + ')');
+    const originalChat = '[...document.querySelectorAll(".chat-list button")].find(b => b.querySelector("strong")?.textContent === ' + JSON.stringify(sourceChat.name) + ')';
+    await page(originalChat + '.click()');
+    await untilPage(page, 'Boolean(document.querySelector(".composer-expand"))');
+    console.log('V2 workflow lifecycle passed: save, start, pause, resume, supersede, rerun and records.');
+  } finally {
+    agents.run = runAgent;
+    await page(restoreConfirm).catch(() => {});
+  }
+}
+
 async function verifyProjectSettings(page, mobile) {
   const picker = mobile ? '.drawer-project-picker' : '.title-project-picker';
   const entry = 'document.querySelector(' + JSON.stringify(picker + ' button[aria-label=项目设置]') + ')';
@@ -647,6 +759,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
     await verifyChatSettingsParity(evaluate, store, chat.id);
     await verifyPhone(phoneBridge);
+    await verifyWorkflowLifecycle(evaluate, store, emit, agents, chat);
     const { dialog } = require('electron');
     const showMessageBox = dialog.showMessageBox;
     const switchDialogs = [];
