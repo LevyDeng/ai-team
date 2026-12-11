@@ -28,6 +28,61 @@ async function verifyTools(page) {
   await untilPage(page, '!' + drawer);
 }
 
+async function verifyWorkflowEntry(page) {
+  const entry = 'document.querySelector(".tools-buttons button[aria-label=工作流]")';
+  const dialog = 'document.querySelector("dialog[aria-label=工作流]")';
+  const modal = 'document.querySelector("dialog[aria-label=工作流][open]")';
+  await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
+  assert.equal(await page('!!document.querySelector(".titlebar button[aria-label=工作流与目标]")'), false);
+  await page(entry + '.click()');
+  await untilPage(page, modal + '?.querySelector("h2")?.textContent === "工作流"');
+  await page('[...'+ modal + '.querySelectorAll("button")].find(button => button.textContent === "目标模式（实验）").click()');
+  await untilPage(page, modal + '?.querySelector("textarea[name=criteria]") !== null && ' + modal + '?.textContent.includes("目标模式为实验功能")');
+  await page('[...'+ modal + '.querySelectorAll("header button")].find(button => button.textContent === "关闭").click()');
+  await untilPage(page, '!' + dialog);
+}
+
+async function verifyProjectSettings(page, mobile) {
+  const picker = mobile ? '.drawer-project-picker' : '.title-project-picker';
+  const entry = 'document.querySelector(' + JSON.stringify(picker + ' button[aria-label=项目设置]') + ')';
+  const dialog = 'document.querySelector("dialog[aria-label=项目设置]")';
+  const modal = 'document.querySelector("dialog[aria-label=项目设置][open]")';
+  const modalButton = (label, selector = 'button') =>
+    '[...' + modal + '.querySelectorAll(' + JSON.stringify(selector) + ')].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
+  if (mobile) {
+    await page('document.querySelector(".mobile-chat-toggle").click()');
+    await untilPage(page, 'document.querySelector(".projects[data-mobile-open=true]") !== null');
+  }
+  await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
+  await page(entry + '.click()');
+  await untilPage(page, modal + '?.querySelector("h2")?.textContent === "项目设置"');
+  assert.equal(await page('Boolean(' + modalButton('浏览…') + ')'), !mobile);
+  for (const tab of ['角色', '协作', '常规']) {
+    await page(modalButton(tab, '[role=tab]') + '.click()');
+    await untilPage(page, modalButton(tab, '[role=tab]') + '?.getAttribute("aria-selected") === "true"');
+  }
+  const original = '幻想乡 ARPG';
+  const revised = '幻想乡 ARPG · 设置验证';
+  async function saveName(next) {
+    await page('(() => { const input = [...' + modal + '.querySelectorAll("input")].find(input => input.value === ' +
+      JSON.stringify(next === revised ? original : revised) + '); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ' +
+      JSON.stringify(next) + '); input.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await page(modalButton('保存项目设置') + '.click()');
+    await untilPage(page, '!' + dialog);
+    await untilPage(page, entry + '?.closest(".project-picker")?.querySelector("select")?.selectedOptions[0]?.textContent === ' + JSON.stringify(next));
+  }
+  if (!mobile) {
+    await saveName(revised);
+    await page(entry + '.click()');
+    await untilPage(page, modal + '?.querySelector("h2")?.textContent === "项目设置"');
+    await saveName(original);
+  } else {
+    await page(modal + '.close()');
+    await untilPage(page, '!' + dialog);
+    await page('document.querySelector(".mobile-chat-toggle").click()');
+  }
+}
+
 async function verifyPhone(bridge) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -45,6 +100,8 @@ async function verifyPhone(bridge) {
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
     await verifyTools(page);
+    await verifyWorkflowEntry(page);
+    await verifyProjectSettings(page, true);
     await page('document.querySelector(".app-menu-trigger").click()');
     await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
     await page('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
@@ -90,6 +147,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".composer textarea")?.value === "Shared draft fixture"');
     await until('document.querySelector(".context-ring")?.title.includes("40%")');
     await verifyTools(evaluate);
+    await verifyWorkflowEntry(evaluate);
+    await verifyProjectSettings(evaluate, false);
     await verifyPhone(phoneBridge);
     const { dialog } = require('electron');
     const showMessageBox = dialog.showMessageBox;

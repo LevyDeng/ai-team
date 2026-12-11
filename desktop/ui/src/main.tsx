@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Sparkles, Users, Workflow } from 'lucide-react'
+import { Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Sparkles, Users } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
 import type { LoginResult } from '@/api/management'
@@ -16,6 +16,7 @@ import { WorkbenchMenu } from '@/components/workbench-menu'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { Composer } from '@/components/chat/composer'
 import { ImportProjects, NewChat } from '@/components/chat/project-dialogs'
+import { ProjectSettings } from '@/components/chat/project-settings'
 import { connectWorkspace, useWorkspace } from '@/stores/workspace'
 import brandIcon from '../../workbench/icons/app-mark.png'
 import './styles/index.css'
@@ -45,6 +46,10 @@ function App() {
   const theme = preference === 'system' ? (darkSystem ? 'dark' : 'light') : preference
   const menuTrigger = useRef<HTMLButtonElement>(null)
   const dialogElement = useRef<HTMLDialogElement>(null)
+  const bindDialog = useCallback((node: HTMLDialogElement | null) => {
+    dialogElement.current = node
+    if (node && !node.open) node.showModal()
+  }, [])
   const [selectedProject, setProject] = useState('')
   const [selectedChat, setChat] = useState('')
   const [showChats, setShowChats] = useState(false)
@@ -59,7 +64,7 @@ function App() {
   const [page, setPage] = useState<Page>('projects')
   const [login, setLogin] = useState<LoginResult>()
   const showingChat = page === 'projects'
-  const [dialog, setDialog] = useState<'new' | 'import' | 'chat-settings' | 'usage' | 'workflow'>()
+  const [dialog, setDialog] = useState<'new' | 'import' | 'project-settings' | 'chat-settings' | 'usage' | 'workflow'>()
   const [error, setError] = useState('')
   const projects = snapshot?.projects || []
   const project = projects.find((item) => item.id === (selectedProject || snapshot?.settings.lastProjectId)) || projects[0]
@@ -70,6 +75,8 @@ function App() {
       !chat.workflow && (chat.roleIds.length > 1 ? filter === 'group' : filter === 'direct'))) &&
     (chat.name + ' ' + (chat.lastMessage?.text || '')).toLowerCase().includes(query.trim().toLowerCase()))
   const chat = chats.find((item) => item.id === selectedChat) || filtered[0]
+  const canOpenWorkflow = Boolean(chat && !chat.disbandedAt &&
+    (chat.workflow || chat.roleIds.length > 1 || chat.workflowDefinitions?.length || chat.workflowRuns?.length))
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
 
   useEffect(connectWorkspace, [])
@@ -102,13 +109,15 @@ function App() {
     setSendShortcut(value)
   }
 
-  const dialogLabels = { new: '新建对话', import: '导入项目', 'chat-settings': '对话设置', usage: '帐号用量', workflow: '工作流与目标' }
+  const dialogLabels = { new: '新建对话', import: '导入项目', 'project-settings': '项目设置', 'chat-settings': '对话设置', usage: '帐号用量', workflow: '工作流' }
 
   const projectPicker = <div className="project-picker">
     <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
       {!projects.length && <option value="">没有项目</option>}
       {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
     </select>
+    <Button variant="ghost" size="icon-sm" aria-label="项目设置" title="项目设置" aria-haspopup="dialog"
+      onClick={() => setDialog('project-settings')} disabled={!project}><Settings /></Button>
     <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
   </div>
 
@@ -132,8 +141,6 @@ function App() {
       </div>
       {showingChat && chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置" disabled={!!chat.disbandedAt}
         onClick={() => setDialog('chat-settings')}><Settings2 /></Button>}
-      {showingChat && chat && !chat.disbandedAt && (chat.workflow || chat.roleIds.length > 1 || Boolean(chat.workflowDefinitions?.length || chat.workflowRuns?.length)) &&
-        <Button variant="ghost" size="icon-sm" aria-label="工作流与目标" title="工作流与目标" onClick={() => openWorkflow()}><Workflow /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => setDialog('usage')} />
     </header>
     <nav className="rail" aria-label="工作区">
@@ -179,14 +186,17 @@ function App() {
           {project && <Button size="sm" variant="secondary" onClick={() => setDialog('new')}>新建对话</Button>}</div>}
     </main>
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
-      roles={snapshot?.roles || []} loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined} />
+      roles={snapshot?.roles || []} loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
+      openWorkflow={canOpenWorkflow ? () => openWorkflow() : undefined} />
     </div>
-    {dialog && <dialog className="workspace-dialog" aria-label={dialogLabels[dialog]}
-      ref={(node) => { dialogElement.current = node; if (node && !node.open) node.showModal() }} onClose={() => {
+    {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}
+      ref={bindDialog} onClose={() => {
         if (dialog === 'usage') menuTrigger.current?.focus()
         setDialog(undefined)
       }}>
       {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}
+      {dialog === 'project-settings' && project && snapshot && <ProjectSettings key={project.id} project={project}
+        roles={snapshot.roles} locations={snapshot.locations} settings={snapshot.settings} close={() => dialogElement.current?.close()} />}
       {dialog === 'workflow' && chat && snapshot && <WorkflowPanel key={chat.id} chat={chat} roles={snapshot.roles} chats={chats.filter(item => !item.workflow && !item.disbandedAt)}
         proposalMessage={workflowProposal} close={() => dialogElement.current?.close()} />}
       {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} close={() => dialogElement.current?.close()} />}

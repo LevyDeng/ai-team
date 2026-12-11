@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare } from 'lucide-react'
+import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -209,7 +209,9 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, loginTerminalId }: { project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string }) {
+export function ToolsDrawer({ project, chat, roles, loginTerminalId, openWorkflow }: {
+  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; openWorkflow?: () => void
+}) {
   const storageKey = 'ai-team.ui-v2.tools'
   const initial = (() => {
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean } }
@@ -257,6 +259,8 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId }: { project
         title={expanded ? '收起工具面板' : '展开工具面板'} onClick={() => setMode(expanded ? undefined : last)}>{expanded ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
       {modes.map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
         aria-label={label} title={label} aria-pressed={mode === id} onClick={() => setMode(mode === id ? undefined : id)}><Icon /></Button>)}
+      {openWorkflow && <Button size="icon-sm" variant="ghost" aria-label="工作流" title="工作流" aria-haspopup="dialog"
+        onClick={openWorkflow}><Workflow aria-hidden="true" /></Button>}
     </nav>
   </div>
 }

@@ -39,10 +39,10 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, close }: {
   const working = runs.some(active)
 
   return <div className="workflow-panel">
-    <header><h2>工作流与目标</h2><Button variant="ghost" size="sm" onClick={close}>关闭</Button></header>
+    <header><h2>工作流</h2><Button variant="ghost" size="sm" onClick={close}>关闭</Button></header>
     {!chat.workflow && <div className="workflow-tabs" role="group" aria-label="工作流视图">
       <Button variant={tab === 'saved' ? 'secondary' : 'ghost'} aria-pressed={tab === 'saved'} onClick={() => setTab('saved')}>流程配置</Button>
-      <Button variant={tab === 'goal' ? 'secondary' : 'ghost'} aria-pressed={tab === 'goal'} onClick={() => setTab('goal')}>目标模式</Button>
+      <Button variant={tab === 'goal' ? 'secondary' : 'ghost'} aria-pressed={tab === 'goal'} onClick={() => setTab('goal')}>目标模式（实验）</Button>
       <Button variant={tab === 'runs' ? 'secondary' : 'ghost'} aria-pressed={tab === 'runs'} onClick={() => setTab('runs')}>运行记录</Button>
     </div>}
     {chat.workflow ? <RunPanel key={chat.id} chat={chat} run={chat.workflow} roles={roster} standalone /> : <>
@@ -56,8 +56,11 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, close }: {
           proposalMessage={review ? proposalMessage : undefined} onSave={(id) => { setSelection(id); setReview(false) }} working={working}
           onRun={(id) => { setRunId(id); setTab('runs') }} />
       </>}
-      {tab === 'goal' && <GoalForm chat={chat} roles={roster} disabled={working}
-        onSaved={(id) => { if (id) setRunId(id); setTab('runs') }} />}
+      {tab === 'goal' && <>
+        <p>目标模式为实验功能。填写目标和验收标准，由角色自行规划、执行并检查结果。</p>
+        <GoalForm chat={chat} roles={roster} disabled={working}
+          onSaved={(id) => { if (id) setRunId(id); setTab('runs') }} />
+      </>}
       {tab === 'runs' && (run ? <>
         <label>选择运行<select value={run.id} onChange={(event) => setRunId(event.target.value)}>
           {[...runs].reverse().map((item) => <option key={item.id} value={item.id}>{item.title || '工作流'} · {statuses[item.status] || '状态已更新'}</option>)}

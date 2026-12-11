@@ -15,7 +15,11 @@ export const themePreferences = [
 
 export type ThemePreference = typeof themePreferences[number][0]
 
-export interface Project { id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[] }
+export interface InvitePolicy { allowed?: boolean; limit?: number }
+export interface Project {
+  id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[]
+  roleDuties?: Record<string, string>; allowGuestMentions?: boolean; aiInvites?: InvitePolicy
+}
 export interface Role { id: string; name: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
 export interface Attachment { id: string; name?: string; path: string; thumbnail?: string }
 export interface Chat {
@@ -73,7 +77,7 @@ export interface WorkspaceSnapshot {
   running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean }>
-  settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean }
+  settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }
   interfaceMode?: { mode: 'legacy' | 'v2'; v2Available: boolean }
   appPackaged?: boolean
   cliLocationScan?: Record<string, { status: string; rows?: LocatedCli[] }>
@@ -97,6 +101,9 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'reply-sound-preference'(enabled: boolean): Promise<void>
   'quota-stop'(id: string): Promise<void>
   'project-select'(id: string): Promise<number>
+  'project-save'(project: Project): Promise<Project>
+  'project-move'(id: string, offset: -1 | 1): Promise<void>
+  'project-delete'(id: string): Promise<boolean>
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
   'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[] }>
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<void>
@@ -139,7 +146,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   draft(chatId: string, text: string): Promise<unknown>
   read(chatId: string): Promise<unknown>
   pause(chatId: string): Promise<unknown>
-  pick(kind: 'file' | 'files'): Promise<string[]>
+  pick(kind: 'file' | 'files' | 'folder', initialPath?: string): Promise<string[]>
   image(chatId: string): Promise<Attachment[]>
   open(value: string, projectId: string, context: { chatId: string; messageId: string }): Promise<unknown>
   copy(text: string): Promise<void>
