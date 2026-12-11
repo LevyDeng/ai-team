@@ -302,6 +302,7 @@ async function verifyPhone(bridge) {
     await verifyTools(page);
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
+    assert.equal(await page('Boolean(document.querySelector(".rail .rail-phone"))'), false);
     await verifyRolePersona(page, false);
     await page('document.querySelector(".app-menu-trigger").click()');
     await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
@@ -377,6 +378,16 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyProjectSettings(evaluate, false);
     modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
+    await evaluate('document.querySelector(".rail .rail-phone").click()');
+    await until('document.querySelector(".management-main h2")?.textContent === "手机连接"');
+    assert.equal(await evaluate('document.querySelector(".rail .rail-phone").getAttribute("aria-current")'), 'page');
+    assert(await evaluate('document.querySelector(".rail .rail-phone") === document.querySelector(".rail").lastElementChild'));
+    await evaluate('document.querySelector(".rail button[title=设置]").click()');
+    await until('document.querySelector(".management-main h2")?.textContent === "通用设置"');
+    await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "手机连接").click()');
+    await until('document.querySelector(".management-main h2")?.textContent === "手机连接"');
+    await evaluate('document.querySelector(".rail button[title=项目]").click()');
+    await until('!document.querySelector(".project-workspace").hidden');
     const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'));
     const crossChat = store.state.chats.find(item => item.name === '跨项目检索对话');
     await verifySendParity(evaluate, store, crossChat.id);

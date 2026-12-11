@@ -8,7 +8,8 @@ import { switchToLegacy } from '@/components/workbench-menu'
 import { Feedback, ManagementList, Section, useManagementAction } from './shared'
 
 const panels = [{ id: 'general', label: '通用设置' }, { id: 'cli', label: '更新中心' },
-  { id: 'phone', label: '手机连接' }, { id: 'about', label: '关于与快捷键' }]
+  { id: 'phone', label: '手机连接' }, { id: 'about', label: '关于与快捷键' }] as const
+export type SettingsSection = (typeof panels)[number]['id']
 const palette: Record<ThemePreference, string[]> = {
   system: ['#fff', '#1a1e25', '#117342'], light: ['#e9edf0', '#fff', '#117342'],
   eyecare: ['#d3e1d4', '#e7f0e6', '#18683e'], 'warm-paper': ['#e0d6c4', '#f3ede1', '#276642'],
@@ -16,10 +17,13 @@ const palette: Record<ThemePreference, string[]> = {
   'forest-night': ['#101713', '#1b2520', '#59bb83'], 'warm-night': ['#151211', '#241e1b', '#65ba89'],
 }
 
-export function SettingsPage({ snapshot, shortcut, changeShortcut }: { snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (value: SendShortcut) => void }) {
-  const [section, setSection] = useState('general')
+export function SettingsPage({ snapshot, shortcut, changeShortcut, section, chooseSection }: {
+  snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (value: SendShortcut) => void
+  section: SettingsSection; chooseSection: (value: SettingsSection) => void
+}) {
   return <>
-    <ManagementList title="设置" items={panels} selected={section} choose={setSection} />
+    <ManagementList title="设置" items={[...panels]} selected={section}
+      choose={id => { const panel = panels.find(item => item.id === id); if (panel) chooseSection(panel.id) }} />
     <main className="management-main">
       {section === 'general' && <GeneralSettings value={snapshot.settings} />}
       {section === 'cli' && <UpdateCenter snapshot={snapshot} />}

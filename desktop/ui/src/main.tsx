@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Sparkles, Users, X } from 'lucide-react'
+import { Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
 import type { LoginResult } from '@/api/management'
 import { LocationsPage } from '@/components/manage/locations'
 import { RolesPage } from '@/components/manage/roles'
-import { SettingsPage } from '@/components/manage/settings'
+import { SettingsPage, type SettingsSection } from '@/components/manage/settings'
 import { SkillsPage } from '@/components/manage/skills'
 import { Button } from '@/components/ui/button'
 import { Avatar, History } from '@/components/chat/history'
@@ -62,6 +62,7 @@ function App() {
   const [query, setQuery] = useState('')
   const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
   const [page, setPage] = useState<Page>('projects')
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [login, setLogin] = useState<LoginResult>()
   const showingChat = page === 'projects'
   const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'usage'>()
@@ -206,15 +207,22 @@ function App() {
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
-        aria-current={page === id ? 'page' : undefined} onClick={() => { setPage(id); setLogin(undefined); setShowChats(id === 'projects') }}>
+        aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
+        onClick={() => { if (id === 'settings') setSettingsSection('general'); setPage(id); setLogin(undefined); setShowChats(id === 'projects') }}>
         <Icon aria-hidden="true" /><span>{label}</span>
       </Button>)}
+      {!desk?.isMobileWeb && <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
+        aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}
+        onClick={() => { setSettingsSection('phone'); setPage('settings'); setShowChats(false); setLogin(undefined) }}>
+        <Smartphone aria-hidden="true" /><span>手机</span>
+      </Button>}
     </nav>
     {!showingChat && snapshot && <div className="management-workspace">
       {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} />}
       {page === 'skills' && <SkillsPage snapshot={snapshot} />}
       {page === 'locations' && <LocationsPage snapshot={snapshot} />}
-      {page === 'settings' && <SettingsPage snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut} />}
+      {page === 'settings' && <SettingsPage snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut}
+        section={settingsSection} chooseSection={setSettingsSection} />}
     </div>}
     {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
       {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}

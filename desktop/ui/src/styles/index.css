@@ -398,6 +398,10 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .project-workspace:not([hidden]) { display: contents; }
 .project-workspace[hidden] { display: none; }
 .rail { align-content: start; padding: 10px 4px; gap: 5px; }
+@media (min-width: 961px) {
+  .rail:has(.rail-phone) { grid-template-rows: repeat(5, max-content) minmax(46px, 1fr); }
+  .rail .rail-phone { align-self: end; }
+}
 .rail button { width: 46px; height: 46px; flex-direction: column; gap: 2px; padding: 0; font-size: 11px; }
 .rail button svg { width: 18px; height: 18px; }
 .rail button span { background: none; }
