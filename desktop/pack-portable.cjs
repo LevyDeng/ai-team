@@ -45,6 +45,16 @@ async function pack() {
     }));
     execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--omit=optional', '--no-audit', '--no-fund'],
       { cwd: path.join(app, 'desktop'), stdio: 'inherit' });
+    // Build once before taking either archive so full and app-only carry the same frontend.
+    const ui = path.join(app, 'desktop', 'ui');
+    const npm = args => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { cwd: ui, stdio: 'inherit' });
+    npm(['ci', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund']);
+    npm(['run', 'build']);
+    const stagedSource = fs.realpathSync(ui);
+    if (path.relative(fs.realpathSync(stage), stagedSource) !== path.join(name, 'resources', 'app', 'desktop', 'ui')) {
+      throw new Error('Unexpected staging path for the frontend source.');
+    }
+    fs.rmSync(stagedSource, { recursive: true, force: true });
     const payloadRoot = path.join(stage, 'application-only');
     const liteBundle = path.join(payloadRoot, name);
     const liteApp = path.join(liteBundle, 'resources', 'app');

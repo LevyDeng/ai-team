@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
+
+async function untilPage(evaluate, expression) {
+  for (let i = 0; i < 200; i++) {
+    try { if (await evaluate(expression)) return; } catch {}
+    await wait(50);
+  }
+  throw new Error('UI did not reach: ' + expression);
+}
+
+async function verifyPhone(bridge) {
+  const { BrowserWindow } = require('electron');
+  const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
+  const base = 'http://127.0.0.1:' + status.port;
+  const pair = await bridge.createPairing({ mode: 'lan', baseUrl: base });
+  const phone = new BrowserWindow({ show: false, width: 390, height: 844, useContentSize: true, webPreferences: {
+    sandbox: true, contextIsolation: true, backgroundThrottling: false, partition: 'ai-team-ui-mode-test',
+  } });
+  const page = expression => phone.webContents.executeJavaScript(expression);
+  try {
+    await phone.loadURL(base + '/workbench/?ui=v2');
+    await untilPage(page, 'document.documentElement.dataset.mobileWorkbench === "v2" && !!document.querySelector("#mobile-pair-input")');
+    await page("document.querySelector('#mobile-pair-input').value = " + JSON.stringify(pair.pairing.token) +
+      ";document.querySelector('#mobile-pair-form').requestSubmit()");
+    await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
+    assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
+    await page('document.querySelector(".app-menu-trigger").click()');
+    await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
+    await page('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
+    await untilPage(page, 'new URL(location.href).searchParams.get("ui") === "legacy" && Boolean(document.querySelector("[data-page=settings]"))');
+    await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
+    assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
+  } finally {
+    phone.destroy();
+    await bridge.stop({ persist: false });
+  }
+}
+
+async function run(window, { mode, store, emit, phoneBridge, agents }) {
+  const evaluate = expression => window.webContents.executeJavaScript(expression);
+  const until = expression => untilPage(evaluate, expression);
+  const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  assert.equal(mode, stage === '2' ? 'v2' : 'legacy');
+  if (stage === '1') {
+    const { chat, roles } = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    roles[0].nativeCompactTokens = 200000;
+    chat.nativeSessions = { [roles[0].id]: { id: 'context-fixture', engine: 'codex', lastContextTokens: 80000 } };
+    store.saveDraft(chat, 'Shared draft fixture');
+    store.save();
+    emit();
+  }
+  const chat = store.state.chats.find(item => item.name === '项目讨论组');
+  assert.ok(chat);
+  await until('!!window.desk');
+  const snapshot = await evaluate('window.desk.snapshot()');
+  assert.equal(snapshot.interfaceMode.mode, mode);
+  assert.equal(snapshot.interfaceMode.v2Available, true);
+  assert.equal(snapshot.chats.find(row => row.id === chat.id).draft, 'Shared draft fixture');
+  if (stage === '1') {
+    await until('Boolean(document.querySelector("[data-page=settings]"))');
+    await evaluate('document.querySelector("[data-page=settings]").click()');
+    await until('Boolean(document.querySelector("[data-settings-section=general]"))');
+    await evaluate('document.querySelector("[data-settings-section=general]").click()');
+    await until('Boolean(document.querySelector("#s-ui-v2"))');
+    await evaluate('document.querySelector("#s-ui-v2").click()');
+    assert.equal(require('./ui-mode.cjs').select({ directory: store.directory, available: true }), 'v2');
+  } else if (stage === '2') {
+    await until('document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
+    await until('document.querySelector(".composer textarea")?.value === "Shared draft fixture"');
+    await until('document.querySelector(".context-ring")?.title.includes("40%")');
+    await verifyPhone(phoneBridge);
+    const dispatched = [];
+    agents.run = async (chatId, role) => {
+      dispatched.push(role.id);
+      const message = store.message(chatId, { kind: 'assistant', roleId: role.id, roleName: role.name, text:'Fixture reply', status:'complete' });
+      agents.emit({ chatId, message });
+      return message;
+    };
+    // Send through the installed renderer/IPC, with no model or provider processes.
+    await evaluate('document.querySelector(".composer-expand").click()');
+    await evaluate('document.querySelector(".composer form").requestSubmit()');
+    await until('document.querySelector(".composer-expand")?.getAttribute("aria-expanded") === "false"');
+    await until('document.querySelector(".reading-column")?.textContent.includes("Fixture reply")');
+    assert.ok(dispatched.length);
+    assert.equal(chat.draft, '');
+    // Restore the synthetic draft so the round trip proves persisted state across all three launches.
+    store.saveDraft(chat, 'Shared draft fixture');
+    await evaluate('document.querySelector(".app-menu-trigger").click()');
+    await until('[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
+    await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
+    for (let i = 0; i < 50 && require('./ui-mode.cjs').select({ directory: store.directory, available: true }) !== 'legacy'; i++) await wait(25);
+    assert.equal(require('./ui-mode.cjs').select({ directory: store.directory, available: true }), 'legacy');
+  }
+  store.close();
+  console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');
+}
+module.exports = { run };

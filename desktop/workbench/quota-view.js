@@ -1,5 +1,5 @@
 (() => {
-  function create(container,{api,error,back}){
+  function create(container,{api,error,back,TerminalClass=globalThis.Terminal,FitAddonClass=globalThis.FitAddon?.FitAddon}){
     let active,term,fit,observer,disposed=false,generation=0;
     container.innerHTML='<header class="native-quota-toolbar"><button type="button" class="quota-back">返回额度列表</button><strong>Antigravity · 原生额度面板</strong><button type="button" class="quota-refresh">刷新额度</button><button type="button" class="quota-copy">复制选中</button></header><div class="native-quota-actions"><button type="button" data-quota-action="up">上移</button><button type="button" data-quota-action="down">下移</button><button type="button" data-quota-action="pageUp">上一页</button><button type="button" data-quota-action="pageDown">下一页</button><span class="quota-onboarding" hidden><button type="button" data-quota-action="left">左移</button><button type="button" data-quota-action="right">右移</button><button type="button" data-quota-action="confirm">确认当前选择</button></span></div><p class="quota-status hint" role="status"></p><div class="native-quota-terminal" aria-label="Antigravity 原生额度终端"></div>';
     const status=container.querySelector('.quota-status'),onboarding=container.querySelector('.quota-onboarding'),host=container.querySelector('.native-quota-terminal');
@@ -28,7 +28,7 @@
     return {
       open(value){if(disposed){api['quota-stop'](value.id).catch(()=>{});return;}stop();active=value;container.querySelector('strong').textContent=value.title+' · Antigravity 额度';onboarding.hidden=true;status.textContent='正在读取官方 /usage 面板…';
         try{
-        term=new Terminal({fontSize:14,fontFamily:'Cascadia Mono, Consolas, monospace',disableStdin:true,convertEol:true,theme:{background:'#15191e',foreground:'#d7e0e9'}});fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);
+        term=new TerminalClass({fontSize:14,fontFamily:'Cascadia Mono, Consolas, monospace',disableStdin:true,convertEol:true,theme:{background:'#15191e',foreground:'#d7e0e9'}});fit=new FitAddonClass();term.loadAddon(fit);term.open(host);
         window.relayTerminalUI.installCopy(term,host,{copy:text=>api.copy(text),readOnly:true,error:report});observer=new ResizeObserver(resize);observer.observe(host);resize();action('refresh');
         }catch(problem){stop();status.textContent='无法初始化额度终端，请完全退出并重新打开 AI 小队后重试。';host.textContent='额度终端加载失败。可以返回额度列表，或关闭此窗口。';error(problem);}
       },

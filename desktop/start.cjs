@@ -19,9 +19,8 @@ function resolveElectronBinary() {
   return fallback;
 }
 
-function runNpmCi(cache) {
-  const args = ['ci', '--cache', cache, '--no-audit', '--no-fund', '--omit=optional'];
-  const options = { cwd: __dirname, stdio: 'inherit', windowsHide: true };
+function runNpm(args, cwd = __dirname) {
+  const options = { cwd, stdio: 'inherit', windowsHide: true };
   if (process.platform !== 'win32') return spawnSync('npm', args, options);
 
   const nodeDir = path.dirname(process.execPath);
@@ -36,7 +35,7 @@ let binary = resolveElectronBinary();
 if (!fs.existsSync(binary) || ['node-pty', 'yaml', '@langchain/langgraph'].some(name => !fs.existsSync(path.join(__dirname, 'node_modules', name, 'package.json')))) {
   console.log('Preparing ai-team for first use...');
   const cache = path.join(root, '.runtime', 'npm-cache');
-  const install = runNpmCi(cache);
+  const install = runNpm(['ci', '--cache', cache, '--no-audit', '--no-fund', '--omit=optional']);
   if (install.error || install.status !== 0) { console.error(install.error?.message || 'Dependency installation failed.'); process.exit(install.status || 1); }
   binary = resolveElectronBinary();
   if (!fs.existsSync(binary)) {
@@ -68,10 +67,52 @@ if (process.argv.includes('--prepare-only')) {
   console.log('ai-team runtime is ready.');
   process.exit(0);
 }
+let v2Unavailable = false;
+if (process.argv.findLast(arg => arg.startsWith('--ui=')) !== '--ui=legacy') {
+  try {
+    const ui = path.join(__dirname, 'ui');
+    const index = path.join(__dirname, 'workbench', 'ui-dist', 'index.html');
+    const stamp = fs.statSync(index, { throwIfNoEntry: false })?.mtimeMs || 0;
+    const lock = path.join(ui, 'package-lock.json');
+    const sourceFiles = fs.existsSync(lock)
+      ? ['index.html', 'vite.config.ts', 'package.json', 'package-lock.json', '../workbench/graph-workflow-ui.js', '../workbench/icons/app-mark.png', '../workbench/quota-view.js', '../terminal-ui.js',
+        ...fs.readdirSync(path.join(ui, 'src'), { recursive: true, withFileTypes: true })
+          .filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name))]
+      : [];
+    if (sourceFiles.some(file => fs.statSync(path.resolve(ui, file)).mtimeMs > stamp)) {
+      const installedLock = fs.statSync(path.join(ui, 'node_modules', '.package-lock.json'), { throwIfNoEntry: false });
+      if (!installedLock || installedLock.mtimeMs < fs.statSync(lock).mtimeMs) {
+        const install = runNpm(['ci', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund'], ui);
+        if (install.status !== 0) {
+          throw new Error(install.error?.message || 'UI dependency installation exited: '+install.status);
+        }
+      }
+      const build = runNpm(['run', 'build'], ui);
+      if (build.status !== 0) {
+        throw new Error(build.error?.message || 'UI build exited: '+build.status);
+      }
+    }
+  } catch (error) {
+    v2Unavailable = true;
+    console.warn('新版界面构建未完成，改用旧版界面。', error.message);
+  }
+}
+if (process.platform === 'darwin') {
+  try { binary = require('./macos-app.cjs').prepareMacApp(binary, path.join(root, '.runtime')); }
+  catch (error) {
+    console.warn('无法准备 AI 小队应用外壳，继续使用 Electron 启动。', error.message);
+  }
+}
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(binary, [__dirname, ...process.argv.slice(2)], { cwd: root, detached: true, windowsHide: false, stdio: 'ignore', env });
-child.once('spawn', () => child.unref());
+const args = process.argv.slice(2);
+if (v2Unavailable) args.push('--ui=legacy');
+const foreground = args.includes('--foreground');
+const child = spawn(binary, [__dirname, ...args.filter(arg => arg !== '--foreground')], {
+  cwd: root, detached: !foreground, windowsHide: false, stdio: foreground ? 'inherit' : 'ignore', env,
+});
+if (foreground) child.once('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+else child.once('spawn', () => child.unref());
 child.once('error', error => {
   console.error(`Could not launch Electron: ${error.message}`);
   process.exitCode = 1;

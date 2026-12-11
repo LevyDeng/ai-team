@@ -65,3 +65,6 @@ __pycache__/
 /started.txt
 /relay-desk-classic.cmd
 /rp-desk/
+
+# Compiled optional workbench UI
+/desktop/workbench/ui-dist/

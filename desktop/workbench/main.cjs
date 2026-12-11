@@ -1,5 +1,8 @@
 const executorArg = process.argv.indexOf('--local-task-executor');
-if (executorArg !== -1) { require('./local-executor-entry.cjs').launch(process.argv[executorArg + 1]); }
+if (executorArg !== -1) {
+  if (process.platform === 'darwin') require('electron').app.setActivationPolicy('accessory');
+  require('./local-executor-entry.cjs').launch(process.argv[executorArg + 1]);
+}
 else if (process.argv.includes('--legacy')) { require('../main.cjs'); } else {
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, nativeImage, safeStorage, nativeTheme, net, session } = require('electron');
 const fs = require('node:fs');
@@ -48,9 +51,19 @@ const { SlackChat, engine: slackChatEngine, maxText: slackMaxText, tokenKey: sla
 const { WinVoiceTyping } = require('./win-voice-typing.cjs');
 const { MacDictation } = require('./mac-dictation.cjs');
 const root = path.resolve(__dirname, '../..');
-const smoke = process.argv.includes('--workbench-smoke');
+const uiSwitchSmoke = process.argv.includes('--workbench-ui-switch-smoke');
+const smoke = uiSwitchSmoke || process.argv.includes('--workbench-smoke');
+const uiMode = require('./ui-mode.cjs');
 const smokeRun=smoke&&/^[0-9]{1,12}$/.test(process.env.RELAY_SMOKE_RUN||'')?'-'+process.env.RELAY_SMOKE_RUN:'';
-const data = smoke ? path.join(root, '.runtime/workbench-smoke'+smokeRun) : path.join(root, '.runtime/workbench');
+const data = smoke ? path.join(root, (uiSwitchSmoke ? '.runtime/workbench-ui-switch-smoke' : '.runtime/workbench-smoke')+smokeRun) : path.join(root, '.runtime/workbench');
+const legacyEntry = path.join(__dirname, 'index.html');
+const v2Entry = path.join(__dirname, 'ui-dist', 'index.html');
+const v2Available = fs.existsSync(v2Entry);
+const mode = uiMode.select({ directory: data, argv: process.argv, smoke: smoke && !uiSwitchSmoke, available: v2Available });
+const uiV2 = mode === 'v2';
+const workbenchEntry = uiV2 ? v2Entry : legacyEntry;
+const workbenchUrl = pathToFileURL(workbenchEntry).href;
+const brandIcon = path.join(__dirname, 'icons', 'app-icon-v2.png');
 const portable = portableRoot(root, app);
 const updateBoot = portableBoot(portable);
 if (updateBoot.recovery) {
@@ -74,10 +87,20 @@ try { backend.forceControl=JSON.parse(fs.readFileSync(path.join(root,'.runtime/d
 const avatars = new Avatars(path.join(data, 'avatars'), nativeImage);
 const themeBackground = (preference = store.state.settings.theme) => themes.resolve(preference, nativeTheme.shouldUseDarkColors).background;
 nativeTheme.themeSource = themes.themeSource(store.state.settings.theme);
-nativeTheme.on('updated', () => {
+function titleBarOverlay() {
+  const { theme, tone } = themes.resolve(store.state.settings.theme, nativeTheme.shouldUseDarkColors);
+  const colors = { light:'#e9edf0', eyecare:'#d3e1d4', 'warm-paper':'#e0d6c4', 'mist-blue':'#d7e2ea',
+    dark:'#12151a', 'forest-night':'#101713', 'warm-night':'#151211' };
+  return { color: colors[theme], symbolColor: tone === 'dark' ? '#eef1f4' : '#20282b', height: 44 };
+}
+function updateWindowAppearance() {
   const background = themeBackground();
   for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background);
-});
+  if (uiV2 && process.platform === 'win32' && workbenchWindow && !workbenchWindow.isDestroyed()) {
+    workbenchWindow.setTitleBarOverlay(titleBarOverlay());
+  }
+}
+nativeTheme.on('updated', updateWindowAppearance);
 const running = new Map(); const terminalManagers = new Map();
 const antigravitySetups = new Set();
 const localLogins = new Set();
@@ -256,6 +279,20 @@ function snapshot() {
   value.accountUsage = accountUsage.snapshot();
   value.skills=skills.list();
   value.skillSources=skills.system.sources();
+  value.interfaceMode = { mode, v2Available };
+  if (uiV2) {
+    const rolesById = new Map(store.state.roles.map(role => [role.id, role]));
+    for (const chat of value.chats) {
+      const stored = chatById(chat.id);
+      for (const id of chat.roleIds) {
+        const record = chat.nativeSessions?.[id];
+        const role = rolesById.get(id);
+        if (!record || !role) continue;
+        const meter = require('./chat-settings.js').nativeContextProgress(effectiveRole(stored, role), record);
+        if (meter) (chat.contextMeters ??= {})[id] = meter;
+      }
+    }
+  }
   value.appVersion = require('../package.json').version;
   value.appPackaged = app.isPackaged;
   value.phoneBridge = phoneBridge ? phoneBridge.status() : null;
@@ -266,7 +303,8 @@ const handlers = new Map();
 function handle(name, fn, withSender=false) {
   handlers.set(name, { fn, withSender });
   ipcMain.handle('desk:' + name, async (event, ...args) => {
-    if (event.senderFrame?.url !== pathToFileURL(path.join(__dirname, 'index.html')).href) throw new Error('Untrusted sender.');
+    if (!workbenchWindow || event.sender !== workbenchWindow.webContents || !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== workbenchUrl) throw new Error('Untrusted sender.');
     if (quitting && quitBlockedCommands.has(name)) throw new Error('ai-team is closing.');
     const result = await (withSender?fn(event.sender,...args):fn(...args)); return result;
   });
@@ -1366,6 +1404,19 @@ handle('chat-delete', id => {
 handle('draft', (id, text) => store.saveDraft(activeChat(id), String(text).slice(0, 150000)));
 handle('attachment-stage',(id,paths)=>{const files=attachments.add(id,paths);emit();return files;});
 handle('attachment-remove',(id,fileId)=>{const files=attachments.remove(id,fileId);emit();return files;});
+handle('attachment-thumbnail', async (id, fileId) => {
+  const file = attachments.files(id).find(item => item.id === fileId);
+  if (!file || !/\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(file.name)) return null;
+  if (file.thumbnail) return file.thumbnail;
+  const [verified] = attachments.select(id, [fileId]);
+  const result = await messageImages.preview(verified.path);
+  if (!result?.thumbnail) return null;
+  const image = nativeImage.createFromDataURL(result.thumbnail);
+  const { width, height } = image.getSize();
+  if (!width || !height) return null;
+  const scale = Math.min(1, 56 / Math.max(width, height));
+  return image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }).toDataURL();
+});
 handle('attachment-restore',(id,messageId)=>{const draft=attachments.restore(id,messageId);emit();return draft;});
 handle('chat-discussion',(id,value)=>{activeChat(id);const result=store.saveChatDiscussion(id,value);emit();return result;});
 handle('read', id => notifications.read(id));
@@ -1464,6 +1515,22 @@ function submitChat(value) {
 handle('send', value => {
   macDictation?.stop();
   void winVoiceTyping.stopIfActive('send');
+  if (value.resolveMentions === true) {
+    const chat = activeChat(value.chatId), project = store.get('projects', chat.projectId);
+    const guests = projectGuestIds(chat, project);
+    const roles = [...chat.roleIds, ...guests].map(id => ({
+      ...store.get('roles', id), guest: guests.includes(id),
+      mentionAllowed: !guests.includes(id) || project.allowGuestMentions !== false,
+    }));
+    const mention = resolveMentions(String(value.text || ''), roles, chat.defaultReplyRoleIds);
+    if (mention.disabledRoleIds?.length || mention.blockedGuestIds?.length) {
+      throw new Error('有点名角色已禁用或无法在此对话发言。');
+    }
+    if (mention.explicit && !mention.content && !value.attachmentIds?.length) {
+      throw new Error('请在点名后输入消息，或添加附件。');
+    }
+    value = { ...value, roleIds: mention.roleIds };
+  }
   return submitChat({ ...value, plain: false });
 });
 function addSchedule(chat, task, consumeDraft = false) {
@@ -1772,7 +1839,15 @@ handle('force-stop', async (id, expected) => {
   emit();
 });
 handle('reply-sound-preference', enabled => { store.state.settings.replySound = enabled === true; store.save(); emit(); });
-handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); const background = themeBackground(theme); for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
+handle('theme-set', theme => {
+  if (!themes.isValid(theme)) throw new Error('不支持的界面主题。');
+  store.state.settings.theme = theme;
+  store.save();
+  nativeTheme.themeSource = themes.themeSource(theme);
+  updateWindowAppearance();
+  emit();
+});
+handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); updateWindowAppearance(); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
 handle('pick', async (kind, initialPath) => {
   const options = { properties: [kind === 'folder' ? 'openDirectory' : 'openFile', ...(kind === 'files' ? ['multiSelections'] : [])] };
   const validPath = value => typeof value === 'string' && value.length <= 4096 && path.isAbsolute(value) && !/[\x00-\x1f]/.test(value);
@@ -2080,7 +2155,10 @@ async function openLocalRoleLogin(role, opened) {
   ipcMain.on('login:input', input); window.on('closed', () => { ipcMain.removeListener('login:input', input); try { pty.kill(); } catch {} });
 }
 function createWindow() {
-  const w = new BrowserWindow({ width: 1488, height: 1000, minWidth: 1000, minHeight: 650, show: !smoke && (!updateBoot.job || updateAccepted), backgroundColor: themeBackground(), title: 'AI 小队', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !smoke } });
+  let chrome = {};
+  if (uiV2 && process.platform === 'darwin') chrome = { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } };
+  if (uiV2 && process.platform === 'win32') chrome = { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(), icon: path.join(__dirname, 'icons', 'app-icon-v2.ico') };
+  const w = new BrowserWindow({ ...chrome, width: 1488, height: 1000, minWidth: 1000, minHeight: 650, show: !smoke && (!updateBoot.job || updateAccepted), backgroundColor: themeBackground(), title: 'AI 小队', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !smoke } });
   workbenchWindow = w;
   w.on('close', event => {
     if (quitReady) return;
@@ -2098,7 +2176,12 @@ function createWindow() {
   w.webContents.session.setPermissionCheckHandler((contents, permission) => {
     return contents === w.webContents && permission === 'media';
   });
-  w.loadFile(path.join(__dirname, 'index.html'));
+  if (uiV2 && process.platform === 'darwin') {
+    const syncFullScreen = () => w.webContents.send('desk:ui-full-screen', w.isFullScreen());
+    w.on('enter-full-screen', syncFullScreen);
+    w.on('leave-full-screen', syncFullScreen);
+  }
+  w.loadFile(workbenchEntry);
   w.webContents.once('did-finish-load',restoreBadges);
   return w;
 }
@@ -2166,7 +2249,7 @@ async function confirmRestart() {
   return false;
 }
 
-async function requestQuit(restart = false, applyUpdate = false) {
+async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
   if (quitting || confirmingQuit) return;
   confirmingQuit = true;
   try {
@@ -2199,6 +2282,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
     confirmingQuit = false;
   }
 
+  beforeQuit?.();
   quitting = true;
   if (applyUpdate) {
     try { await appReleaseUpdate.handOff(); }
@@ -2252,12 +2336,24 @@ async function requestQuit(restart = false, applyUpdate = false) {
     catch (error) { console.error('Could not clean up the staged app update:', error); }
     quitReady = true;
     if (restart) {
-      try { app.relaunch(); } catch (error) { console.error('Could not restart the workbench:', error); }
+      try { if (beforeQuit) app.relaunch({ args: uiMode.relaunchArgs(process.argv) }); else app.relaunch(); } catch (error) { console.error('Could not restart the workbench:', error); }
     }
     app.quit();
   }
   return true;
 }
+  handle('ui-switch', (sender, next) => {
+    if (sender !== workbenchWindow?.webContents) throw new Error('请在桌面工作台切换界面。');
+    if (!uiMode.valid(next) || (next === 'v2' && !v2Available)) throw new Error('新版界面尚未构建，请重新通过项目启动脚本启动。');
+    if (next === mode) return false;
+    if (uiSwitchSmoke) { uiMode.save(data, next); return true; }
+    if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
+        store.state.chats.some(chat => [chat.workflow,...(chat.workflowRuns||[])].some(flow => ['queued','running'].includes(flow?.status))) ||
+        [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
+      throw new Error('请先结束运行中的任务并关闭终端，再切换界面。');
+    }
+    return requestQuit(true, false, () => uiMode.save(data, next));
+  }, true);
   handle('workbench-restart', () => requestQuit(true));
   handle('workbench-quit', () => requestQuit());
   handle('workbench-support', async () => {
@@ -2271,7 +2367,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
     return macDictation ? macDictation.invoke(action) : winVoiceTyping.invoke(action);
   }, true);
   phoneBridge = new (require('./phone-bridge.cjs').PhoneBridge)({
-    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store,
+    data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store, useV2: uiV2,
     mcpTunnels: process.platform === 'win32' ? mcpTunnels : undefined,
   });
   handle('phone-status', () => phoneBridge.status());
@@ -2285,6 +2381,10 @@ async function requestQuit(restart = false, applyUpdate = false) {
   handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
+    if (process.platform === 'darwin') {
+      app.setName('AI 小队');
+      app.dock?.setIcon(brandIcon);
+    }
     const w = createWindow();
     if (updateBoot.job) {
       const deadline = Date.now() + 55000;
@@ -2299,7 +2399,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
       { role: 'quit', label: '退出' },
     ];
     Menu.setApplicationMenu(Menu.buildFromTemplate([
-      { label: macDictation ? app.name : '文件', submenu: appCommands },
+      { label: macDictation ? 'AI 小队' : '文件', submenu: appCommands },
       { role: 'editMenu', label: '编辑', submenu: [
         { label: '撤销', role: 'undo' }, { label: '重做', role: 'redo' }, { type: 'separator' },
         { label: '剪切', role: 'cut' }, { label: '复制', role: 'copy' },
@@ -2343,7 +2443,10 @@ async function requestQuit(restart = false, applyUpdate = false) {
       void phoneBridge.startupAutoStart();
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
-    if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
+    if (uiSwitchSmoke) {
+      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents });
+      app.exit(0);
+    } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {
     console.error('The workbench could not finish starting:', error);
     app.exit(1);
