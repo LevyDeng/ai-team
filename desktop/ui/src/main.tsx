@@ -233,7 +233,6 @@ function App() {
       {desk?.isMobileWeb && showingChat && chat && <Button ref={mobileReading.readingToggle} variant="ghost" size="icon-sm"
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
         onClick={() => { setShowChats(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
-      <MobileLandscapeButton />
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
     </header>
     <nav className="rail" aria-label="工作区">
@@ -244,7 +243,7 @@ function App() {
         <Icon aria-hidden="true" /><span>{label}</span>
         {id === 'settings' && sourceUpdateAvailable && <i className="source-update-dot" aria-hidden="true" />}
       </Button>)}
-      {!desk?.isMobileWeb && <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
+      {desk?.isMobileWeb ? <MobileLandscapeButton /> : <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
         aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}
         onClick={() => { setSettingsSection('phone'); setPage('settings'); setShowChats(false); setLogin(undefined) }}>
         <Smartphone aria-hidden="true" /><span>手机</span>

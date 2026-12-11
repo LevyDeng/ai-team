@@ -4,6 +4,15 @@ html[data-mobile-workbench=v2] .workspace {
   min-height: 0;
   --mobile-bottom-rail: 46px;
 }
+html[data-mobile-workbench=v2] .rail-landscape img {
+  width: 26px;
+  height: 26px;
+}
+html[data-mobile-workbench=v2]:is([data-theme=dark], [data-theme=forest-night], [data-theme=warm-night]) .rail-landscape img {
+  filter: invert(1);
+}
+html[data-mobile-workbench=v2] .rail-landscape[aria-pressed=false] img { transform: rotate(90deg); }
+html[data-mobile-workbench=v2] .rail-landscape[aria-pressed=true] { background: var(--accent-soft); }
 html[data-mobile-workbench=v2] .titlebar {
   padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
 }
@@ -33,6 +42,7 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
 }
 
 @media (max-width: 960px) {
+  html[data-mobile-workbench=v2] .workspace { container: mobile-workspace / size; }
   html[data-mobile-workbench=v2] .workspace .rail > button { min-height: var(--mobile-bottom-rail); }
   html[data-mobile-workbench=v2] .workspace .projects[data-mobile-open=true],
   html[data-mobile-workbench=v2] .mobile-chat-scrim { bottom: calc(var(--mobile-bottom-rail) + env(safe-area-inset-bottom)); }
@@ -44,6 +54,39 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
   html[data-mobile-workbench=v2] .chat-scroll { padding-top: 50px; scrollbar-gutter: auto; }
   html[data-mobile-workbench=v2] .composer-toolbar :is(button, .composer-send) { min-height: 40px; }
   html[data-mobile-workbench=v2] .composer-toolbar > button[data-size=icon-sm] { min-width: 40px; }
+}
+
+/* Use the actual workbench proportions, including the rotated fallback. */
+@container mobile-workspace (aspect-ratio > 1) {
+  html[data-mobile-workbench=v2] .project-workspace {
+    --mobile-tools-width: 48px;
+  }
+  html[data-mobile-workbench=v2] .chat-main { margin-inline-end: var(--mobile-tools-width); }
+  html[data-mobile-workbench=v2] .chat-scroll { padding-top: 0; }
+  html[data-mobile-workbench=v2] .tools-wrapper {
+    position: relative;
+    align-self: stretch;
+    width: var(--mobile-tools-width);
+  }
+  html[data-mobile-workbench=v2] .tools-buttons {
+    flex-direction: column;
+    justify-content: flex-start;
+    width: 100%;
+    border-radius: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  html[data-mobile-workbench=v2] .tools-buttons > button { flex: none; }
+  html[data-mobile-workbench=v2] .tools-wrapper .tools-drawer {
+    position: absolute;
+    inset: 0 100% 0 auto;
+    max-width: calc(100cqw - var(--mobile-tools-width));
+    box-shadow: -4px 0 24px rgb(0 0 0 / .18);
+  }
+  html[data-mobile-workbench=v2] .tools-wrapper[data-wide=true] .tools-drawer {
+    width: calc(100cqw - var(--mobile-tools-width));
+  }
+  html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main { margin-inline-end: 0; }
 }
 
 html[data-mobile-workbench=v2][data-mobile-keyboard] .workspace > .rail { display: none; }

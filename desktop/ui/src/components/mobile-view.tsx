@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { RotateCw } from 'lucide-react'
+import phoneIcon from '../../../workbench/icons/device-mobile.svg'
 import { desk } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 
@@ -24,13 +24,13 @@ export function MobileLandscapeButton() {
   }, [])
   if (!desk?.isMobileWeb || !window.aiTeamMobileView) return null
   const label = landscape ? '恢复竖屏视图' : '切换为横屏视图'
-  return <Button type="button" variant="ghost" size="icon-sm" title={label} aria-label={label}
+  return <Button type="button" className="rail-landscape" variant="ghost" title={label} aria-label={label}
     aria-pressed={landscape} disabled={busy} onClick={async () => {
       if (busy) return
       setBusy(true)
       try { await window.aiTeamMobileView?.toggleLandscape() }
       finally { setBusy(false) }
-    }}><RotateCw aria-hidden="true" /></Button>
+    }}><img src={phoneIcon} alt="" /></Button>
 }
 
 export function useMobileReading(viewKey: string | undefined) {

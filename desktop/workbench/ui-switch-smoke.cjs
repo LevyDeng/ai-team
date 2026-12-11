@@ -370,14 +370,42 @@ async function verifyPhonePresentation(phone, page) {
   assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
   assert.equal(await page('document.activeElement?.getAttribute("aria-label")'), '阅读模式');
 
+  const landscapeButton = 'document.querySelector(".rail > .rail-landscape")';
+  const toolbar = 'document.querySelector(".tools-buttons")';
+  assert(await page(landscapeButton + ' === ' + nav + '.lastElementChild'));
+  assert(await page('!' + main + '.querySelector(".titlebar .rail-landscape")'));
+  await untilPage(page, landscapeButton + '.querySelector("img").naturalWidth === 24');
+  const phoneIcon = await page(landscapeButton + '.querySelector("img").src');
+  const icon = decodeURIComponent(phoneIcon.slice(phoneIcon.indexOf(',') + 1));
+  const legacyIcon = require('node:fs').readFileSync(require('node:path').join(__dirname, 'icons', 'device-mobile.svg'), 'utf8');
+  const svgPaths = text => [...text.matchAll(/<path d=["']([^"']+)["']/g)].map(match => match[1]);
+  assert.deepEqual(svgPaths(icon), svgPaths(legacyIcon));
+  assert.equal(await page('getComputedStyle(' + landscapeButton + '.querySelector("img")).transform'), 'matrix(0, 1, -1, 0, 0, 0)');
+  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'row');
+
   // Exercise the simulated branch used when the device cannot lock rotation.
   await page('(() => { Object.defineProperty(screen.orientation, "lock", { configurable: true, value: undefined }); })()');
-  await page('document.querySelector("button[aria-label=切换为横屏视图]").click()');
+  await page(landscapeButton + '.click()');
   await untilPage(page, 'document.body.classList.contains("mobile-force-landscape")');
   const rotated = await page('[' + main + '.clientWidth, ' + main + '.clientHeight, document.body.clientWidth, document.body.clientHeight]');
   assert(rotated[0] > rotated[1], 'expected wide landscape layout, got ' + rotated.join('×'));
-  await page('document.querySelector("button[aria-label=恢复竖屏视图]").click()');
+  assert.equal(await page(landscapeButton + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await page('getComputedStyle(' + landscapeButton + '.querySelector("img")).transform'), 'none');
+  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'column');
+  assert(await page('document.querySelector(".chat-main").clientWidth + ' + toolbar + '.offsetWidth <= ' + main + '.clientWidth'));
+  await page('document.querySelector(".tools-buttons button[aria-label=项目终端]").click()');
+  await untilPage(page, '!!document.querySelector(".tools-drawer")');
+  assert(await page('document.querySelector(".tools-drawer").offsetLeft < 0'));
+  assert(await page('document.querySelector(".tools-drawer").offsetHeight === ' + toolbar + '.offsetHeight'));
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await page(landscapeButton + '.click()');
   await untilPage(page, '!document.body.classList.contains("mobile-force-landscape")');
+  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'row');
+
+  // Physical viewport rotation should dock the bar as well, without the fallback class.
+  phone.setContentSize(844, 390);
+  await untilPage(page, 'innerWidth === 844 && matchMedia("(orientation: landscape)").matches');
+  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'column');
 
   phone.setContentSize(320, 700);
   await untilPage(page, 'innerWidth === 320');
