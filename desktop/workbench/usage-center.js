@@ -4,12 +4,12 @@
   const time=value=>value&&Number.isFinite(value)?new Date(value).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
   function summary(entry){
     if(!entry)return '额度未查询';
-    if(entry.nativeConsole)return '应用内查看额度';
     if(entry.loading)return '正在查询额度…';
     if(entry.state==='error')return entry.updatedAt?'额度查询失败 · 保留上次同步的数据':'额度查询失败';
     if(entry.state==='not_signed_in')return stateLabels[entry.state];
     const balance=entry.balances?.[0];if(balance)return 'API 余额 '+balance.remaining+' '+balance.currency;
-    const window=entry.windows?.[0];if(window)return window.resetsAt&&window.resetsAt*1000<=Date.now()?'额度待更新':'剩余 '+(100-window.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
+    const window=entry.windows?.[0];if(window)return window.resetsAt&&window.resetsAt*1000<=Date.now()?'额度待更新':
+      window.usedPercent===null?(window.remainingCount===undefined?'额度未知':'剩余 '+window.remainingCount.toLocaleString('zh-CN')):'剩余 '+(100-window.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
     return stateLabels[entry.state]||'额度未知';
   }
   function createQuota(container,{refresh,guide,error,api,roleIds=[],focusRole}){
@@ -37,23 +37,30 @@
         const header=node('div','','usage-card-header');header.append(node('h3',names[entry.provider==='native'?entry.engine:entry.provider]||entry.engine));
         const actions=node('div','','usage-card-actions');
         if(entry.refreshable){const reload=node('button',entry.loading?'查询中…':'刷新');reload.type='button';reload.disabled=busy||entry.loading;reload.title='刷新间隔：本机 1 分钟，VPS 5 分钟';reload.onclick=()=>run([entry.roleIds[0]]);actions.append(reload);}
-        if(entry.guide){const open=node('button',entry.engine==='antigravity'&&entry.provider==='native'?'查看额度':'官方查看');open.type='button';open.onclick=()=>showGuide(entry.roleIds[0]);actions.append(open);}
+        if(entry.guide){const open=node('button',entry.nativeConsole?'原生面板':'官方查看');open.type='button';if(entry.nativeConsole)open.dataset.nativeQuota='';open.onclick=()=>showGuide(entry.roleIds[0]);actions.append(open);}
         header.append(actions);card.append(header,node('p',roles.map(r=>r.name).join('、'),'usage-role-names'),node('p',(location?.name||'')+' · '+(entry.provider==='native'?'订阅 / 原生账号':'API 计费')+(roles.length>1?' · 共用登录配置':''),'hint'));
         card.append(node('p',entry.state==='ready'&&!entry.loading&&(entry.windows.length||entry.balances.length)?entry.cached?'上次同步的数据':'已同步':summary(entry),'usage-status'));
         for(const w of entry.windows||[]){
           const expired=w.resetsAt&&w.resetsAt*1000<=Date.now(),row=node('div','','account-usage-window'),heading=node('div','','account-usage-heading');
           const duration=w.windowMinutes===300?'5 小时':w.windowMinutes===10080?'7 天':w.windowMinutes?w.windowMinutes+' 分钟':'';
           const label=(w.label==='5h'||w.label==='7d')?duration:w.label.replace(' · Primary',' · 主要窗口').replace(' · Secondary',' · 次要窗口')+(duration?'（'+duration+'）':'');
-          heading.append(node('span',label),node('strong',expired?'待更新':'剩余 '+(100-w.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%'));
-          const progress=document.createElement('progress');progress.max=100;progress.value=w.usedPercent;progress.setAttribute('aria-label',label+' 已用 '+w.usedPercent+'%');progress.title='已用 '+w.usedPercent+'%；深色为剩余';
-          row.append(heading,progress,node('small',expired?'已到重置时间，请刷新':w.resetsAt?time(w.resetsAt*1000)+' 重置':'未提供重置时间'));card.append(row);
+          const remaining=w.usedPercent===null?(w.remainingCount===undefined?'未知':'剩余 '+w.remainingCount.toLocaleString('zh-CN')):'剩余 '+(100-w.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
+          heading.append(node('span',label),node('strong',expired?'待更新':remaining));
+          row.append(heading);
+          if(w.usedPercent!==null){
+            const progress=document.createElement('progress');progress.max=100;progress.value=w.usedPercent;progress.setAttribute('aria-label',label+' 已用 '+w.usedPercent+'%');progress.title='已用 '+w.usedPercent+'%；深色为剩余';
+            row.append(progress);
+          }
+          row.append(node('small',expired?'已到重置时间，请刷新':w.resetsAt?time(w.resetsAt*1000)+' 重置':'未提供重置时间'));card.append(row);
         }
         for(const b of entry.balances||[])card.append(node('p','可用余额：'+b.remaining+' '+b.currency,'usage-balance'));
         let note='';
         if(entry.state==='error')note=entry.cached?'请核对上次同步时间，数据可能不是最新的。':'未能读取额度，请检查安装、登录和角色代理设置后重试。';
         else if(entry.state==='not_signed_in')note='请使用角色登录入口，或检查已保存的 API Key。';
         else if(entry.reason==='custom_endpoint')note='自定义 API 地址的计费规则无法确定，请到服务商后台查看。';
-        else if(entry.state==='unsupported')note=entry.engine==='antigravity'&&entry.provider==='native'?'点击“查看额度”打开 /usage 面板。':entry.provider!=='native'?'暂不支持查询，请到服务商控制台查看。':entry.locationId!=='local'&&!entry.managed?'请在对应服务器的官方 Agent 中查看额度。':'暂不支持自动查询，请使用官方入口。';
+        else if(entry.reason==='agy_cli_version')note='更新到 Antigravity CLI 1.5.28 或更新版本后可直接查看。'+(entry.nativeConsole?'也可打开原生面板。':'');
+        else if(entry.reason==='agy_cli_missing')note='未找到这个角色使用的 Antigravity CLI，请检查运行位置和启动路径。';
+        else if(entry.state==='unsupported')note=entry.engine==='antigravity'&&entry.provider==='native'?(entry.nativeConsole?'可点击“原生面板”查看。':'请在对应服务器的官方 CLI 查看。'):entry.provider!=='native'?'暂不支持查询，请到服务商控制台查看。':entry.locationId!=='local'&&!entry.managed?'请在对应服务器的官方 Agent 中查看额度。':'暂不支持自动查询，请使用官方入口。';
         else if(!entry.windows.length&&!entry.balances.length)note='点击刷新查询额度。';
         if(entry.engine==='gemini-web')note='额度以 Gemini 网页上的提示为准。';
         if(note)card.append(node('p',note,'hint'));

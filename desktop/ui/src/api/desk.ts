@@ -50,7 +50,8 @@ export interface QuotaReport { roleId: string; title: string; description: strin
 export interface QuotaSession { kind: 'quota'; id: string; roleId: string; title: string }
 export interface UsageEntry {
   id: string; roleIds: string[]; refreshable: boolean; guide?: string; nativeConsole?: boolean; engine?: string; provider?: string; loading?: boolean; cached?: boolean; updatedAt?: number
-  windows: { label: string; usedPercent: number; resetsAt?: number }[]
+  state?: string; reason?: string; locationId?: string
+  windows: { label: string; usedPercent: number | null; remainingCount?: number; resetsAt?: number }[]
   balances: { remaining: number | string; currency: string }[]
 }
 export interface FileResult {

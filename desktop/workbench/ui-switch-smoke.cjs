@@ -38,7 +38,7 @@ async function verifyPhone(bridge) {
   }
 }
 
-async function run(window, { mode, store, emit, phoneBridge, agents }) {
+async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression);
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
@@ -92,6 +92,23 @@ async function run(window, { mode, store, emit, phoneBridge, agents }) {
     await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
     for (let i = 0; i < 50 && require('./ui-mode.cjs').select({ directory: store.directory, available: true }) !== 'legacy'; i++) await wait(25);
     assert.equal(require('./ui-mode.cjs').select({ directory: store.directory, available: true }), 'legacy');
+    store.saveRole({ name:'AGY fixture', engine:'antigravity', provider:'native', locationId:'local' });
+    accountUsage.agyUsage = async()=>require('./antigravity-usage.cjs').parseUsage(JSON.stringify({
+      status:'SUCCESS', command:{data:{groups:[{name:'Quota Fixture', buckets:[
+        {name:'Weekly Limit Remaining',window:'weekly'}, {name:'Five Hour Limit Remaining',window:'5h',remaining_fraction:0}
+      ]}]}}
+    }));
+    emit();
+    await until('!document.querySelector(".app-menu-panel")');
+    await evaluate('document.querySelector(".app-menu-trigger").click()');
+    await until('[...document.querySelectorAll("button")].some(b => b.textContent.includes("帐号用量"))');
+    await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent.includes("帐号用量")).click()');
+    await until('[...document.querySelectorAll(".usage-result")].some(b => b.textContent.includes("AGY fixture"))');
+    await evaluate('[...document.querySelectorAll(".usage-result")].find(b=>b.textContent.includes("AGY fixture")).querySelector("button").click()');
+    await until('document.querySelector(".usage-results").textContent.includes("剩余 0%")');
+    assert(await evaluate('document.querySelector(".usage-results").textContent.includes("未知")'));
+    assert.equal(await evaluate('document.querySelectorAll(".usage-result progress").length'),1);
+    assert(await evaluate('[...document.querySelectorAll(".usage-result button")].some(b=>b.textContent.includes("原生面板"))'));
   }
   store.close();
   console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');

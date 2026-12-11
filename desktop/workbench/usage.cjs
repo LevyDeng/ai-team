@@ -7,15 +7,21 @@ const {atomic}=require('./store.cjs');
 const {findExecutable}=require('./agents.cjs');
 const {usesDesktopLogin,sharedProcessArgs}=require('./desktop-login.cjs');
 const {fileAuthArgs}=require('./native-auth.cjs');
-const {catalog}=require('./vendor-agents.cjs');
+const {catalog,supportsRemote}=require('./vendor-agents.cjs');
+const {queryAntigravity}=require('./antigravity-usage.cjs');
 const guides={codex:'https://chatgpt.com/codex/settings/usage',claude:'https://claude.ai/settings/usage',antigravity:'https://antigravity.google/docs/cli/commands/usage/',kimi:'https://www.kimi.com/code/console',cursor:'https://cursor.com/dashboard/usage',codebuddy:'https://www.codebuddy.ai/docs/cli/slash-commands',workbuddy:'https://www.codebuddy.cn/workbuddy/',openai:'https://platform.openai.com/usage',gemini:'https://aistudio.google.com/usage',deepseek:'https://platform.deepseek.com/usage',moonshot:'https://platform.kimi.com/console/account'};
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 const percent=value=>finite(value)&&value>=0&&value<=100;
 function seconds(value){if(finite(value)&&value>0)return value;if(typeof value==='string'){const time=Date.parse(value);if(Number.isFinite(time))return time/1000;}return null;}
 function normalize(value={}){
-  const windows=(Array.isArray(value.windows)?value.windows:[]).filter(w=>w&&percent(w.usedPercent)).slice(0,20).map(w=>({id:String(w.id||'quota').slice(0,100),label:String(w.label||'Quota').slice(0,100),usedPercent:w.usedPercent,resetsAt:seconds(w.resetsAt),windowMinutes:finite(w.windowMinutes)&&w.windowMinutes>0?w.windowMinutes:null}));
+  const agy = value.source === 'antigravity-cli';
+  const windows=(Array.isArray(value.windows)?value.windows:[]).filter(w=>w&&(percent(w.usedPercent)||agy&&w.usedPercent===null)).slice(0,20).map(w=>({
+    id:String(w.id||'quota').slice(0,100),label:String(w.label||'Quota').slice(0,100),
+    usedPercent:w.usedPercent,resetsAt:seconds(w.resetsAt),windowMinutes:finite(w.windowMinutes)&&w.windowMinutes>0?w.windowMinutes:null,
+    ...(agy && w.usedPercent===null && Number.isSafeInteger(w.remainingCount) && w.remainingCount>=0 && {remainingCount:w.remainingCount}),
+  }));
   const balances=(Array.isArray(value.balances)?value.balances:[]).filter(b=>b&&['CNY','USD'].includes(b.currency)&&typeof b.remaining==='string'&&/^-?\d{1,16}(?:\.\d{1,12})?$/.test(b.remaining)).slice(0,4).map(b=>({currency:b.currency,remaining:b.remaining}));
-  return {state:['ready','pending','unsupported','not_signed_in','error'].includes(value.state)?value.state:'error',windows,balances,updatedAt:finite(value.updatedAt)?value.updatedAt:null,source:['codex-app-server','claude-cli-control','claude-statusline','deepseek-api','moonshot-api'].includes(value.source)?value.source:'',cached:value.cached===true,reason:['not_loaded','manual_only','api_console','custom_endpoint','auth_required','query_failed','query_timeout','usage_unavailable','server_busy','waiting_for_claude','not_signed_in','usage_unsupported'].includes(value.reason)?value.reason:''};
+  return {state:['ready','pending','unsupported','not_signed_in','error'].includes(value.state)?value.state:'error',windows,balances,updatedAt:finite(value.updatedAt)?value.updatedAt:null,source:['codex-app-server','claude-cli-control','claude-statusline','deepseek-api','moonshot-api','antigravity-cli'].includes(value.source)?value.source:'',cached:value.cached===true,reason:['not_loaded','manual_only','api_console','custom_endpoint','auth_required','query_failed','query_timeout','usage_unavailable','server_busy','waiting_for_claude','not_signed_in','usage_unsupported','agy_cli_version','agy_cli_missing'].includes(value.reason)?value.reason:''};
 }
 function codexUsage(payload){
   let buckets=payload?.rateLimitsByLimitId;if(!buckets||!Object.keys(buckets).length)buckets=payload?.rateLimits?{codex:payload.rateLimits}:{};
@@ -53,11 +59,12 @@ function queryNative(role,env,cwd,{executable=findExecutable(role),timeout=25000
   });
 }
 class Usage {
-  constructor({store,vault,agents,locations,backend,network,emit=()=>{},native=queryNative}){Object.assign(this,{store,vault,agents,locations,backend,network,emit,native});this.cache={};this.pending=new Map();this.attempts=new Map();this.versions=new Map();this.children=new Set();this.file=path.join(store.directory,'account-usage.json');try{const data=JSON.parse(fs.readFileSync(this.file,'utf8'));for(const [key,value] of Object.entries(data))if(/^[a-f0-9]{64}$/.test(key))this.cache[key]=normalize({...value,cached:true});}catch{}}
+  constructor({store,vault,agents,locations,backend,network,emit=()=>{},native=queryNative,agyUsage=queryAntigravity}){Object.assign(this,{store,vault,agents,locations,backend,network,emit,native,agyUsage});this.cache={};this.pending=new Map();this.attempts=new Map();this.versions=new Map();this.children=new Set();this.file=path.join(store.directory,'account-usage.json');try{const data=JSON.parse(fs.readFileSync(this.file,'utf8'));for(const [key,value] of Object.entries(data))if(/^[a-f0-9]{64}$/.test(key))this.cache[key]=normalize({...value,cached:true});}catch{}}
   descriptor(role){
     const location=this.store.get('locations',role.locationId),native=role.provider==='native';
     const managed=native&&location.managed&&['claude','codex'].includes(role.engine);
-    const refreshable=managed||native&&location.type==='local'&&['claude','codex'].includes(role.engine)||!native&&location.type==='local'&&['deepseek','moonshot'].includes(role.provider)&&this.endpoint(role)!==null;
+    const antigravity=native&&role.engine==='antigravity'&&(location.type==='local'||supportsRemote(role.engine,location));
+    const refreshable=antigravity||managed||native&&location.type==='local'&&['claude','codex'].includes(role.engine)||!native&&location.type==='local'&&['deepseek','moonshot'].includes(role.provider)&&this.endpoint(role)!==null;
     const env=native&&location.type==='local'?this.agents.environment(role,path.join(this.store.directory,'profiles',role.id)):{};
     const credential=native?'':this.vault.values?.['api:'+role.id]||this.vault.get('api:'+role.id)||'';
     const configVariable={codex:'CODEX_HOME',claude:'CLAUDE_CONFIG_DIR'}[role.engine]||catalog[role.engine]?.config;
@@ -72,9 +79,11 @@ class Usage {
     const apiAccount=!native&&location.type==='local'&&Boolean(credential);
     const scope=apiAccount
       ? ['api',this.endpoint(role)||role.baseUrl||'']
-      : [profile||role.id,shared?'':role.executable||'',shared?'':role.baseUrl||'',shared?undefined:this.network?.policy(role)];
+      : antigravity
+        ? [profile||role.id,role.executable||'',location.type==='ssh'?[location.host,location.port,location.username]:null,this.network?.policy(role)]
+        : [profile||role.id,shared?'':role.executable||'',shared?'':role.baseUrl||'',shared?undefined:this.network?.policy(role)];
     const id=crypto.createHash('sha256').update(JSON.stringify([role.engine,role.provider,location.id,...scope,credential])).digest('hex');
-    return {id,engine:role.engine,provider:role.provider,locationId:location.id,nativeConsole:native&&role.engine==='antigravity'&&location.type==='local',refreshable:Boolean(refreshable),managed,guide:guides[native?role.engine:role.provider]||''};
+    return {id,engine:role.engine,provider:role.provider,locationId:location.id,nativeConsole:antigravity&&location.type==='local',antigravity,refreshable:Boolean(refreshable),managed,guide:guides[native?role.engine:role.provider]||''};
   }
   endpoint(role){
     const defaults={deepseek:'https://api.deepseek.com',moonshot:'https://api.moonshot.cn/v1'};if(!defaults[role.provider])return null;
@@ -98,17 +107,22 @@ class Usage {
     if(role.enabled===false)return this.snapshot();
     const d=this.descriptor(role);
     if(!d.refreshable)return this.snapshot();if(this.pending.has(d.id))return this.pending.get(d.id);
-    const cooldown=d.managed?300000:60000;if(Date.now()-(this.attempts.get(d.id)||0)<cooldown)return this.snapshot();this.attempts.set(d.id,Date.now());
+    const cooldown=d.managed||d.antigravity&&d.locationId!=='local'?300000:60000;if(Date.now()-(this.attempts.get(d.id)||0)<cooldown)return this.snapshot();this.attempts.set(d.id,Date.now());
     const version=this.versions.get(d.id)||0;
     const task=(async()=>{
       try{let result;
         if(d.managed){await this.locations.connect(role.locationId);await this.backend.refreshUsage(role.engine,true);result=this.backend.usage[role.engine];}
         else if(role.provider!=='native')result=await this.balance(role);
+        else if(d.antigravity){
+          const location=this.store.get('locations',role.locationId);
+          const cwd=path.join(this.store.directory,'usage-cwd');fs.mkdirSync(cwd,{recursive:true});
+          result=await this.agyUsage(role,location,{cwd,children:this.children,agents:this.agents,network:this.network,locations:this.locations,closed:()=>this.closed});
+        }
         else{const cwd=path.join(this.store.directory,'usage-cwd');fs.mkdirSync(cwd,{recursive:true});let env=this.agents.environment(role);for(const folder of [env.CODEX_HOME,env.CLAUDE_CONFIG_DIR])if(folder&&!(usesDesktopLogin(role)&&folder===env.CODEX_HOME))fs.mkdirSync(folder,{recursive:true});env=await this.network.environmentFor(role,env);result=await this.native(role,env,cwd,{children:this.children});}
-        if((this.versions.get(d.id)||0)!==version)return this.snapshot();
+        if(this.closed||(this.versions.get(d.id)||0)!==version)return this.snapshot();
         result=normalize(result);const previous=this.cache[d.id];this.cache[d.id]=result.state==='error'&&previous?{...previous,cached:true,state:'error',reason:result.reason||'query_failed'}:result;
-      }catch{if((this.versions.get(d.id)||0)===version){const previous=this.cache[d.id];this.cache[d.id]=normalize({...previous,state:'error',reason:'query_failed',cached:Boolean(previous?.updatedAt)});}}
-      finally{this.pending.delete(d.id);const entries=Object.entries(this.cache).slice(-100);this.cache=Object.fromEntries(entries);atomic(this.file,this.cache);this.emit();}
+      }catch{if(!this.closed&&(this.versions.get(d.id)||0)===version){const previous=this.cache[d.id];this.cache[d.id]=normalize({...previous,state:'error',reason:'query_failed',cached:Boolean(previous?.updatedAt)});}}
+      finally{this.pending.delete(d.id);const entries=Object.entries(this.cache).slice(-100);this.cache=Object.fromEntries(entries);if(!this.closed){atomic(this.file,this.cache);this.emit();}}
       return this.snapshot();
     })();this.pending.set(d.id,task);this.emit();return task;
   }
@@ -123,6 +137,6 @@ class Usage {
   }
   guide(roleId){const role=this.store.get('roles',roleId);return this.descriptor(role).guide;}
   invalidate(roleId){const d=this.descriptor(this.store.get('roles',roleId));delete this.cache[d.id];this.attempts.delete(d.id);this.versions.set(d.id,(this.versions.get(d.id)||0)+1);atomic(this.file,this.cache);this.emit();}
-  close(){for(const child of this.children)child.kill();this.children.clear();}
+  close(){this.closed=true;for(const child of this.children)child.kill();this.children.clear();}
 }
 module.exports={Usage,normalize,codexUsage,claudeUsage,queryNative};

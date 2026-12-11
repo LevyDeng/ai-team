@@ -21,7 +21,7 @@ test('Enabled roles are listed without launching CLI or SSH and shared login pro
   network.policy=role=>({mode:role.proxyMode||'direct'});
   add('a',{codexLoginSource:'desktop'});add('b',{codexLoginSource:'desktop',executable:'other-codex.exe',proxyMode:'system'});add('c');add('d');add('e',{engine:'antigravity'});add('f',{engine:'cursor'});add('g',{locationId:'other'});
   add('disabled',{enabled:false,codexLoginSource:'desktop'});
-  const entries=service.snapshot();assert.equal(entries.length,6);assert.deepEqual(entries[0].roleIds,['a','b']);assert.equal(entries.find(x=>x.engine==='antigravity').refreshable,false);assert.equal(entries.find(x=>x.locationId==='other').state,'unsupported');assert(!JSON.stringify(entries).includes('shared-codex'));
+  const entries=service.snapshot();assert.equal(entries.length,6);assert.deepEqual(entries[0].roleIds,['a','b']);assert.equal(entries.find(x=>x.engine==='antigravity').refreshable,true);assert.equal(entries.find(x=>x.locationId==='other').state,'unsupported');assert(!JSON.stringify(entries).includes('shared-codex'));
   add('h',{locationId:'other'});assert.equal(service.snapshot().filter(e=>e.locationId==='other').length,2);
 });
 test('Real native protocol helpers request quota metadata only and strip unrelated account fields',async()=>{
@@ -74,4 +74,33 @@ test('Managed VPS quotas connect only when explicitly refreshed and share the ex
   const f=fixture(t);f.add('a',{engine:'claude',locationId:'remote'});f.add('b',{engine:'claude',locationId:'remote'});let connects=0,reads=0;f.service.locations.connect=async()=>{connects++;};f.backend.refreshUsage=async engine=>{reads++;f.backend.usage[engine]={state:'ready',windows:[{id:'5h',usedPercent:40}],source:'claude-cli-control',updatedAt:Date.now()};};
   f.service.snapshot();assert.equal(connects,0);await f.service.request();assert.equal(connects,1);assert.equal(reads,1);assert.equal(f.service.snapshot()[0].roleIds.length,2);assert.equal(f.service.snapshot()[0].windows[0].usedPercent,40);
   f.service.invalidate('a');assert.equal(f.service.snapshot()[0].windows.length,0);await f.service.request('b');assert.equal(f.service.snapshot()[0].windows[0].usedPercent,40);assert.equal(reads,2);
+});
+
+test('Antigravity direct quota can refresh only on local or SSH Linux native roles and retains cached unknowns', async t=>{
+  const { service, add, store }=fixture(t);
+  store.state.locations.push({id:'ssh-linux',type:'ssh',os:'linux',control:'ssh',host:'fixture',username:'fixture'});
+  add('local-agy',{engine:'antigravity'});add('remote-agy',{engine:'antigravity',locationId:'ssh-linux'});
+  add('not-ssh',{engine:'antigravity',locationId:'other'});
+  add('not-native',{engine:'antigravity',provider:'gemini'});
+  const calls=[];
+  service.agyUsage=async(role,location)=>{
+    calls.push([role.id,location.id]);
+    return { state:'ready', source:'antigravity-cli', updatedAt:Date.now(), windows:[
+      { id:'unknown',usedPercent:null },{ id:'empty',usedPercent:100 },{ id:'count',usedPercent:null,remainingCount:5 },
+    ] };
+  };
+  const entries=service.snapshot();
+  assert.deepEqual(entries.map(x=>[x.refreshable,x.nativeConsole]),[[true,true],[true,false],[false,false],[false,false]]);
+  assert.deepEqual(calls,[]);
+  await service.request('local-agy');
+  await service.request('remote-agy');
+  await service.request('not-ssh');
+  await service.request('not-native');
+  assert.deepEqual(calls,[['local-agy','local'],['remote-agy','ssh-linux']]);
+  service.attempts.clear();
+  service.agyUsage=async()=>({state:'error',reason:'query_timeout'});
+  await service.request('local-agy');
+  const cached=service.snapshot()[0];
+  assert.equal(cached.state,'error');assert.equal(cached.cached,true);
+  assert.deepEqual(cached.windows.map(w=>[w.usedPercent,w.remainingCount]),[[null,undefined],[100,undefined],[null,5]]);
 });

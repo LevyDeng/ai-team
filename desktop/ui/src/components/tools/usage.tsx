@@ -26,6 +26,7 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
   }
   const results = (refreshed || snapshot.accountUsage || []).map((entry) => ({
     entry,
+    locationName: snapshot.locations.find(location => location.id === entry.locationId)?.name,
     names: entry.roleIds.map((id) => snapshot.roles.find((role) => role.id === id)?.name || id).join('、'),
   })).filter(({ names }) => names.toLowerCase().includes(query.trim().toLowerCase()))
   if (quota) return <Suspense fallback={<p role="status">正在加载额度面板…</p>}><QuotaReportView value={quota} back={() => setQuota(undefined)} /></Suspense>
@@ -35,25 +36,33 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
       value={query} onChange={(event) => setQuery(event.target.value)} />
     {!results.length && <p className="tool-empty">没有匹配的用量记录。</p>}
     <div className="usage-results">
-      {results.map(({ entry, names }) => <section className="usage-result" key={entry.id}>
-        <header><strong>{names}</strong><span>{entry.updatedAt ? '上次同步 · ' + new Date(entry.updatedAt).toLocaleString('zh-CN') : '暂无数据'}</span></header>
+      {results.map(({ entry, names, locationName }) => <section className="usage-result" key={entry.id}>
+        <header><strong>{names}{locationName ? ' · ' + locationName : ''}</strong><span>{entry.updatedAt ? '上次同步 · ' + new Date(entry.updatedAt).toLocaleString('zh-CN') : '暂无数据'}</span></header>
+        {entry.state === 'error' && <p role="status">{entry.updatedAt ? '刷新失败，正在显示上次同步的数据。' : '刷新失败，请检查 CLI 登录、网络和代理。'}</p>}
+        {entry.state === 'not_signed_in' && <p role="status">{entry.engine === 'antigravity' ? '请先在角色的运行位置完成 Antigravity 登录。' : '请检查登录状态或 API 密钥。'}</p>}
+        {entry.reason === 'agy_cli_version' && <p>直接显示额度需要 Antigravity CLI 1.5.28 或更新版本。</p>}
+        {entry.reason === 'agy_cli_missing' && <p>未找到该角色的 Antigravity CLI，请检查运行位置和启动路径。</p>}
+        {entry.reason === 'usage_unavailable' && entry.nativeConsole && <p>本次未返回额度，可用原生面板查看。</p>}
         {entry.windows.map((window, index) => {
           const expired = window.resetsAt && window.resetsAt * 1000 <= Date.now()
           return <div key={index} className="usage-window">
-            <span>{window.label}</span><span>{expired ? '待更新' : '剩余 ' + Math.max(0, 100 - window.usedPercent).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'}</span>
-            <progress max={100} value={window.usedPercent} aria-label={window.label + ' 已用额度'} />
+            <span>{window.label}</span><span>{expired ? '待更新' : window.usedPercent === null
+              ? window.remainingCount === undefined ? '未知' : '剩余 ' + window.remainingCount.toLocaleString('zh-CN')
+              : '剩余 ' + (100 - window.usedPercent).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'}</span>
+            {window.usedPercent !== null && <progress max={100} value={window.usedPercent} aria-label={window.label + ' 已用额度'} />}
+            {window.resetsAt ? <small>{new Date(window.resetsAt * 1000).toLocaleString('zh-CN')} 重置</small> : null}
           </div>
         })}
         {entry.balances.map((balance, index) => <p key={index}>可用余额 · {balance.remaining} {balance.currency}</p>)}
         <div className="tool-controls">
-          {entry.refreshable && !entry.nativeConsole && <Button size="sm" variant="secondary" disabled={!!busy || entry.loading} onClick={async () => {
+          {entry.refreshable && <Button size="sm" variant="secondary" disabled={!!busy || entry.loading} onClick={async () => {
             setError(''); setBusy(entry.id)
             try { setRefreshed((await desk!['account-usage'](entry.roleIds[0])).accountUsage) }
             catch (reason) { setError(actionError(reason, '无法刷新用量。')) }
             finally { setBusy('') }
           }}>{busy === entry.id || entry.loading ? '正在刷新…' : '刷新用量'}</Button>}
           {(entry.guide || entry.nativeConsole) && <Button size="sm" variant="ghost" disabled={!!busy}
-            onClick={() => void showGuide(entry.roleIds[0])}>{entry.nativeConsole ? '查看原生额度' : '查看说明'}</Button>}
+            onClick={() => void showGuide(entry.roleIds[0])}>{entry.nativeConsole ? '原生面板' : '查看说明'}</Button>}
         </div>
       </section>)}
     </div>

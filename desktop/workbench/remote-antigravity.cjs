@@ -148,4 +148,12 @@ async function configure(locations, location, role, proxy, login) {
   return true;
 }
 
-module.exports = { runtime, configure, openLogin, authorizationUrl, keyringError, openAcp, probe };
+function usageCommand(executable, args, proxy) {
+  const version = args.length === 1 && args[0] === '--version';
+  if (!version && !(args.length === 2 && args[0] === 'usage' && args[1] === '--json')) throw new Error('Unsupported quota query.');
+  return withProxy('cd "$HOME" && exec env ' +
+    accountVariables.map(name => '-u ' + name).join(' ') + ' ' + shellQuote(executable) +
+    (version ? ' --version </dev/null' : ' usage --json </dev/null'), proxy);
+}
+
+module.exports = { runtime, configure, openLogin, authorizationUrl, keyringError, openAcp, probe, usageCommand };

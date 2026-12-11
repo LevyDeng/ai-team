@@ -2442,7 +2442,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSwitchSmoke) {
-      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents });
+      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, accountUsage });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

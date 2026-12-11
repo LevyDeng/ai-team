@@ -104,8 +104,18 @@ async function run({window,store,app,directory,services,js,errors}){
   };
   await js('(async()=>{state=await api.snapshot();openUsage("Native Quota Route");})()');
   assert.equal(await selectedTab(),'usage-tab-quota');
-  assert((await js('document.querySelector("#usage-center").textContent')).includes('应用内查看额度'));
-  await js('document.querySelector(".usage-card-actions button").click()');
+  services.accountUsage.agyUsage=async()=>require('./antigravity-usage.cjs').parseUsage(JSON.stringify({
+    status:'SUCCESS',command:{data:{groups:[{name:'Quota Fixture',buckets:[
+      {name:'Weekly Limit Remaining',window:'weekly'},
+      {name:'Five Hour Limit Remaining',window:'5h',remaining_fraction:0,reset_time:new Date(Date.now()+3600000).toISOString()}
+    ]}]}}
+  }));
+  await js('document.querySelector(".usage-card-actions button:not([data-native-quota])").click()');
+  await until(()=>js('document.querySelector("#usage-center").textContent.includes("剩余 0%")'));
+  assert(await js('document.querySelector("#usage-center").textContent.includes("未知")'));
+  assert.equal(await js('document.querySelectorAll(".account-usage-window progress").length'),1);
+  assert.equal(processes.length,0);
+  await js('document.querySelector("[data-native-quota]").click()');
   await until(()=>js('Boolean(document.querySelector(".native-quota-terminal .xterm-rows")?.textContent.includes("Remaining 75%"))'));
   assert.equal(require('electron').BrowserWindow.getAllWindows().length,windows);assert.equal(processes.length,1);assert.deepEqual(processes[0].writes,['/usage','\r']);assert.equal(services.quotaConsole.sessions.size,1);
   const rect=await js('(()=>{const r=document.querySelector(".native-quota-terminal").getBoundingClientRect();return {width:r.width,height:r.height};})()');assert(rect.width>650&&rect.height>220);
@@ -115,12 +125,12 @@ async function run({window,store,app,directory,services,js,errors}){
   const previousCols=processes[0].size?.[0];window.setContentSize(1050,760);await until(()=>processes[0].size?.[0]<previousCols);
   services.quotaConsole.sessions.values().next().value.lastStart=0;await js('document.querySelector(".quota-refresh").click()');await until(()=>processes.length===2);await until(()=>js('document.querySelector(".native-quota-terminal .xterm-rows").textContent.includes("Remaining 75%")'));assert.equal(processes[0].kills,1);
   await js('document.querySelector(".quota-back").click()');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[1].kills,1);assert.equal(await js('document.querySelector(".usage-overview").hidden'),false);
-  await js('document.querySelector(".usage-card-actions button").click()');await until(()=>processes.length===3);await js('document.querySelector("#dialog-close").click()');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[2].kills,1);
+  await js('document.querySelector("[data-native-quota]").click()');await until(()=>processes.length===3);await js('document.querySelector("#dialog-close").click()');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[2].kills,1);
   await openUsage();
   assert.equal(await selectedTab(),'usage-tab-stats');
   await closeUsage();
-  await js('openUsage("Native Quota Route")');await js('document.querySelector(".usage-card-actions button").click()');await until(()=>processes.length===4);await js('openChat(chat())');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[3].kills,1);
-  await js('window.Terminal=class {constructor(){throw new Error("Fixture terminal initialization failure");}};openUsage("Native Quota Route");document.querySelector(".usage-card-actions button").click()');
+  await js('openUsage("Native Quota Route")');await js('document.querySelector("[data-native-quota]").click()');await until(()=>processes.length===4);await js('openChat(chat())');await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes[3].kills,1);
+  await js('window.Terminal=class {constructor(){throw new Error("Fixture terminal initialization failure");}};openUsage("Native Quota Route");document.querySelector("[data-native-quota]").click()');
   await until(()=>js('Boolean(document.querySelector(".native-quota-terminal")?.textContent.includes("加载失败"))'));
   await until(()=>services.quotaConsole.sessions.size===0);assert.equal(processes.length,4);
   assert.equal(await js('document.querySelector(".quota-back").hidden'),false);
@@ -144,7 +154,7 @@ async function live({window,store,app,directory,services,js,errors}){
   const role=store.saveRole({...original,id:undefined,name:'Native Quota Live Check'});
   const originalOpen=services.quotaConsole.open.bind(services.quotaConsole);
   services.quotaConsole.open=async(...args)=>{const value=await originalOpen(...args);services.quotaConsole.sessions.get(value.id).cwd=path.resolve(__dirname,'../../.runtime/workbench/quota-console-cwd');return value;};
-  await js('(async()=>{state=await api.snapshot();openUsage("Native Quota Live Check");document.querySelector(".usage-card-actions button").click();})()');
+  await js('(async()=>{state=await api.snapshot();openUsage("Native Quota Live Check");document.querySelector("[data-native-quota]").click();})()');
   let result;
   for(let i=0;i<180;i++){
     await wait(500);result=await js('(()=>{const h=document.querySelector(".native-quota-terminal"),s=h?.innerText||"";return {hasQuota:/Models & Quota/.test(s)&&!/Loading quota summary/i.test(s)&&/remaining|reset|quota.*%|available|credits/i.test(s),hasOnboarding:/Terms of Service|Choose your color scheme|Do you trust/.test(s),hasLogin:/sign in|log in|Login required|not authenticated/i.test(s),terminalTextLength:s.length,status:document.querySelector(".quota-status")?.textContent,dialogOpen:document.querySelector("#dialog").open};})()');
