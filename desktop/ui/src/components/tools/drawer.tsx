@@ -3,7 +3,8 @@ import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
-import type { TerminalInfo } from '@/api/desk'
+import type { MessageCache, TerminalInfo } from '@/api/desk'
+import { CacheUsageDetails } from '@/components/chat/cache-usage'
 import stripAnsi from 'strip-ansi'
 
 const TerminalView = lazy(() => import('./terminal-view'))
@@ -88,7 +89,7 @@ function AgentTerminals({ chat, role }: { chat: Chat; role?: Role }) {
 function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
   const [runs, setRuns] = useState<Message[]>([])
   const [selected, setSelected] = useState('')
-  const [output, setOutput] = useState<{ id: string; text: string }>()
+  const [output, setOutput] = useState<{ id: string; text: string; usage: MessageCache }>()
   const [error, setError] = useState('')
   const [copyError, setCopyError] = useState('')
   const matches = runs.filter((run) => run.roleId === roleId)
@@ -113,8 +114,8 @@ function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
     let timer: ReturnType<typeof setTimeout> | undefined
     function refresh() {
       const request = ++generation
-      void api['message-details'](chat.id, runId!, 'terminal').then((value) => {
-        if (active && request === generation) { setOutput({ id: runId!, text: stripAnsi(value) }); setError('') }
+      void api['message-details'](chat.id, runId!, 'task-log').then((value) => {
+        if (active && request === generation) { setOutput({ id: runId!, text: stripAnsi(value.terminal), usage: value }); setError('') }
       }).catch(() => { if (active && request === generation) setError('无法读取任务输出。') })
     }
     const unsubscribe = api.on('message', (event) => {
@@ -138,6 +139,7 @@ function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
       }}>复制输出</Button>
     </div>
     {(error || copyError) && <p role="alert">{error || copyError}</p>}
+    {output && output.id === runId && <CacheUsageDetails usage={output.usage} />}
     {runId ? <pre className="tool-output">{text || '正在等待任务输出…'}</pre> : <p className="tool-empty">该角色暂无任务输出。</p>}
   </>
 }

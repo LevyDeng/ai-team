@@ -2153,53 +2153,27 @@ function openBranch(source) {
     await openConversationResult(result);
   },'创建分支');
 }
-const tokenCount = new Intl.NumberFormat('zh-CN');
-const cacheDate = new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function cachePercent(usage) {
-  return usage?.inputTokens ? Math.round(100*usage.cachedInputTokens/usage.inputTokens)+'%' : '未提供';
-}
-function expiryText(entry) {
-  const at = entry?.estimatedExpiresAt;
-  if (!Number.isFinite(at) || at <= 0 || Number.isNaN(new Date(at).getTime())) return '';
-  const bound = {minimum:'不早于',maximum:'最晚至'}[entry.expiryBound] || '';
-  return (entry.expiryScope==='write'?'新写入部分':'')+'预计过期'+(bound?'（'+bound+'）':'')+' '+cacheDate.format(at);
-}
-function renderCacheBadge(meta, {cacheUsage:usage, cacheRequests:requests}) {
-  let badge=meta.querySelector('.message-cache-usage');
-  if (!usage?.inputTokens && !requests?.length) { badge?.remove(); return; }
+function renderCacheBadge(meta, message) {
+  let badge = meta.querySelector('.message-cache-usage');
+  const view = window.relayCacheUsage.message(message);
+  if (!view) { badge?.remove(); return; }
   if (!badge) {
-    badge=document.createElement('details');
-    badge.className='message-cache-usage';
-    badge.append(document.createElement('summary'),document.createElement('ol'));
+    badge = document.createElement('details');
+    badge.className = 'message-cache-usage';
+    badge.append(document.createElement('summary'), document.createElement('ol'));
     meta.append(badge);
   }
-  const key=JSON.stringify([usage,requests]);
+  const key = JSON.stringify(view);
   if (badge._usage === key) return;
   badge._usage = key;
-  const summary=badge.querySelector('summary');
-  const count=requests?.length;
-  const label = count === 1 ? '缓存命中 '+cachePercent(requests[0])
-    : (count ? count+' 次请求' : '本轮汇总')+' · 缓存命中 '+cachePercent(usage);
-  summary.textContent = [label, count === 1 && expiryText(requests[0])].filter(Boolean).join(' · ');
-  const rows=(count ? requests : [usage]).map(entry=>{
-    const row=document.createElement('li');
-    const output = Number.isSafeInteger(entry?.outputTokens) && entry.outputTokens >= 0
-      ? tokenCount.format(entry.outputTokens) : '未提供';
-    row.textContent=[
-      '缓存命中 '+cachePercent(entry),
-      entry?.inputTokens && '命中 '+tokenCount.format(entry.cachedInputTokens)+' / 输入 '+tokenCount.format(entry.inputTokens),
-      '输出 '+output,
-      expiryText(entry),
-    ].filter(Boolean).join(' · ');
+  badge.querySelector('summary').textContent = view.summary;
+  badge.querySelector('ol').replaceChildren(...view.rows.map(text => {
+    const row = document.createElement('li');
+    row.textContent = text;
     return row;
-  });
-  badge.querySelector('ol').replaceChildren(...rows);
+  }));
 }
-function workflowCacheText(usage) {
-  if (!usage?.inputTokens) return '';
-  return '本次运行 · '+usage.steps+' 步有缓存统计 · 输入 '+tokenCount.format(usage.inputTokens)+
-    ' · 缓存命中 '+Math.round(usage.cachedInputTokens/usage.inputTokens*100)+'%';
-}
+const workflowCacheText = usage => window.relayCacheUsage.workflow(usage);
 function openHandoff(source, proposal, prompt) {
   const targets=state.chats.filter(c=>c.id!==source.id&&!c.disbandedAt&&c.roleIds.some(roleEnabled)).sort((a,b)=>Number(b.projectId===source.projectId)-Number(a.projectId===source.projectId)||b.updatedAt-a.updatedAt);
   const selectedTarget=proposal?.targetChatId||targets[0]?.id;

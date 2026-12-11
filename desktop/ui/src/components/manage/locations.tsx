@@ -45,7 +45,7 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
       id: location?.id, name: field('name'), host: managed ? location.host : field('host'),
       port: managed ? location.port : Number(field('port')), username: managed ? location.username : field('username'),
       keyPath: managed ? location.keyPath : field('keyPath'), passphrase: String(data.get('passphrase') || ''),
-      os, control: os === 'windows' ? control : 'ssh', mcpUrl: field('mcpUrl'), mcpToken: String(data.get('mcpToken') || ''),
+      os, control, mcpUrl: field('mcpUrl'), mcpToken: String(data.get('mcpToken') || ''),
       proxy, mcpTunnel: tunnelSupported ? {
         remotePort: managed ? location.mcpTunnel?.remotePort || 18111 : Number(field('remotePort')),
         enabled: managed || data.has('tunnelEnabled'), autoStart: data.has('autoStart'),
@@ -89,7 +89,7 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
           <label>私钥路径<input name="keyPath" disabled={managed} defaultValue={location?.keyPath} placeholder="留空使用 SSH Agent" /></label>
           <label>私钥口令<input name="passphrase" type="password" autoComplete="new-password" placeholder="留空保留已保存值" /></label>
         </div>
-        {os === 'windows' && <>
+        {<>
           <label>操控方式<select value={control} onChange={(event) => setControl(event.target.value)}>
             <option value="ssh">SSH 命令与文件</option><option value="windows-mcp">外部 Windows-MCP 端点</option>
           </select></label>

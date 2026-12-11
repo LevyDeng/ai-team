@@ -1,4 +1,9 @@
-import type { Message } from './desk'
+import type { CacheUsage, Message } from './desk'
+
+export interface WorkflowPriority {
+  id?: string; domain: string; duty: string
+  candidates: { roleId: string; tier: number; weight: number }[]
+}
 
 export interface WorkflowDefinition extends Record<string, unknown> {
   id: string
@@ -31,6 +36,7 @@ export interface WorkflowRun {
   supersededAt?: number
   publishedAt?: number
   acceptedAt?: number
+  cacheUsage?: CacheUsage & { steps: number }
 }
 
 export interface GoalInput {
@@ -43,6 +49,7 @@ export interface GoalInput {
 }
 
 export interface WorkflowDesk {
+  'workflow-priority-save'(id: string | undefined, rule: WorkflowPriority | null): Promise<WorkflowPriority[]>
   'workflow-group-save'(chatId: string, id: string | undefined, definition: Record<string, unknown>,
     revision: string | null, creationId: string | null, confirmedRunIds: string[]): Promise<WorkflowDefinition>
   'workflow-group-start'(chatId: string, id: string, goal: string, note: string): Promise<string>

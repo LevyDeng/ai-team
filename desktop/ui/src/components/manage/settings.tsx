@@ -7,7 +7,7 @@ import { switchToLegacy } from '@/components/workbench-menu'
 import { Feedback, ManagementList, Section, useManagementAction } from './shared'
 import { About } from './about'
 
-const panels = [{ id: 'general', label: '通用设置' }, { id: 'cli', label: '更新中心' },
+const panels = [{ id: 'general', label: '通用设置' }, { id: 'notifications', label: '通知设置' }, { id: 'cli', label: '更新中心' },
   { id: 'phone', label: '手机连接' }, { id: 'about', label: '关于' }] as const
 export type SettingsSection = (typeof panels)[number]['id']
 const palette: Record<ThemePreference, string[]> = {
@@ -26,6 +26,7 @@ export function SettingsPage({ snapshot, section, chooseSection }: {
       choose={id => { const panel = panels.find(item => item.id === id); if (panel) chooseSection(panel.id) }} />
     <main className="management-main">
       {section === 'general' && <GeneralSettings value={snapshot.settings} />}
+      {section === 'notifications' && <NotificationSettings snapshot={snapshot} />}
       {section === 'cli' && <UpdateCenter snapshot={snapshot} />}
       {section === 'phone' && (desk?.isMobileWeb ? <div className="management-editor"><h2>手机连接</h2><p>已连接到工作台。可在电脑端管理配对和访问权限。</p></div> : <PhoneSettings initial={snapshot.phoneBridge} />)}
       {section === 'about' && <About version={snapshot.appVersion} />}
@@ -41,10 +42,6 @@ function GeneralSettings({ value }: { value: WorkspaceSnapshot['settings'] }) {
       <p>当前使用新版。聊天和设置与旧版共用。</p>
       <Button onClick={() => void action.run(switchToLegacy, '无法切换界面，请先结束任务并关闭终端。')}>切换到旧版界面</Button>
     </Section>
-    {!desk?.isMobileWeb && <Section title="通知设置">
-      <label className="management-check"><Switch checked={value.replySound === true} disabled={action.busy} aria-label="回复提示音"
-        onCheckedChange={(enabled) => void action.run(() => desk!['reply-sound-preference'](enabled), '无法保存回复提示音设置。')} />回复完成时播放提示音</label>
-    </Section>}
     <Section title="外观">
       <div className="theme-options" role="group" aria-label="界面主题">
         {themePreferences.map(([id, label]) => <Button key={id} variant="outline" aria-pressed={value.theme === id} disabled={action.busy}
@@ -68,6 +65,42 @@ function GeneralSettings({ value }: { value: WorkspaceSnapshot['settings'] }) {
       </Section>
     </form>
   </div>
+}
+
+function NotificationSettings({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+  const action = useManagementAction()
+  const reminder = snapshot.phoneBridge?.expiryPreferences || { enabled: true, days: 7 }
+  const [enabled, setEnabled] = useState(reminder.enabled)
+  if (desk?.isMobileWeb) return <div className="management-editor"><h2>通知设置</h2><p>请在电脑端管理工作台通知。</p></div>
+  return <form className="management-editor" onSubmit={event => {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const next = { enabled, days: enabled ? Number(data.get('days')) : reminder.days }
+    const reply = data.has('reply')
+    const badges = data.has('badges')
+    void action.run(async () => {
+      if (next.enabled !== reminder.enabled || next.days !== reminder.days) await desk!['phone-expiry-preferences'](next)
+      if (reply !== (snapshot.settings.replySound === true)) await desk!['reply-sound-preference'](reply)
+      if (badges !== (snapshot.cliUpdates?.reminders !== false)) await desk!['cli-update-preference']('reminders', badges)
+      action.setNotice('通知设置已保存。')
+    }, '无法保存通知设置。')
+  }}>
+    <header><h2>通知设置</h2><Button type="submit" disabled={action.busy}>保存设置</Button></header>
+    <Feedback {...action} />
+    <fieldset disabled={action.busy}>
+      <Section title="回复提示音">
+        <label className="management-check"><input type="checkbox" name="reply" defaultChecked={snapshot.settings.replySound === true} />回复完成时播放提示音</label>
+        <p>默认关闭。群聊有多位角色回复时，讨论结束后只响一次。</p>
+      </Section>
+      <Section title="连接密钥到期">
+        <label className="management-check"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />在电脑和手机端显示到期提醒</label>
+        <label>提前提醒天数<input name="days" type="number" required min={1} defaultValue={reminder.days} disabled={!enabled} /></label>
+      </Section>
+      <Section title="更新消息">
+        <label className="management-check"><input type="checkbox" name="badges" defaultChecked={snapshot.cliUpdates?.reminders !== false} />显示可用更新红点和提示</label>
+      </Section>
+    </fieldset>
+  </form>
 }
 
 const engineNames: Record<string, string> = { codex:'Codex CLI', claude:'Claude Code', opencode:'OpenCode', antigravity:'Antigravity', codebuddy:'WorkBuddy', workbuddy:'WorkBuddy', kimi:'Kimi Code', cursor:'Cursor Agent', dsh:'DeepSeek Harness', mcode:'MiniMax Code', zcode:'ZCode' }

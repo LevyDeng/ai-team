@@ -45,6 +45,7 @@ export interface PhoneState {
   remoteTunnel: { candidates: { id: string; name: string }[] }
   pairing?: { qr: string; url: string; expiresAt: number } | null
   defaultDeviceDays: number
+  expiryPreferences?: { enabled: boolean; days: number }
   devices: { id: string; name: string; online: boolean; expiresAt: number }[]
 }
 
@@ -102,5 +103,6 @@ export interface ManagementDesk {
   'phone-settings'(value: Partial<Pick<PhoneState, 'remoteEnabled' | 'remoteLocationId' | 'publicBaseUrl' | 'allowSensitiveRemote'>>): Promise<PhoneState>
   'phone-key-create'(options: { name: string; days: number }): Promise<{ id: string; key: string; expiresAt: number }>
   'phone-key-renew'(id: string, days: number): Promise<PhoneState>
+  'phone-expiry-preferences'(value: { enabled: boolean; days: number }): Promise<{ enabled: boolean; days: number }>
   'phone-revoke'(id: string): Promise<PhoneState>
 }

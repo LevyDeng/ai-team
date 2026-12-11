@@ -191,7 +191,7 @@ npm --prefix desktop/ui run build
 ./ai-team.command --ui=v2
 ```
 
-默认打开 UI v2。仓库启动器会在构建缺失或源码更新时先构建新版。可从顶栏「返回旧版」切换，也可用 `./ai-team.command --ui=legacy` 显式启动旧版。前端开发可运行 `npm --prefix desktop/ui run dev` 持续生成本地静态文件，再在 Electron 中重新加载。渲染进程继续从本地文件加载并沿用 CSP，IPC 仅接受当前工作台主窗口的顶层页面。
+默认保留旧版，传入 --ui=v2 可明确启动新版。功能对照和未迁移项见[旧版功能对照](ui-v2-parity-audit.md)。仓库启动器会在构建缺失或源码更新时先构建新版。可从顶栏「返回旧版」切换，也可用 `./ai-team.command --ui=legacy` 显式启动旧版。前端开发可运行 `npm --prefix desktop/ui run dev` 持续生成本地静态文件，再在 Electron 中重新加载。渲染进程继续从本地文件加载并沿用 CSP，IPC 仅接受当前工作台主窗口的顶层页面。
 
 ```sh
 npm --prefix desktop start -- --workbench-ui-smoke --ui=v2

@@ -44,6 +44,7 @@ async function verifyWorkflowEntry(page) {
   await page(entry + '.click()');
   await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "工作流"');
   assert.equal(await page('!!document.querySelector("dialog[open]")'), false);
+  await untilPage(page, drawer + '?.querySelector(".workflow-cache-usage")?.textContent === "本次运行 · 1 步有缓存统计 · 输入 300 · 缓存命中 60%"');
   await page('[...'+ drawer + '.querySelectorAll("button")].find(button => button.textContent === "目标模式（实验）").click()');
   await untilPage(page, drawer + '?.querySelector("textarea[name=criteria]") !== null && ' + drawer + '?.textContent.includes("目标模式为实验功能")');
   await page(drawer + '.querySelector(".tools-wide-toggle").click()');
@@ -280,7 +281,20 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('[...' + modal + '.querySelectorAll("button")].find(button => button.textContent === "查看任务输出").click()')
   await untilPage(page, 'document.querySelector(".tools-drawer h2")?.textContent === "任务输出"')
   assert.equal(await page('document.querySelector(".tools-drawer select[aria-label=任务角色]").value'), roleId)
+  await untilPage(page, 'document.querySelector(".tools-drawer .message-cache-usage summary")?.textContent === "2 次请求 · 缓存命中 60%"')
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
+}
+
+async function verifyMessageCache(page) {
+  const selector = '[...document.querySelectorAll("article")].find(row => row.textContent.includes("Cache parity fixture"))';
+  await untilPage(page, selector + '?.querySelector(".message-cache-usage summary")?.textContent === "2 次请求 · 缓存命中 60%"');
+  await page(selector + '.querySelector(".message-cache-usage summary").click()');
+  const rows = await page('[...' + selector + '.querySelectorAll(".message-cache-usage li")].map(row => row.textContent)');
+  assert.match(rows[0], /缓存命中 90%.*命中 180 \/ 输入 200.*输出 12.*新写入部分预计过期（不早于）/);
+  assert.equal(rows[1], '缓存命中 0% · 命中 0 / 输入 100 · 输出 0');
+  assert.equal(await page('[...document.querySelectorAll("article")].find(row => row.textContent.includes("No cache parity fixture"))?.querySelector(".message-cache-usage") === null'), true);
+  assert.equal(await page(selector + '.querySelector(".native-session-label").textContent.trim()'), '沿用原生会话');
+  assert.equal(await page(selector + '.querySelector(".message-reasoning").open'), false);
 }
 
 async function verifyPhone(bridge) {
@@ -299,6 +313,7 @@ async function verifyPhone(bridge) {
       ";document.querySelector('#mobile-pair-form').requestSubmit()");
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
+    await verifyMessageCache(page);
     await verifyTools(page);
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
@@ -317,7 +332,9 @@ async function verifyPhone(bridge) {
 }
 
 async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs }) {
-  const evaluate = expression => window.webContents.executeJavaScript(expression);
+  const evaluate = expression => window.webContents.executeJavaScript(expression).catch(error => {
+    throw new Error('Renderer evaluation failed: ' + expression, { cause: error });
+  });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
   assert.equal(mode, stage === '2' ? 'v2' : 'legacy');
@@ -328,6 +345,18 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     store.saveDraft(chat, 'Shared draft fixture');
     store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, text: 'Measured fixture', status:'complete',
       cacheUsage: { inputTokens: 111, cachedInputTokens: 0, outputTokens: 22 } });
+    chat.workflowRuns = [{ id: 'cache-workflow-fixture', type: 'graph', status: 'complete', attempts: [],
+      title: 'Cache workflow fixture', groupDelivery: 'expanded' }];
+    store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, status: 'complete',
+      workflowRunId: 'cache-workflow-fixture', workflowAttemptId: 'cache-attempt-fixture',
+      text: 'Cache parity fixture', thinking: 'Synthetic reasoning summary', nativeSession: { mode: 'resumed', id: 'verified-fixture-session' },
+      cacheUsage: { inputTokens: 300, cachedInputTokens: 180, outputTokens: 12 },
+      cacheRequests: [
+        { inputTokens: 200, cachedInputTokens: 180, outputTokens: 12, estimatedExpiresAt: Date.UTC(2027, 0, 1), expiryBound: 'minimum', expiryScope: 'write' },
+        { inputTokens: 100, cachedInputTokens: 0, outputTokens: 0 },
+      ],
+    });
+    store.message(chat.id, { kind: 'assistant', roleId: roles[1].id, roleName: roles[1].name, status: 'complete', text: 'No cache parity fixture' });
     const project = store.saveProject({ name: '跨项目检索验证', directories: [{ locationId:'local', path:path.resolve(__dirname, '../..') }],
       roleIds: [roles[0].id] });
     const searchChat = store.createChat({ projectId: project.id, name:'跨项目检索对话', roleIds:[roles[0].id] });
@@ -349,6 +378,12 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   assert.equal(snapshot.interfaceMode.mode, mode);
   assert.equal(snapshot.interfaceMode.v2Available, true);
   assert.equal(snapshot.chats.find(row => row.id === chat.id).draft, 'Shared draft fixture');
+  if (stage === '3') {
+    const selector = JSON.stringify('[data-chat="' + chat.id + '"]');
+    await until('!!document.querySelector(' + selector + ')');
+    await evaluate('document.querySelector(' + selector + ').click()');
+  }
+  await verifyMessageCache(evaluate);
   if (stage === '3') {
     await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');
     assert.equal(snapshot.chats.find(row => row.id === chat.id).roleSettings[chat.roleIds[0]].nativeCompactTokens, 150000);
@@ -414,12 +449,32 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyProjectSettings(evaluate, false);
     modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
+    await evaluate('document.querySelector(".rail button[title=角色]").click()');
+    await until('[...document.querySelectorAll(".management-list button")].some(button => button.textContent === "角色优先级")');
+    await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "角色优先级").click()');
+    await until('!!document.querySelector("#priority-new")');
+    await evaluate('document.querySelector("#priority-new").click()');
+    await until('!!document.querySelector("#priority-domain")');
+    await fieldValue(evaluate, '#priority-domain', '回归测试领域');
+    await fieldValue(evaluate, '#priority-duty', '回归测试职责');
+    await evaluate('document.querySelector("#priority-add-candidate").click()');
+    await until('!!document.querySelector(".priority-candidate")');
+    await fieldValue(evaluate, '.priority-weight-input', '7');
+    await evaluate('document.querySelector(".role-priorities-v2 button[type=submit]").click()');
+    await until('document.querySelector(".priority-table tbody")?.textContent.includes("回归测试领域")');
+    assert.equal(store.state.workflowPriorities.find(rule => rule.domain === '回归测试领域').candidates[0].weight, 7);
     await evaluate('document.querySelector(".rail .rail-phone").click()');
     await until('document.querySelector(".management-main h2")?.textContent === "手机连接"');
     assert.equal(await evaluate('document.querySelector(".rail .rail-phone").getAttribute("aria-current")'), 'page');
     assert(await evaluate('document.querySelector(".rail .rail-phone") === document.querySelector(".rail").lastElementChild'));
     await evaluate('document.querySelector(".rail button[title=设置]").click()');
     await until('document.querySelector(".management-main h2")?.textContent === "通用设置"');
+    await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "通知设置").click()');
+    await until('document.querySelector(".management-main h2")?.textContent === "通知设置"');
+    assert.equal(await evaluate('document.querySelector(".management-editor input[name=reply]").checked'), false);
+    await fieldValue(evaluate, '.management-editor input[name=days]', '3');
+    await evaluate('document.querySelector(".management-editor button[type=submit]").click()');
+    await until('window.desk.snapshot().then(state => state.phoneBridge?.expiryPreferences.days === 3)');
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "手机连接").click()');
     await until('document.querySelector(".management-main h2")?.textContent === "手机连接"');
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "关于").click()');
@@ -522,9 +577,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     assert(await evaluate('document.querySelector(".usage-results").textContent.includes("待更新")'));
     assert(await evaluate('[...document.querySelectorAll(".usage-result button")].some(b=>b.textContent.includes("原生面板"))'));
     await evaluate('document.getElementById("v2-usage-tab-stats").click()');
-    await until('document.querySelector(".role-usage-total")?.textContent.includes("133")');
-    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输入 111")'));
-    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输出 22")'));
+    await until('document.querySelector(".role-usage-total")?.textContent.includes("共 445 token")');
+    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输入 411")'));
+    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输出 34")'));
     await evaluate('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
     await until('!document.querySelector("dialog[aria-label=帐号用量]")');
     await verifyChatActions(evaluate, store, chat, crossChat);

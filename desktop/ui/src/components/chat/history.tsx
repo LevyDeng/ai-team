@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm'
 import { Activity, Check, CircleAlert, Copy, Image, LoaderCircle } from 'lucide-react'
 import { actionError, desk, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
+import { CacheUsageDetails } from './cache-usage'
 
 function mergeMessages(current: Message[], updates: Message[]) {
   const merged = new Map(current.map((message) => [message.id, message]))
@@ -58,8 +59,12 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
 }
 
 function MessageImages({ chatId, messageId }: { chatId: string; messageId: string }) {
-  const [images, setImages] = useState<{ path: string; name: string; thumbnail?: string }[]>()
-  const [preview, setPreview] = useState<{ name: string; thumbnail?: string }>()
+  type ReplyImage = { path: string; name: string; thumbnail?: string; sourcePath?: string }
+  const [images, setImages] = useState<ReplyImage[]>()
+  const [preview, setPreview] = useState<ReplyImage>()
+  const [original, setOriginal] = useState<string>()
+  const [feedback, setFeedback] = useState('')
+  const [imageBusy, setImageBusy] = useState(false)
   const [error, setError] = useState(false)
   return <div className="message-images">
     {!images && <Button size="sm" variant="secondary" onClick={async () => {
@@ -68,14 +73,75 @@ function MessageImages({ chatId, messageId }: { chatId: string; messageId: strin
     }}><Image aria-hidden="true" />查看图片</Button>}
     {error && <p role="alert">无法加载图片。</p>}
     {images?.length === 0 && <p>没有可预览的图片。</p>}
-    {images?.map((file) => file.thumbnail ? <button key={file.path} type="button" onClick={() => setPreview(file)}>
+    {images?.map((file) => file.thumbnail ? <button key={file.path} type="button" onClick={() => { setOriginal(undefined); setFeedback(''); setPreview(file) }}>
       <img src={file.thumbnail} alt={file.name} loading="lazy" />
     </button> : <p key={file.path}>{file.name} · 无法预览</p>)}
-    {preview && <dialog className="image-dialog" ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setPreview(undefined)}>
-      <Button variant="secondary" onClick={() => setPreview(undefined)}>关闭预览</Button>
-      <img src={preview.thumbnail} alt={preview.name} />
+    {preview && <dialog className="image-dialog" aria-label="图片预览" ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setPreview(undefined)}>
+      <div className="tool-controls">
+        <Button size="sm" variant="secondary" disabled={imageBusy || !!original} onClick={async () => {
+          setImageBusy(true); setFeedback('')
+          try {
+            const result = await desk!['message-image-original'](chatId, messageId, preview.sourcePath || preview.path)
+            if (result.dataUrl) setOriginal(result.dataUrl)
+            else setFeedback('无法读取原图，已保留缩略图。')
+          } catch { setFeedback('无法读取原图，已保留缩略图。') }
+          finally { setImageBusy(false) }
+        }}>查看原图</Button>
+        {!desk?.isMobileWeb && <Button size="sm" variant="secondary" disabled={imageBusy} onClick={async () => {
+          setImageBusy(true); setFeedback('')
+          try { await desk!['message-image-copy'](chatId, messageId, preview.sourcePath || preview.path); setFeedback('已复制图片') }
+          catch { setFeedback('无法复制原图。') }
+          finally { setImageBusy(false) }
+        }}>复制图片</Button>}
+        <Button size="sm" variant="secondary" onClick={() => setPreview(undefined)}>关闭预览</Button>
+      </div>
+      {feedback && <p role="status">{feedback}</p>}
+      <img src={original || preview.thumbnail} alt={preview.name} />
     </dialog>}
   </div>
+}
+
+function GeminiTurn({ chatId, messageId }: { chatId: string; messageId: string }) {
+  const [open, setOpen] = useState(false)
+  const [reply, setReply] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { if (open && !dialog.current?.open) dialog.current?.showModal() }, [open])
+  const perform = async (operation: () => Promise<void>, fallback: string) => {
+    if (busy) return
+    setBusy(true); setError('')
+    try { await operation() }
+    catch (reason) { setError(actionError(reason, fallback)) }
+    finally { setBusy(false) }
+  }
+  return <section className="activity gemini-web-turn">
+    <p>打开网页后粘贴提示词并发送，再复制网页回复回来。</p>
+    <div className="tool-controls">
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void perform(() =>
+        desk!['gemini-web-open-turn'](chatId, messageId), '无法复制提示词并打开 Gemini。')}>复制提示词并打开 Gemini</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+        setReply(''); setOpen(true)
+        void perform(async () => {
+          const text = await desk!['gemini-web-clipboard-reply'](chatId, messageId)
+          setReply(current => current || text)
+        }, '无法读取剪贴板，可手动粘贴回复。')
+      }}>从剪贴板录入</Button>
+    </div>
+    {!open && error && <p role="alert">{error}</p>}
+    {open && <dialog ref={dialog} className="workspace-dialog" aria-label="录入 Gemini 回复" onClose={() => setOpen(false)}>
+      <form className="chat-settings-form" onSubmit={event => {
+        event.preventDefault()
+        void perform(async () => { await desk!['gemini-web-reply'](chatId, messageId, reply); setOpen(false) }, '无法录入回复。')
+      }}>
+        <h2>录入 Gemini 回复</h2>
+        {error && <p role="alert">{error}</p>}
+        <label>网页回复<textarea required rows={9} maxLength={150000} value={reply} onChange={event => setReply(event.target.value)} /></label>
+        <footer><Button type="button" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
+          <Button type="submit" disabled={busy || !reply.trim()}>录入回复</Button></footer>
+      </form>
+    </dialog>}
+  </section>
 }
 
 export function Avatar({ role, fallback }: { role?: Role; fallback?: string }) {
@@ -91,6 +157,7 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
     {assistant && <Avatar role={role} fallback={message.roleName} />}
     <div className="message-body">
       {assistant && <header><strong>{message.roleName || role?.name || 'AI 小队'}</strong>{message.model && <small>{message.model}</small>}</header>}
+      {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id} />}
       {assistant ? <div className="markdown">
         <Markdown skipHtml remarkPlugins={markdownPlugins} components={{
           pre: CodeBlock,
@@ -105,12 +172,19 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
       {!!message.attachments?.length && <ul className="message-attachments">{message.attachments.map((file) =>
         <li key={file.id || file.path}>{file.name || file.path}</li>)}</ul>}
       {(assistant || message.kind === 'skill') && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages chatId={chatId} messageId={message.id} />}
+      {message.thinking && <details className="activity message-reasoning"><summary>思考摘要</summary><pre>{message.thinking}</pre></details>}
       {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
         {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
       </Button>}
       {linkError && <p role="alert">{linkError}</p>}
       {message.note && <p className="message-note">{message.note}</p>}
+      {assistant && (message.nativeSession || message.cacheUsage || message.cacheRequests?.length) ? <div className="message-diagnostics">
+        {message.nativeSession && <small className="native-session-label" title={message.nativeSession.id || '等待 CLI 返回会话 ID'}>
+          {({ resumed: '沿用原生会话', compatibility: '历史衔接（CLI 不支持恢复）' } as Record<string, string>)[message.nativeSession.mode || ''] || '新原生会话'}
+        </small>}
+        <CacheUsageDetails usage={message} />
+      </div> : null}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
         {message.text && <Button variant="ghost" size="sm" onClick={async () => {
           try { await desk?.copy(message.text!); setCopyStatus('已复制') }

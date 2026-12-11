@@ -1,6 +1,6 @@
 import type { CliRow, Location, ManagementDesk, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
 
-import type { WorkflowDefinition, WorkflowDesk, WorkflowProposal, WorkflowRun } from './workflow'
+import type { WorkflowDefinition, WorkflowDesk, WorkflowPriority, WorkflowProposal, WorkflowRun } from './workflow'
 
 export const themePreferences = [
   ['system', '跟随系统'],
@@ -39,10 +39,16 @@ export interface Chat {
   geminiWebChats?: Record<string, string>
   moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy
 }
-export interface Message {
+export interface CacheUsage {
+  inputTokens?: number; cachedInputTokens?: number; outputTokens?: number
+  estimatedExpiresAt?: number; expiryBound?: 'minimum' | 'maximum'; expiryScope?: 'write' | 'request'
+}
+export interface MessageCache { cacheUsage?: CacheUsage; cacheRequests?: CacheUsage[] }
+export interface Message extends MessageCache {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; attachments?: Attachment[]; imagePaths?: string[]
+  locationId?: string; thinking?: string; geminiWeb?: boolean; nativeSession?: { mode?: string; id?: string }
 }
 export interface MessageEvent { chatId: string; message?: Message; atEnd?: boolean }
 export interface ImportSession {
@@ -75,6 +81,7 @@ export interface AppUpdate { status?: string; version?: string; direct?: boolean
 export interface WorkspaceSnapshot {
   projects: Project[]
   accountUsage?: UsageEntry[]
+  workflowPriorities?: WorkflowPriority[]
   chats: Chat[]
   roles: RoleSettings[]
   locations: Location[]
@@ -147,12 +154,18 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
-  'message-images'(chatId: string, id: string): Promise<{ path: string; name: string; thumbnail?: string }[]>
+  'message-details'(chatId: string, id: string, field: 'task-log'): Promise<MessageCache & { terminal: string }>
+  'message-images'(chatId: string, id: string): Promise<{ path: string; name: string; thumbnail?: string; sourcePath?: string }[]>
+  'message-image-original'(chatId: string, id: string, reference: string): Promise<{ dataUrl?: string; unavailable?: string }>
+  'message-image-copy'(chatId: string, id: string, reference: string): Promise<boolean>
   'chat-flow'(chatId: string, relay: boolean): Promise<Chat>
   'chat-order'(chatId: string, ids: string[]): Promise<Chat>
   'chat-role-settings'(chatId: string, roleId: string, input: ChatRoleSettings): Promise<Chat>
   'chat-session-reset'(chatId: string, roleId: string, expectedId?: string): Promise<WorkspaceSnapshot>
   'gemini-web-link'(chatId: string, roleId: string, url: string): Promise<string>
+  'gemini-web-open-turn'(chatId: string, messageId: string): Promise<void>
+  'gemini-web-clipboard-reply'(chatId: string, messageId: string): Promise<string>
+  'gemini-web-reply'(chatId: string, messageId: string, reply: string): Promise<void>
   'voice-dictation'(action: 'start'): Promise<{ ok: boolean }>
   'queue-resume'(chatId: string, confirmed?: string): Promise<unknown>
   'queue-pause'(chatId: string): Promise<unknown>

@@ -6,6 +6,7 @@ import { Avatar } from '@/components/chat/history'
 import { Button } from '@/components/ui/button'
 import { switchToLegacy } from '@/components/workbench-menu'
 import { createModelPicker, roleRules } from './role-controls'
+import { RolePriorities } from './role-priorities'
 import { Feedback, ManagementList, Section, useManagementAction } from './shared'
 
 const engines = [
@@ -35,8 +36,10 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
   snapshot: WorkspaceSnapshot; openLogin: (result: LoginResult) => void; openUsage?: (roleName: string) => void;
   startTrial?: (roleId: string) => Promise<void>
 }) {
+  const [priorities, setPriorities] = useState(false)
   const [{ selected, version: editorVersion }, setSelection] = useState<{ selected?: string; version: number }>({ version: 0 })
   function choose(id?: string) {
+    setPriorities(false)
     setSelection(({ version }) => ({ selected: id, version: version + 1 }))
   }
   function acceptSaved(id: string) {
@@ -46,8 +49,10 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
   return <>
     <ManagementList title="角色" selected={role?.id} choose={choose} items={snapshot.roles.map((item) => ({
       id: item.id, label: item.name, detail: item.enabled === false ? '已禁用' : engineLabel(item.engine), portrait: <Avatar role={item} />,
-    }))}><Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button></ManagementList>
-    <RoleEditor key={editorVersion} role={role} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />
+    }))}><Button variant="ghost" size="sm" onClick={() => setPriorities(true)}>角色优先级</Button>
+    <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button></ManagementList>
+    {priorities ? <RolePriorities snapshot={snapshot} close={() => setPriorities(false)} /> :
+      <RoleEditor key={editorVersion} role={role} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
   </>
 }
 

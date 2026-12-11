@@ -3,6 +3,7 @@ import { desk, type Chat, type Message, type Role } from '@/api/desk'
 import type { GoalInput, WorkflowDefinition, WorkflowRun } from '@/api/workflow'
 import { Button } from '@/components/ui/button'
 import { MessageRow } from './history'
+import { WorkflowCacheSummary } from './cache-usage'
 import { Feedback, useManagementAction } from '@/components/manage/shared'
 
 const WorkflowGraph = lazy(() => import('./workflow-graph'))
@@ -204,6 +205,7 @@ function RunPanel({ chat, run, roles, standalone }: { chat: Chat; run: WorkflowR
     <h3>{run.title || '工作流'} · {statuses[run.status] || '状态已更新'}{run.round ? ' · 第 ' + run.round + ' 轮' : ''}</h3>
     {run.goal && <p>{run.goal}</p>}
     {run.reason && <p>{run.reason}</p>}
+    <WorkflowCacheSummary usage={run.cacheUsage} />
     {!!run.criteria?.some(item => !item.implicit) && <ul className="workflow-records">{run.criteria.filter(item => !item.implicit).map(item =>
       <li key={item.id}>{item.text}</li>)}</ul>}
     <Feedback {...action} />

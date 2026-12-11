@@ -1,5 +1,6 @@
 (() => {
-  const ratings = window.deskWorkflowRatings;
+  const ratings = Object.fromEntries(['tiers', 'catalog', 'findRule'].map(method =>
+    [method, (...args) => window.deskWorkflowRatings[method](...args)]));
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const option = (value, name, selected) => `<option value="${escape(value)}" ${value===selected?'selected':''}>${escape(name)}</option>`;
 
