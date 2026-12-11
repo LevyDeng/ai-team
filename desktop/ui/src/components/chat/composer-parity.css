@@ -2,5 +2,21 @@
 .message-schedule-fields label { display: grid; gap: 4px; min-width: 0; }
 .composer .queue-row-info { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
 .composer .queue-row-info > p { margin: 0; }
-.composer .queue-status, .composer .schedule-selection { color: var(--text-muted); font-size: 12px; }
+.composer .queue-status, .composer .schedule-selection, .composer .voice-status { color: var(--text-muted); font-size: 12px; }
 .composer .schedule-selection { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.composer .voice-status { margin: 4px 2px 0; }
+.composer .voice-input-btn.is-recording { color: var(--danger); background: var(--accent-soft); }
+.composer .voice-auto-send { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; cursor: pointer; }
+.composer .voice-auto-send input { width: 13px; height: 13px; accent-color: var(--brand); }
+.composer .slash-skill-menu button { display: grid; justify-items: start; height: auto; padding: 5px 8px; text-align: start; white-space: normal; }
+.composer .slash-skill-menu small { color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.composer .draft-attachments .draft-attachment-open {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; padding: 0; border: 0;
+  background: none; color: inherit; cursor: pointer; text-align: start;
+}
+.message-attachments li { display: inline-flex; align-items: center; gap: 4px; }
+.message-attachments .attachment-open { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.message-attachments .attachment-open:hover { text-decoration: underline; }
+.message-attachments li button[data-size=icon-sm] { width: 20px; height: 20px; color: var(--text-muted); }
+.message-recovery { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+.markdown-link-group { display: inline; }

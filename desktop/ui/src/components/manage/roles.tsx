@@ -16,7 +16,7 @@ const engines = [
   ['gemini-web', 'Gemini 网页版'],
 ]
 const providers = [['native', '原生账号'], ['openai', 'OpenAI API'], ['gemini', 'Gemini API'], ['deepseek', 'DeepSeek API'], ['moonshot', 'Kimi / Moonshot API']]
-const effortLabels: Record<string, string> = { none: '关闭推理', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', 'extra-high': '很高', max: '最高' }
+const effortLabels: Record<string, string> = { none: '关闭推理', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', 'extra-high': '很高', max: '最高', ultra: '超高' }
 const cacheLabels: Record<string, string> = { '5m': '5 分钟', '1h': '1 小时', default: '使用平台默认', extended: '延长保鲜' }
 const acpPresets = [
   { id: 'hermes', label: 'Hermes Agent', command: 'hermes', args: ['acp'] },
@@ -47,8 +47,9 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
   }
   const role = selected === '' ? undefined : snapshot.roles.find((item) => item.id === selected) || snapshot.roles[0]
   return <>
-    <ManagementList title="角色" selected={role?.id} choose={choose} items={snapshot.roles.map((item) => ({
-      id: item.id, label: item.name, detail: item.enabled === false ? '已禁用' : engineLabel(item.engine), portrait: <Avatar role={item} />,
+    <ManagementList title="角色" searchable selected={role?.id} choose={choose} items={snapshot.roles.map((item) => ({
+      id: item.id, label: item.name, detail: item.enabled === false ? '已禁用' : engineLabel(item.engine),
+      searchText: item.description, portrait: <Avatar role={item} />,
     }))}><Button variant="ghost" size="sm" onClick={() => setPriorities(true)}>角色优先级</Button>
     <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button></ManagementList>
     {priorities ? <RolePriorities snapshot={snapshot} close={() => setPriorities(false)} /> :
@@ -72,6 +73,10 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
   const [executable, setExecutable] = useState(role?.executable || '')
   const [model, setModel] = useState(role?.model || '')
   const [baseUrl, setBaseUrl] = useState(role?.baseUrl || '')
+  const [apiKey, setApiKey] = useState('')
+  const [clearApiKey, setClearApiKey] = useState(false)
+  const [proxyMode, setProxyMode] = useState(role?.proxyMode || 'inherit')
+  const [codexLoginSource, setCodexLoginSource] = useState(role?.codexLoginSource || 'isolated')
   const [catalog, setCatalog] = useState<ModelOffering[]>([])
   const [effort, setEffort] = useState(role?.effort || '')
   const [compact, setCompact] = useState(role?.nativeCompactTokens ? String(role.nativeCompactTokens / 1000) : '')
@@ -117,8 +122,8 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
     const field = (key: string) => String(data.get(key) || '')
     const connection: RoleCatalogDraft = {
       id: role?.id, engine, provider, locationId, executable,
-      apiKey: field('apiKey'), clearApiKey: data.has('clearApiKey'), baseUrl: field('baseUrl'),
-      proxyMode: field('proxyMode'), codexLoginSource: codexDesktop ? field('codexLoginSource') : 'isolated',
+      apiKey, clearApiKey: Boolean(role?.hasKey && clearApiKey), baseUrl: field('baseUrl'),
+      proxyMode, codexLoginSource: codexDesktop ? codexLoginSource : 'isolated',
     }
     if (engine === 'custom-acp') {
       try { connection.acpArgs = JSON.parse(field('acpArgs')); connection.acpEnv = JSON.parse(field('acpEnv')) }
@@ -164,27 +169,30 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
     await action.run(async () => {
       if (login && engine === 'gemini-web') { await desk!['gemini-web-open'](); return }
       const connection = connectionDraft(form)
-      const sameEngine = engine === role?.engine
       const saved = await desk!['role-save']({
         ...connection, name, examples,
-        avatar: role?.avatar, avatarId: portrait?.id || (sameEngine ? role?.avatarId : ''),
+        avatar: role?.avatar, avatarId: portrait?.id || role?.avatarId || '',
         description: field('description'), persona: field('persona'), defaultDuty: field('defaultDuty'),
         model: picker.current?.value() || '', effort: roleRules.supportsEffort(engine) ? field('effort') : '', permission: field('permission'),
         slackChannel: field('slackChannel'), slackToken: field('slackToken'),
         promptCacheTtl: field('promptCacheTtl'), codexSpeed: field('codexSpeed'),
         ...(range && { nativeCompactTokens: compact ? Math.round(Number(compact) * 1000) : 0 }),
-        codexDesktopTools: codexDesktop ? data.has('codexDesktopTools') : role?.codexDesktopTools,
-        allowLocationTools: data.has('allowLocationTools'),
+        codexDesktopTools: codexDesktop && codexLoginSource === 'desktop' ? data.has('codexDesktopTools') : role?.codexDesktopTools,
+        allowLocationTools: !virtual && engine !== 'zcode' ? data.has('allowLocationTools') : role?.allowLocationTools,
       })
       for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
-      const clearKey = form.querySelector<HTMLInputElement>('[name=clearApiKey]')
-      if (clearKey) clearKey.checked = false
+      setApiKey('')
+      setClearApiKey(false)
       selectSaved(saved.id)
       if (submitAction === 'trial' && startTrial) { await startTrial(saved.id); return }
       if (!login) { action.setNotice('角色已保存，下次发言时生效。'); return }
       const result = await desk!['role-login'](saved.id)
       if (result?.terminalId) openLogin(result)
-      else if (result?.vpsConfigured || result?.slackConnected || result?.loginSource === 'desktop') action.setNotice('账号已通过验证。')
+      else if (result?.desktopOpened) action.setNotice('请在官方桌面版完成账号登录。')
+      else if (result?.vpsConfigured) {
+        void picker.current?.update?.(true)
+        action.setNotice('账号已通过验证。')
+      } else if (result?.slackConnected || result?.loginSource === 'desktop') action.setNotice('账号已通过验证。')
       else action.setNotice('请在登录窗口中完成账号验证。')
     }, login ? '无法完成登录，请检查角色配置、CLI 安装和网络。' : '无法保存角色，请检查昵称、运行位置与连接配置。')
   }
@@ -221,9 +229,7 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
           </div>
         </Section>
         <Section title="连接与权限">
-          <div className="management-fields" onChange={event => {
-            if (['apiKey', 'clearApiKey', 'proxyMode', 'codexLoginSource'].includes((event.target as HTMLInputElement).name)) picker.current?.reset()
-          }}>
+          <div className="management-fields">
             <label>智能体<select value={engine} onChange={(event) => {
               const next = event.target.value
               setEngine(next)
@@ -237,18 +243,21 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
               setRuntimeStatus(''); setFingerprintStatus('')
               setCompact(next === role?.engine && role.nativeCompactTokens ? String(role.nativeCompactTokens / 1000) : '')
             }}>{!engines.some(([id]) => id === engine) && <option value={engine}>{engine === 'workbuddy' ? 'WorkBuddy（兼容配置）' : engine === 'slack-chat' ? 'Slack 私信（兼容配置）' : engine}</option>}{engines.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-            <label>服务来源<select value={provider} disabled={engine !== 'codex'} onChange={(event) => {
+            {!virtual && !['zcode', 'custom-acp', 'dsh'].includes(engine) && <label>服务来源<select value={provider} disabled={engine !== 'codex'} onChange={(event) => {
               setProvider(event.target.value)
               setBaseUrl(event.target.value === role?.provider ? role.baseUrl || '' : '')
               if (event.target.value !== 'native') setLocation('local')
-            }}>{providers.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-            <label>运行位置<select value={locationId} onChange={(event) => setLocation(event.target.value)}>
+            }}>{providers.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>}
+            {!virtual && engine !== 'zcode' && <label>运行位置<select value={locationId} onChange={(event) => setLocation(event.target.value)}>
               {locations.filter((location) => location.id === locationId || location.type === 'local' || (remote && location.os === 'linux'))
                 .map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
-            </select></label>
-            <label>网络代理<select name="proxyMode" defaultValue={role?.proxyMode || 'inherit'}>
+            </select></label>}
+            {engine !== 'gemini-web' && <label>网络代理<select name="proxyMode" value={proxyMode} onChange={(event) => {
+              setProxyMode(event.target.value)
+              picker.current?.reset()
+            }}>
               <option value="inherit">跟随所在位置</option><option value="direct">直连</option><option value="proxy">使用位置代理</option>
-            </select></label>
+            </select></label>}
           </div>
           {!virtual && <div className="management-fields" key={engine}>
             {showModel && <div><div>角色默认模型</div><div ref={modelHost} />
@@ -257,7 +266,11 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
               {engine === 'cursor' ? <select ref={effortInput} name="effort" /> :
                 <select name="effort" value={effort} onChange={event => setEffort(event.target.value)}>
                   <option value="">{selectedOffering?.defaultEffort ? '默认 · ' + (effortLabels[selectedOffering.defaultEffort] || selectedOffering.defaultEffort) : '默认'}</option>
-                  {effortOptions.map(value => <option key={value} value={value}>{effortLabels[value] || value}</option>)}
+                  {effortOptions.map(value => {
+                    const unsupported = Boolean(selectedOffering?.efforts && !selectedOffering.efforts.includes(value))
+                    const text = effortLabels[value] || value
+                    return <option key={value} value={value}>{unsupported ? text + '（此模型不支持）' : text}</option>
+                  })}
                 </select>}
             </label>}
             <label>运行权限<select name="permission" value={permission}
@@ -293,8 +306,18 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
           </>}
           {provider !== 'native' && <div className="management-fields" key={provider}>
             <label>API 地址<input name="baseUrl" value={baseUrl} onChange={event => setBaseUrl(event.target.value)} placeholder="支持 HTTP / HTTPS；留空使用官方地址" /></label>
-            <label>API 密钥<input name="apiKey" type="password" autoComplete="new-password" placeholder={role?.hasKey ? '已加密保存；接口不变时留空保留' : '自定义接口无需鉴权时可留空'} /></label>
-            <label className="management-check"><input name="clearApiKey" type="checkbox" />移除已保存的 API 密钥</label>
+            <label>API 密钥<input name="apiKey" type="password" autoComplete="new-password" value={apiKey} onChange={event => {
+              const next = event.target.value
+              setApiKey(next)
+              if (next) setClearApiKey(false)
+              picker.current?.reset()
+            }} placeholder={role?.hasKey ? '已加密保存；接口不变时留空保留' : '自定义接口无需鉴权时可留空'} /></label>
+            {role?.hasKey && <label className="management-check"><input name="clearApiKey" type="checkbox" checked={clearApiKey} onChange={event => {
+              const checked = event.target.checked
+              setClearApiKey(checked)
+              if (checked) setApiKey('')
+              picker.current?.reset()
+            }} />移除已保存的 API 密钥</label>}
             <p className="tool-empty">切换服务来源或地址时，不会沿用旧密钥。</p>
           </div>}
           {engine === 'slack-chat' && <div className="management-fields">
@@ -302,12 +325,15 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
             <label>Slack 用户令牌<input name="slackToken" type="password" autoComplete="new-password" placeholder={role?.hasSlackKey ? '已加密保存，留空沿用' : 'xoxp-…'} /></label>
           </div>}
           {codexDesktop && <>
-            <label>Codex 登录来源<select name="codexLoginSource" defaultValue={role?.codexLoginSource || 'isolated'}>
+            <label>Codex 登录来源<select name="codexLoginSource" value={codexLoginSource} onChange={event => {
+              setCodexLoginSource(event.target.value)
+              picker.current?.reset()
+            }}>
               <option value="isolated">角色独立登录</option><option value="desktop">复用桌面版 Codex 登录</option>
-            </select><small className="tool-empty">共享登录来源的角色共用桌面版账号；切换或退出登录会影响这些角色。</small></label>
-            <label className="management-check"><input name="codexDesktopTools" type="checkbox" defaultChecked={role?.codexDesktopTools !== false} />继承桌面版 MCP 和插件</label>
+            </select><small className="tool-empty">{codexLoginSource === 'desktop' ? '共用桌面版账号；切换或退出登录会影响共用角色。' : '此角色单独登录账号。'}</small></label>
+            {codexLoginSource === 'desktop' && <label className="management-check"><input name="codexDesktopTools" type="checkbox" defaultChecked={role?.codexDesktopTools !== false} />继承桌面版 MCP 和插件</label>}
           </>}
-          {!virtual && <label className="management-check"><input name="allowLocationTools" type="checkbox" defaultChecked={role?.allowLocationTools !== false} />允许使用项目位置工具</label>}
+          {!virtual && engine !== 'zcode' && <label className="management-check"><input name="allowLocationTools" type="checkbox" defaultChecked={role?.allowLocationTools !== false} />允许使用项目位置工具</label>}
           {supportsSpeed && <label>Codex 快速模式<select name="codexSpeed" defaultValue={role?.codexSpeed || ''}>
             <option value="">跟随 Codex 配置</option><option value="default">标准速度</option><option value="fast">快速模式</option>
           </select><small className="tool-empty">需当前模型和账号支持，快速模式可能消耗更多额度。</small></label>}
@@ -331,11 +357,14 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
               <Button type="button" size="sm" variant="outline" onClick={() => void action.run(async () => {
                 const installed = await desk!['agent-install'](engine)
                 if (!executable && installed.executable) setExecutable(installed.executable)
+                picker.current?.reset()
                 setRuntimeStatus('官方 CLI 已安装' + (installed.version ? ' · ' + installed.version : '') + '，请登录账号。')
               }, '无法安装官方 CLI，请检查网络和本机目录权限。')}>安装 / 更新官方 CLI</Button>}
             <Button type="button" size="sm" variant="outline" onClick={() => void action.run(async () => {
               const info = await desk!['agent-info'](connectionDraft(formRef.current!))
-              setRuntimeStatus(info.executable ? [info.version, info.executable].filter(Boolean).join(' · ') : '未检测到官方 CLI。')
+              setRuntimeStatus(info.executable
+                ? [info.version, info.executable].filter(Boolean).join(' · ')
+                : '未检测到官方 CLI。' + (info.error ? ' ' + info.error : ''))
             }, '检测失败，请检查 CLI 安装或运行位置。')}>检测引擎</Button>
             {engine !== 'custom-acp' || preset ? <Button type="button" size="sm" variant="ghost"
               onClick={() => void action.run(() => desk!['agent-guide'](engine, preset), '无法打开官方说明。')}>官方安装 / 登录说明</Button> : null}
@@ -362,7 +391,9 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
           </details>
           {provider === 'native' && engine !== 'custom-acp' && engine !== 'dsh' && <Button type="submit" value="login" variant="outline" disabled={role?.enabled === false}>
             {engine === 'slack-chat' ? '检查 Slack 授权' : engine === 'gemini-web' ? '在浏览器打开 Gemini' :
-              engine === 'antigravity' && locationId !== 'local' ? '配置并登录 VPS' : engine === 'zcode' ? '登录智谱账号' : '保存并登录原生账号'}
+              engine === 'antigravity' && locationId !== 'local' ? '配置并登录 VPS' :
+                codexDesktop && codexLoginSource === 'desktop' ? '检查桌面版登录' :
+                  engine === 'zcode' ? '登录智谱账号' : '保存并登录原生账号'}
           </Button>}
         </Section>
         <details className="management-section role-persona">
@@ -386,7 +417,7 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
             <label>列表简介<input name="description" defaultValue={role?.description} maxLength={200} placeholder="简短描述这个角色" /></label>
             <div className="role-example"><Avatar role={preview} /><div><strong>{preview.name}</strong><p>{examples || '填写发言风格示例后可在这里预览。'}</p></div></div>
             {startTrial && <div className="management-actions">
-              <Button type="submit" value="trial" variant="outline">开始单聊试用</Button>
+              <Button type="submit" value="trial" variant="outline" disabled={role?.enabled === false}>开始单聊试用</Button>
               <small className="tool-empty">试用会创建对话并消耗模型额度。</small>
             </div>}
           </div>

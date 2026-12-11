@@ -14,17 +14,34 @@ export function LocationsPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
     setSelection((current) => current.version === editorVersion ? { ...current, selected: id } : current)
   }
   const location = selected === '' ? undefined : snapshot.locations.find((item) => item.id === selected) || snapshot.locations[0]
+  const connectionStatus = (snapshot as WorkspaceSnapshot & { connectionStatus?: Record<string, string> }).connectionStatus
   return <>
-    <ManagementList title="位置" selected={location?.id} choose={choose} items={snapshot.locations.map((item) => ({
-      id: item.id, label: item.name, detail: item.type === 'local' ? '本机' : item.host || 'SSH',
-    }))}><Button variant="ghost" size="icon-sm" aria-label="添加 SSH 位置" title="添加 SSH 位置"
+    <ManagementList title="位置" searchable selected={location?.id} choose={choose} items={snapshot.locations.map((item) => {
+      const tunnel = snapshot.mcpTunnels?.tunnels?.[item.id]
+      const conn = connectionStatus?.[item.id]
+      const hostLabel = item.username && item.host ? `${item.username}@${item.host}` : item.host || 'SSH'
+      const stateSuffix = tunnel?.state === 'ready' ? ` · MCP 隧道 :${tunnel.remotePort}`
+        : tunnel?.state === 'connecting' ? ' · 隧道连接中'
+          : tunnel?.state === 'error' ? ' · 隧道失败'
+            : conn === 'ready' ? ' · SSH 已连接' : ''
+      return {
+        id: item.id,
+        label: item.name,
+        detail: item.type === 'local' ? '本机 · 内置' : hostLabel + stateSuffix,
+      }
+    })}><Button variant="ghost" size="icon-sm" aria-label="添加 SSH 位置" title="添加 SSH 位置"
       onClick={() => choose('')}><Plus /></Button></ManagementList>
     <LocationEditor key={editorVersion} location={location}
+      localMcp={snapshot.mcpTunnels?.localMcp}
       tunnel={location ? snapshot.mcpTunnels?.tunnels[location.id] : undefined} select={choose} saved={acceptSaved} />
   </>
 }
 
-function LocationEditor({ location, tunnel, select, saved }: { location?: Location; tunnel?: TunnelStatus; select: (id?: string) => void; saved: (id: string) => void }) {
+type LocalMcpStatus = NonNullable<WorkspaceSnapshot['mcpTunnels']>['localMcp'] & { localPort?: number }
+
+function LocationEditor({ location, localMcp, tunnel, select, saved }: {
+  location?: Location; localMcp?: LocalMcpStatus; tunnel?: TunnelStatus; select: (id?: string) => void; saved: (id: string) => void
+}) {
   const action = useManagementAction()
   const [os, setOs] = useState(location?.os || 'linux')
   const [control, setControl] = useState(location?.control || 'ssh')
@@ -90,8 +107,12 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
       await desk![command](location!.id)
       action.setNotice(message)
     }, '操作失败，请检查隧道状态。')
-  const status = tunnel?.state === 'ready' ? `已连接 · 127.0.0.1:${tunnel.remotePort}` :
+  const localPort = localMcp?.localPort ?? localMcp?.port ?? 8111
+  const localMcpLabel = localMcp?.state === 'ready' ? `就绪（127.0.0.1:${localPort}）`
+    : localMcp?.state === 'starting' ? '启动中…' : '未启动'
+  const status = tunnel?.state === 'ready' ? `已打通（服务器 127.0.0.1:${tunnel.remotePort}）` :
     tunnel?.state === 'connecting' ? '正在连接…' : tunnel?.state === 'error' ? '连接失败' : '未连接'
+  const syncLabel = tunnel?.syncedRemoteEnv && tunnel?.remoteEnvPath ? ` · 已同步 ${tunnel.remoteEnvPath}` : ''
 
   return <main className="management-main"><form ref={formRef} className="management-editor" onSubmit={submit}>
     <header><h2>{local ? '本机位置' : location ? '编辑 SSH 位置' : '添加 SSH 位置'}</h2>
@@ -126,9 +147,11 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
           <option value="direct">直连</option><option value="custom">自定义 HTTP / HTTPS 代理</option>
         </select></label>
         {proxyMode === 'custom' && <label>代理地址<input name="proxyUrl" type="url" required defaultValue={location?.proxy?.url} placeholder="http://127.0.0.1:7890" /></label>}
+        <p className="tool-empty">{local ? '127.0.0.1 指当前电脑。' : '127.0.0.1 指服务器自身。'}支持 HTTP / HTTPS，无账号密码认证。</p>
       </Section>
       {tunnelSupported && <Section title="MCP 反向隧道">
-        <p>隧道状态 · {status}</p>
+        <p role="status">本机 Windows-MCP：{localMcpLabel} · 反向隧道：{status}{syncLabel}</p>
+        {localMcp?.error && <p role="alert">本机 Windows-MCP 异常：{localMcp.error}</p>}
         {tunnel?.error && <p role="alert">隧道连接失败，请检查以下诊断。{tunnel.error}</p>}
         <label>服务器反向隧道端口<input name="remotePort" type="number" min={1024} max={65535} required disabled={managed} defaultValue={location?.mcpTunnel?.remotePort || 18111} /></label>
         <label className="management-check"><input name="tunnelEnabled" type="checkbox" disabled={managed} defaultChecked={managed || location?.mcpTunnel?.enabled} />允许此位置的角色自动使用隧道</label>

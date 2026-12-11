@@ -17,6 +17,10 @@ export interface WorkflowProposal {
   draft: Record<string, unknown>
 }
 
+export interface WorkflowCriterion {
+  id: string; text: string; state: string; implicit?: boolean; reason?: string
+  evidence?: { messageId?: string; summary?: string; artifactPath?: string }[]
+}
 export interface WorkflowRun {
   id: string
   title?: string
@@ -27,7 +31,7 @@ export interface WorkflowRun {
   reason?: string
   phase?: string
   round?: number
-  criteria?: { id: string; text: string; state: string; implicit?: boolean }[]
+  criteria?: WorkflowCriterion[]
   moderatorRoleId?: string
   finishPolicy?: 'requirements' | 'polish'
   maxRounds?: number
@@ -36,10 +40,19 @@ export interface WorkflowRun {
   supersededAt?: number
   publishedAt?: number
   acceptedAt?: number
+  lastTask?: string
+  lastChange?: string
+  pendingEdit?: boolean
+  blocker?: { question?: string }
+  roleSessionMode?: string
+  handoffNote?: string
   cacheUsage?: CacheUsage & { steps: number }
   frames?: { nodeId: string; [key: string]: unknown }[]
-  nodes?: { id: string; title: string }[]
+  nodes?: { id: string; title: string; visits?: number; limit?: number }[]
   nodeIndex?: number
+  reworkCount?: number
+  reworkLimit?: number
+  attempts?: { id?: string; roleId?: string; roleName?: string; nodeId?: string; status?: string; via?: string; priority?: string; selectionReason?: string }[]
   groupDelivery?: 'summary' | 'expanded'
 }
 
@@ -50,6 +63,9 @@ export interface GoalInput {
   finishPolicy: 'requirements' | 'polish'
   maxRounds: number
   independentVerify: boolean
+  roleSessionMode?: string
+  handoffNote?: string
+  parentRunId?: string
 }
 
 export interface WorkflowTimeline {
@@ -71,11 +87,14 @@ export interface WorkflowDesk {
   'workflow-group-finish'(chatId: string, id: string): Promise<void>
   'workflow-group-confirm-stop'(chatId: string, id: string): Promise<void>
   'workflow-group-records'(chatId: string, id: string, options: { timeline: true; before?: string }): Promise<WorkflowTimeline>
-  'workflow-group-records'(chatId: string, id: string, options: { messageId: string }): Promise<{ message: Message; terminal: string; inputs: { brief?: string }[] }>
+  'workflow-group-records'(chatId: string, id: string, options: { messageId: string }): Promise<{ message: Message; terminal: string; activities?: { status: string; title: string }[]; inputs: Record<string, unknown>[] }>
   'workflow-group-records'(chatId: string, id: string, options: { backgroundId: string; offset?: number }): Promise<{
     records: { id: string; kind: string; roleName?: string; preview: string }[]; title?: string; nextOffset: number | null }>
   'workflow-group-records'(chatId: string, id: string, options: { backgroundId: string; messageId: string }): Promise<{ message: Message }>
-  'workflow-resume'(chatId: string, mode: 'retry', guidance: string): Promise<void>
+  'workflow-group-session-reset'(chatId: string, runId: string, messageId: string, expectedSessionId: string): Promise<unknown>
+  'workflow-plan'(input: { projectId: string; goal: string; plannerId: string; requestId: string; mode?: 'goal-brief' | 'structured'; chatId?: string; parentRunId?: string }): Promise<{ draft?: Record<string, unknown>; criteria?: string[]; title?: string; handoffNote?: string }>
+  'workflow-plan-cancel'(projectId: string, requestId: string): Promise<void>
+  'workflow-resume'(chatId: string, mode: 'retry' | 'review', guidance: string): Promise<void>
   'workflow-stop-after-node'(chatId: string): Promise<void>
   'schedule-workflow'(chatId: string, id: string, goal: string, at: number, note: string): Promise<unknown>
 }

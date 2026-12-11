@@ -13,8 +13,13 @@ const dutyExamples = [
   ['资料整理', '收集并核对资料，整理结论和出处。'],
 ]
 const defaultEfforts = ['low', 'medium', 'high', 'xhigh']
-const labels: Record<string, string> = { none: '关闭推理', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', 'extra-high': '很高', max: '最高',
+const labels: Record<string, string> = { none: '关闭推理', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', 'extra-high': '很高', max: '最高', ultra: '超高',
   '5m': '5 分钟', '1h': '1 小时', default: '使用平台默认', extended: '延长保鲜', 'model-default': '跟随模型默认' }
+const contextBasisLabels: Record<string, string> = {
+  threshold: 'CLI 压缩阈值',
+  configured_window: '设定的 Claude 压缩窗口（参考）',
+  reported_window: 'Agent 上报的上下文窗口',
+}
 
 export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
   chat: Chat; project: Project; role: RoleSettings; close: () => void; openOutput: () => void
@@ -38,6 +43,11 @@ export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
   const dutyInput = useRef<HTMLTextAreaElement>(null)
   const modelPicker = useRef<ReturnType<typeof createModelPicker> | null>(null)
   const binding = chat.nativeSessions?.[role.id]
+  const meter = chat.contextMeters?.[role.id]
+  const lastTokens = binding?.lastContextTokens
+  const tokenText = typeof lastTokens === 'number' && Number.isSafeInteger(lastTokens) && lastTokens >= 0
+    ? (lastTokens >= 1000000 ? (Math.round(lastTokens / 100000) / 10) + 'M' : lastTokens >= 1000 ? Math.round(lastTokens / 1000) + 'k' : String(lastTokens))
+    : ''
   const slack = role.engine === 'slack-chat'
   const gemini = role.engine === 'gemini-web'
   const cursor = role.engine === 'cursor'
@@ -110,7 +120,11 @@ export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
         {(cursor || roleRules.supportsEffort(role.engine || '')) && <label>推理强度
           {cursor ? <select ref={effortSelect} /> :
             <select value={effort} onChange={event => setEffort(event.target.value)}>
-              <option value="">跟随角色</option>{options.map(value => <option key={value} value={value}>{labels[value] || value}</option>)}
+              <option value="">跟随角色</option>{options.map(value => {
+                const unsupported = Boolean(offering?.efforts && value !== 'model-default' && !offering.efforts.includes(value))
+                const text = labels[value] || value
+                return <option key={value} value={value}>{unsupported ? text + '（此模型不支持）' : text}</option>
+              })}
             </select>}
         </label>}
         <p className="tool-empty">角色默认：{defaultModel || '未设置模型'}{!cursor && ' · ' + (labels[role.effort || ''] || role.effort || '未指定强度')}。</p>
@@ -169,6 +183,10 @@ export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
           <p className="tool-empty">{!binding?.id || binding.id === clearedId ? '尚未建立原生会话' :
             '会话 ID：' + binding.id + (binding.status === 'uncertain' ? ' · 上一轮状态未确认' : '') +
               (binding.disableRequestCompression ? ' · 已为此会话关闭请求压缩（兼容恢复）' : '')}</p>
+          {meter && binding?.id && binding.id !== clearedId && <p className="tool-empty">
+            {[tokenText ? '当前上下文：约 ' + tokenText : '当前上下文',
+              `${contextBasisLabels[meter.basis] || '上下文基准'}：${meter.percent}%（基准 ${meter.limit.toLocaleString('zh-CN')} tokens）`].join(' · ')}
+          </p>}
           <p className="tool-empty">重建不是原生压缩。聊天记录保留，旧会话里的工具输出不会自动带入。</p>
           <Button type="button" size="sm" variant="outline" disabled={!binding?.id || binding.id === clearedId}
             onClick={() => void action.run(async () => {

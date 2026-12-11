@@ -26,16 +26,21 @@ export interface ChatRoleSettings {
   model: string; effort: string; codexSpeed?: string; promptCacheTtl?: string
   nativeCompactTokens?: number | ''; persona?: string; examples?: string; roleDuty?: string | null
 }
+export interface DiscussionResult {
+  state?: string; rounds?: number; maxRounds?: number; reason?: string
+}
 export interface Chat {
   id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number; defaultReplyRoleIds?: string[]
   draft?: string; draftAttachments?: Attachment[]; lastMessage?: { text?: string }; unread?: boolean
   workflow?: WorkflowRun; workflowDefinitions?: WorkflowDefinition[]; workflowRuns?: WorkflowRun[]; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
-  inputQueue?: { id: string; state?: string; value: { text?: string } }[]
+  lastDiscussion?: DiscussionResult; queueReason?: string; queueError?: string
+  inputQueue?: { id: string; state?: string; value: { text?: string; roleIds?: string[]; files?: Attachment[]; roleSettings?: Record<string, { model?: string }> } }[]
+  scheduledTasks?: { id: string; kind: 'message' | 'workflow' | 'standalone'; at: number; title?: string; files?: string[]; error?: string }[]
   contextMeters?: Record<string, { percent: number; fill: number; limit: number; basis: string }>
   roleSettings?: Record<string, Partial<ChatRoleSettings>>
   rolePersonas?: Record<string, { persona?: string; examples?: string }>
   roleDuties?: Record<string, string>
-  nativeSessions?: Record<string, { id?: string; status?: string; disableRequestCompression?: boolean }>
+  nativeSessions?: Record<string, { id?: string; status?: string; disableRequestCompression?: boolean; lastContextTokens?: number }>
   geminiWebChats?: Record<string, string>
   moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy
 }
@@ -49,14 +54,18 @@ export interface HandoffProposal {
 }
 export interface Message extends MessageCache {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
-  roleId?: string; roleName?: string; model?: string; note?: string; activityCount?: number
-  workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; attachments?: Attachment[]; imagePaths?: string[]
-  locationId?: string; thinking?: string; geminiWeb?: boolean;
+  roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activityCount?: number
+  workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]
+  locationId?: string; thinking?: string; geminiWeb?: boolean; phase?: string; timedOut?: boolean
   workflowRunId?: string; workflowResult?: boolean; workflowTitle?: string; nativeTerminalId?: string
   workflowPath?: { title: string; round?: number }[]
   moderatorTask?: string; moderatorFallback?: boolean
   moderatorResult?: { kind?: string; decision?: string; roleName?: string; roleId?: string; summary?: string; reason?: string; messageCount?: number }
   moderatorDiagnostic?: { triggerBytes?: number; thresholdBytes?: number; sourceMessages?: number; retainedMessages?: number }
+  contextTransfer?: { mode?: string; totalMessages?: number; retainedMessages?: number; summary?: string }
+  recovery?: { status?: string; attempt?: number; maxAttempts?: number; reason?: string }
+  cliShutdown?: { status?: string; reason?: string }
+  branchContext?: { sourceChatName?: string; summary?: string }
   command?: string; skillName?: string; callerRoleId?: string; request?: string; files?: Attachment[]; handoff?: HandoffProposal
   nativeSession?: { mode?: string; id?: string }
 }
@@ -79,7 +88,7 @@ export interface QuotaReport { roleId: string; title: string; description: strin
 export interface QuotaSession { kind: 'quota'; id: string; roleId: string; title: string }
 export interface UsageEntry {
   id: string; roleIds: string[]; refreshable: boolean; guide?: string; nativeConsole?: boolean; engine?: string; provider?: string; loading?: boolean; cached?: boolean; updatedAt?: number
-  state?: string; reason?: string; locationId?: string
+  state?: string; reason?: string; locationId?: string; title?: string; subtitle?: string; shared?: boolean; billing?: string
   windows: { label: string; usedPercent: number | null; remainingCount?: number; resetsAt?: number }[]
   balances: { remaining: number | string; currency: string }[]
 }
@@ -98,28 +107,29 @@ export interface WorkspaceSnapshot {
   locations: Location[]
   skills: Skill[]
   skillSources?: SkillSource[]
-  mcpTunnels?: { tunnels: Record<string, TunnelStatus> }
-  cliUpdates?: { rows: CliRow[]; autoCheck?: boolean; reminders?: boolean; batch?: string; canCheckAll: boolean; count: number }
+  mcpTunnels?: { localMcp?: { state?: string; port?: number; error?: string }; tunnels: Record<string, TunnelStatus> }
+  cliUpdates?: { rows: CliRow[]; autoCheck?: boolean; reminders?: boolean; batch?: string; batchResult?: string; canCheckAll: boolean; count: number; localCount?: number }
   phoneBridge?: PhoneState | null
-  running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean }>
+  running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string }>
   inputBusy: Record<string, boolean>
-  forceStops: Record<string, { id: string; unconfirmed?: boolean }>
+  forceStops: Record<string, { id: string; unconfirmed?: boolean; stopping?: boolean; terminal?: boolean }>
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }
   interfaceMode?: { mode: 'legacy' | 'v2'; v2Available: boolean }
   appPackaged?: boolean
   sourceAppUpdate?: AppUpdate & { build: 'git' | 'zip' }
   cliLocationScan?: Record<string, { status: string; rows?: LocatedCli[] }>
-  claudeUpdate?: { locationId?: string }
+  claudeUpdate?: { locationId?: string; state?: string; installed?: string; latest?: string; available?: boolean; reason?: string; phase?: string; error?: string; canRollback?: boolean; checkedAt?: number }
   appVersion: string
 }
 interface Desk extends ManagementDesk, WorkflowDesk {
   platform?: 'darwin' | 'win32' | 'linux'
   isMobileWeb?: boolean
   snapshot(): Promise<WorkspaceSnapshot>
-  settings(input: { keepAwake: boolean; maxJobs: number }): Promise<void>
+  settings(input: { keepAwake: boolean; maxJobs: number; theme?: ThemePreference; aiInvites?: InvitePolicy }): Promise<void>
   'theme-set'(theme: ThemePreference): Promise<void>
   'ui-switch'(mode: 'legacy' | 'v2'): Promise<boolean>
   'cli-location-scan'(id: string): Promise<WorkspaceSnapshot>
+  'claude-cli'(action: 'check' | 'update' | 'rollback'): Promise<unknown>
   'app-update-check'(): Promise<AppUpdate>
   'app-update-release-page'(): Promise<void>
   'app-update-ready'?(): Promise<unknown>
@@ -128,13 +138,16 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'app-update-install'(): Promise<boolean>
   'app-update-status'(): Promise<{ result?: string; version?: string }>
   'reply-sound-preference'(enabled: boolean): Promise<void>
+  'quota-action'(id: string, action: string): Promise<void>
+  'quota-screen'(id: string, text: string): Promise<void>
+  'quota-resize'(id: string, cols: number, rows: number): Promise<void>
   'quota-stop'(id: string): Promise<void>
   'project-select'(id: string): Promise<number>
   'project-save'(project: Project): Promise<Project>
   'project-move'(id: string, offset: -1 | 1): Promise<void>
   'project-delete'(id: string): Promise<boolean>
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
-  'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[] }>
+  'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; roleMap?: Record<string, string>; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[]; importedChats?: number; importedMessages?: number }>
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<void>
   'chat-branch'(id: string, name: string): Promise<{ id: string; projectId: string }>
   'attachment-restore'(id: string, messageId: string): Promise<{ text: string; attachments: Attachment[] }>
@@ -172,6 +185,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'message-image-original'(chatId: string, id: string, reference: string): Promise<{ dataUrl?: string; unavailable?: string }>
   'message-image-copy'(chatId: string, id: string, reference: string): Promise<boolean>
   'chat-flow'(chatId: string, relay: boolean): Promise<Chat>
+  'chat-discussion'(chatId: string, input: { maxRounds: number; autoStop: boolean }): Promise<Chat>
   'chat-order'(chatId: string, ids: string[]): Promise<Chat>
   'chat-role-settings'(chatId: string, roleId: string, input: ChatRoleSettings): Promise<Chat>
   'chat-session-reset'(chatId: string, roleId: string, expectedId?: string): Promise<WorkspaceSnapshot>
@@ -179,11 +193,14 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'gemini-web-open-turn'(chatId: string, messageId: string): Promise<void>
   'gemini-web-clipboard-reply'(chatId: string, messageId: string): Promise<string>
   'gemini-web-reply'(chatId: string, messageId: string, reply: string): Promise<void>
-  'voice-dictation'(action: 'start'): Promise<{ ok: boolean }>
+  'voice-dictation'(action: 'info' | 'start' | 'stop' | 'status'): Promise<{ ok?: boolean; supported?: boolean; mode?: string; open?: boolean; triggered?: boolean }>
   'queue-resume'(chatId: string, confirmed?: string): Promise<unknown>
   'queue-pause'(chatId: string): Promise<unknown>
   'queue-now'(chatId: string, id: string): Promise<unknown>
   'queue-remove'(chatId: string, id: string): Promise<unknown>
+  'queue-move'(chatId: string, id: string, direction: number): Promise<void>
+  'queue-restore'(chatId: string, id: string): Promise<{ text: string; attachments: Attachment[] }>
+  'force-stop'(chatId: string, target: string): Promise<void>
   'attachment-thumbnail'(chatId: string, fileId: string): Promise<string | null>
   'attachment-stage'(chatId: string, paths: string[]): Promise<Attachment[]>
   'attachment-remove'(chatId: string, fileId: string): Promise<Attachment[]>
@@ -192,14 +209,18 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   pause(chatId: string): Promise<unknown>
   pick(kind: 'file' | 'files' | 'folder', initialPath?: string): Promise<string[]>
   image(chatId: string): Promise<Attachment[]>
-  open(value: string, projectId: string, context: { chatId: string; messageId: string }): Promise<unknown>
+  open(value: string, projectId: string, context?: { chatId?: string; messageId?: string; inspect?: boolean }): Promise<{ candidates?: { path: string; directory?: boolean }[]; mobileOpenUrl?: string } | void>
   copy(text: string): Promise<void>
   send(input: { chatId: string; text: string; attachmentIds: string[]; rounds: number; autoStop: boolean;
-    mode: 'queue' | 'interrupt'; resolveMentions?: true; summary?: boolean; roleIds?: string[] }): Promise<{ accepted?: boolean }>
+    mode: 'queue' | 'interrupt' | 'steer'; resolveMentions?: true; summary?: boolean; roleIds?: string[] }): Promise<{ accepted?: boolean }>
+  onFiles?(callback: (paths: string[]) => void, drag?: (dragging: boolean) => void): void
   on(name: 'state', callback: (snapshot: WorkspaceSnapshot) => void): () => void
   on(name: 'ui-full-screen', callback: (fullScreen: boolean) => void): () => void
   on(name: 'terminal' | 'agent-terminal', callback: (event: TerminalEvent) => void): () => void
   on(name: 'message', callback: (event: MessageEvent) => void): () => void
+  on(name: 'quota', callback: (event: unknown) => void): () => void
+  on(name: 'voice-dictation', callback: (state: { open?: boolean }) => void): () => void
+  on(name: 'phone-key-state', callback: (state: { expiring?: boolean; expiresAt?: number; daysLeft?: number; name?: string } | null) => void): () => void
 }
 export function actionError(error: unknown, fallback: string) {
   const detail = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : ''

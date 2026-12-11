@@ -69,13 +69,17 @@ function App() {
   const [page, setPage] = useState<Page>('projects')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [login, setLogin] = useState<LoginResult>()
+  const [mobilePhoneKey, setMobilePhoneKey] = useState<{ expiring?: boolean; expiresAt?: number } | null>(null)
   const showingChat = page === 'projects'
   const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
+  const cliUpdateAvailable = !desk?.isMobileWeb && snapshot?.cliUpdates?.reminders !== false && (snapshot?.cliUpdates?.count || 0) > 0
+  const settingsHasUpdate = sourceUpdateAvailable || cliUpdateAvailable
   const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'skill-handoff' | 'usage'>()
   const [messageJump, setMessageJump] = useState<MessageJump>()
   const [chatRoleId, setChatRoleId] = useState('')
   const [activityRequest, setActivityRequest] = useState<{ chatId: string; roleId: string; messageId?: string; sequence: number }>()
   const [restoreRequest, setRestoreRequest] = useState<{ chatId: string; messageId: string; sequence: number }>()
+  const [quoteRequest, setQuoteRequest] = useState<{ chatId: string; path: string; messageId?: string; sequence: number }>()
   const [handoffMessage, setHandoffMessage] = useState<Message>()
   const [runView, setRunView] = useState<{ chatId: string; id: string }>()
   const [trialRole, setTrialRole] = useState<string>()
@@ -105,9 +109,8 @@ function App() {
     (!needle || messageSearch.ids.has(chat.id) ||
       [chat.name, chat.lastMessage?.text || '', ...chat.roleIds.map(id => snapshot?.roles.find(role => role.id === id)?.name || '')]
         .some(value => value.toLowerCase().includes(needle))))
-  const chat = chats.find((item) => item.id === selectedChat) || filtered[0]
-  const canOpenWorkflow = Boolean(chat && !chat.disbandedAt &&
-    (chat.workflow || chat.roleIds.length > 1 || chat.workflowDefinitions?.length || chat.workflowRuns?.length))
+  const chat = chats.find((item) => item.id === selectedChat) || filtered[0] || chats[0]
+  const canOpenWorkflow = Boolean(chat && !chat.disbandedAt)
   const currentWorkflowRequest = workflowRequest?.chatId === chat?.id ? workflowRequest : undefined
   const openWorkflowProposal = (proposal: Message) => {
     if (!chat || chat.disbandedAt) return
@@ -138,10 +141,30 @@ function App() {
     }
   }
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
-  const chatRole = participants.find(role => role.id === chatRoleId)
+  const chatRole = participants.find(role => role.id === chatRoleId) || snapshot?.roles.find(role => role.id === chatRoleId)
   const currentActivityRequest = activityRequest?.chatId === chat?.id ? activityRequest : undefined
 
   useEffect(connectWorkspace, [])
+  useEffect(() => {
+    if (!desk?.isMobileWeb) return
+    return desk.on('phone-key-state', value => setMobilePhoneKey(value))
+  }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!showingChat || !chat || dialog || document.querySelector('dialog[open]')) return
+      if (event.key === 'Escape' && currentRun && !event.defaultPrevented) {
+        event.preventDefault()
+        setRunView(undefined)
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setDialog('message-search')
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [showingChat, chat?.id, dialog, Boolean(currentRun)])
   // The portable updater accepts a new version only after its renderer has loaded the workspace.
   useEffect(() => {
     if (connection === 'ready' && !desk?.isMobileWeb) void desk?.['app-update-ready']?.().catch(() => {})
@@ -189,6 +212,9 @@ function App() {
 
   async function startTrial(id: string) {
     if (!project) throw new Error('请先创建项目。')
+    if (desk && !project.roleIds.includes(id)) {
+      await desk['project-save']({ ...project, roleIds: [...project.roleIds, id] })
+    }
     setTrialRole(id)
     setPage('projects')
     setDialog('new')
@@ -206,11 +232,30 @@ function App() {
 
   const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'chat-role-settings': '本对话角色设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
 
+  const runningByProject = new Map<string, number>()
+  const totalRunning = Object.keys(snapshot?.running || {}).length
+  for (const chatId of Object.keys(snapshot?.running || {})) {
+    const item = snapshot?.chats.find(candidate => candidate.id === chatId)
+    if (item) runningByProject.set(item.projectId, (runningByProject.get(item.projectId) || 0) + 1)
+  }
+  const expiringDevices = snapshot?.phoneBridge?.devices?.filter(device => device.expiring) || []
+  const phoneExpiryFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+  const phoneExpiryMessage = desk?.isMobileWeb && mobilePhoneKey?.expiring && mobilePhoneKey.expiresAt
+    ? `连接密钥将于 ${phoneExpiryFormat.format(mobilePhoneKey.expiresAt)} 到期，请在电脑端续期。`
+    : !desk?.isMobileWeb && expiringDevices.length === 1
+      ? `「${expiringDevices[0].name}」的连接授权将于 ${phoneExpiryFormat.format(expiringDevices[0].expiresAt)} 到期。`
+      : !desk?.isMobileWeb && expiringDevices.length > 1
+        ? `${expiringDevices.length} 个手机连接授权即将到期。`
+        : ''
+
   const projectPicker = <div className="project-picker">
     <div className="project-select-wrap" data-unread={!!projectUnreadLabel}>
       <select aria-label="切换项目" title={projectUnreadLabel} value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
         {!projects.length && <option value="">没有项目</option>}
-        {projects.map(({ id, name }) => <option key={id} value={id}>{id !== project?.id && unreadProjectIds.has(id) ? '● ' : ''}{name}</option>)}
+        {projects.map(({ id, name }) => {
+          const activeCount = runningByProject.get(id) || 0
+          return <option key={id} value={id}>{id !== project?.id && unreadProjectIds.has(id) ? '● ' : ''}{name}{activeCount > 0 ? ` (${activeCount})` : ''}</option>
+        })}
       </select>
       {projectUnreadLabel && <span className="project-unread-dot" role="img" aria-label={projectUnreadLabel} />}
     </div>
@@ -252,11 +297,11 @@ function App() {
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
-        aria-label={id === 'settings' && sourceUpdateAvailable ? label + '，有应用更新' : undefined}
+        aria-label={id === 'settings' && settingsHasUpdate ? label + (sourceUpdateAvailable ? '，有应用更新' : '，有可用更新') : undefined}
         aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
         onClick={() => { if (id === 'settings') setSettingsSection('general'); setPage(id); setLogin(undefined); setShowChats(id === 'projects') }}>
         <Icon aria-hidden="true" /><span>{label}</span>
-        {id === 'settings' && sourceUpdateAvailable && <i className="source-update-dot" aria-hidden="true" />}
+        {id === 'settings' && settingsHasUpdate && <i className="source-update-dot" aria-hidden="true" />}
       </Button>)}
       {desk?.isMobileWeb ? <MobileLandscapeButton /> : <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
         aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}
@@ -280,24 +325,32 @@ function App() {
       <div className="drawer-project-picker">{projectPicker}</div>
       <ProjectOrderControls {...projectOrder} />
       <label className="chat-filter"><Search size={15} aria-hidden="true" />
-        <input type="search" aria-label="筛选会话" placeholder="搜索会话、角色或消息" value={query} onChange={(event) => { setQuery(event.target.value); setChat('') }} /></label>
+        <input type="search" aria-label="筛选会话" placeholder="搜索会话、角色或消息" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="filters" role="group" aria-label="会话类型">
-        {filters.map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); setChat('') }}>{label}</button>)}
+        {filters.map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}
       </div>
       {connection === 'connecting' && <p role="status">正在读取项目…</p>}
       {connection === 'unavailable' && <p role="status">未连接到工作台</p>}
       {needle && messageSearch.pending && <p className="empty-list" role="status">正在搜索项目消息…</p>}
       {needle && messageSearch.error && <p className="empty-list" role="alert">{messageSearch.error}</p>}
       {snapshot && !messageSearch.pending && !filtered.length && <p className="empty-list">{query ? '没有匹配的会话' : '暂无会话'}</p>}
-      <ul className="chat-list">{filtered.map((item) => <li key={item.id}>
+      <ul className="chat-list">{filtered.map((item) => {
+        const activeRun = snapshot?.running[item.id]
+        return <li key={item.id}>
         <button type="button" aria-current={chat?.id === item.id ? 'true' : undefined} onClick={() => { setChat(item.id); setShowChats(false) }}>
           {item.roleIds.length > 1 ? <Users size={17} /> : <MessageCircle size={17} />}
           <span><strong>{item.name}{item.unread && <i className="unread-dot" aria-label="未读" />}</strong>
-          <small>{item.lastMessage?.text || (item.workflow ? '工作流' : `${item.roleIds.length} 位角色`)}</small></span>
-        </button></li>)}</ul>
+          <small>{activeRun ? '运行中…' : item.disbandedAt ? '已解散 · 只读' : item.lastMessage?.text || (item.workflow ? '工作流' : `${item.roleIds.length} 位角色`)}</small></span>
+        </button></li>
+      })}</ul>
+      {totalRunning > 0 && <div className="sidebar-running-bar" role="status">{totalRunning} 个讨论运行中</div>}
       {snapshot && <footer>版本 {snapshot.appVersion}</footer>}
     </aside>
     <main className="chat-main">
+      {phoneExpiryMessage && <div className="phone-expiry-banner" role="status">
+        <span>{phoneExpiryMessage}</span>
+        {!desk?.isMobileWeb && <Button size="sm" variant="outline" onClick={() => { setSettingsSection('phone'); setPage('settings') }}>管理授权</Button>}
+      </div>}
       {mobileReading.reading && <header className="mobile-reading-bar">
         <span>{currentRun ? currentRun.title || '运行记录' : chat?.name}</span>
         <Button ref={mobileReading.closeReading} variant="ghost" size="sm" onClick={() => mobileReading.toggleReading(false)}>退出阅读</Button>
@@ -309,14 +362,23 @@ function App() {
           onWorkflowRun={id => setRunView({ chatId: chat.id, id })} onTaskOutput={openTaskOutput}
           onRestore={message => setRestoreRequest(current => ({ chatId: chat.id, messageId: message.id, sequence: (current?.sequence || 0) + 1 }))}
           onHandoff={message => { setHandoffMessage(message); setDialog('skill-handoff') }}
+          onQuotePath={(filePath, messageId) => setQuoteRequest(current => ({ chatId: chat.id, path: filePath, messageId, sequence: (current?.sequence || 0) + 1 }))}
+          onOpenRoleSettings={roleId => { setChatRoleId(roleId); setDialog('chat-role-settings') }}
+          onLoginRole={roleId => {
+            void desk?.['role-login'](roleId).then(result => {
+              if (result?.terminalId) void openLogin(result)
+            }).catch(reason => setError(actionError(reason, '无法启动角色登录。')))
+          }}
           jump={messageJump?.chatId === chat.id ? messageJump : undefined} />}
         {!currentRun && <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut}
-          changeShortcut={changeSendShortcut} restoreRequest={restoreRequest?.chatId === chat.id ? restoreRequest : undefined} />}</> :
+          changeShortcut={changeSendShortcut} restoreRequest={restoreRequest?.chatId === chat.id ? restoreRequest : undefined}
+          quoteRequest={quoteRequest?.chatId === chat.id ? quoteRequest : undefined} />}</> :
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
           {project && <Button size="sm" variant="secondary" onClick={openNewChat}>新建对话</Button>}</div>}
     </main>
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
-      roles={snapshot?.roles || []} loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
+      roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
+      loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
       startCollapsed={startWithChat} workflow={workflow} workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}
@@ -330,7 +392,7 @@ function App() {
         <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
           aria-label="关闭弹窗" title="关闭" onClick={closeWorkspaceDialog}><X aria-hidden="true" /></Button>
       </div>
-      {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}
+      {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} roles={snapshot?.roles || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}
       {(dialog === 'project-settings' || dialog === 'new-project') && snapshot && (project || dialog === 'new-project') && <ProjectSettings
         key={dialog === 'new-project' ? 'new-project' : project?.id} project={dialog === 'new-project' ? undefined : project}
         roles={snapshot.roles} locations={snapshot.locations} settings={snapshot.settings}
@@ -342,7 +404,7 @@ function App() {
         initialText={handoffMessage.request || ''} preferredTarget={handoffMessage.handoff.targetChatId}
         preferredRecipients={handoffMessage.handoff.recipientIds} back={closeWorkspaceDialog}
         open={async result => { closeWorkspaceDialog(); await openChatSelection(result) }} />}
-      {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} focusRole={usageFocus} close={closeWorkspaceDialog} />}
+      {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} focusRole={usageFocus} chatRoleIds={chat?.roleIds} close={closeWorkspaceDialog} />}
       {dialog === 'chat-role-settings' && chat && project && chatRole && <ChatRoleEditor key={chat.id + ':' + chatRole.id}
         chat={chat} project={project} role={chatRole} close={closeWorkspaceDialog} openOutput={() => {
           closeWorkspaceDialog()

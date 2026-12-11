@@ -26,18 +26,37 @@ export function Feedback({ error, notice, busy }: { error: string; notice: strin
     {notice && <p role="status">{notice}</p>}</>
 }
 
-export function ManagementList({ title, items, selected, choose, children }: {
-  title: string; items: { id: string; label: string; detail?: string; portrait?: ReactNode }[]
-  selected?: string; choose: (id: string) => void; children?: ReactNode
+export interface ManagementListItem {
+  id: string
+  label: string
+  detail?: string
+  portrait?: ReactNode
+  badge?: boolean
+  searchText?: string
+}
+
+export function ManagementList({ title, items, selected, choose, searchable, children }: {
+  title: string; items: ManagementListItem[]
+  selected?: string; choose: (id: string) => void; searchable?: boolean; children?: ReactNode
 }) {
+  const [query, setQuery] = useState('')
+  const showSearch = searchable ?? false
+  const needle = showSearch ? query.trim().toLocaleLowerCase() : ''
+  const visible = needle ? items.filter((item) =>
+    [item.label, item.detail, item.searchText].filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)) : items
   return <aside className="management-list" aria-label={title}>
     <header><h2>{title}</h2>{children}</header>
-    <ul>{items.map(({ id, label, detail, portrait }) => <li key={id}>
-      <Button variant="ghost" aria-current={selected === id ? 'true' : undefined} onClick={() => choose(id)}>
-        {portrait}<span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+    {showSearch && <div className="management-list-search">
+      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+        placeholder={'搜索' + title + '…'} aria-label={'搜索' + title} />
+    </div>}
+    <ul>{visible.map(({ id, label, detail, portrait, badge }) => <li key={id}>
+      <Button variant="ghost" aria-current={selected === id ? 'true' : undefined}
+        aria-label={badge ? label + '，有可用更新' : undefined} onClick={() => choose(id)}>
+        {portrait}<span><strong>{label}{badge && <i className="management-list-badge" aria-hidden="true" />}</strong>{detail && <small>{detail}</small>}</span>
       </Button>
     </li>)}</ul>
-    {!items.length && <p>暂无记录</p>}
+    {!visible.length && <p>{needle ? '没有匹配项' : '暂无记录'}</p>}
   </aside>
 }
 

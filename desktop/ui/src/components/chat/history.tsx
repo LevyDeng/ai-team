@@ -2,10 +2,206 @@ import type { MessageJump } from './message-search'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import stripAnsi from 'strip-ansi'
 import { Activity, Check, CircleAlert, Copy, Image, LoaderCircle } from 'lucide-react'
-import { actionError, desk, type Chat, type Message, type Role } from '@/api/desk'
+import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
+
+type RuntimeMessage = Message & {
+  permission?: string
+  stopConfirmed?: boolean
+  protocolTimeout?: { method?: string; timeoutMs?: number }
+  workflowAttemptId?: string
+  truncated?: boolean
+  contextTransfer?: Message['contextTransfer'] & { messageCount?: number }
+  nativeSession?: Message['nativeSession'] & { reason?: string }
+  recovery?: Message['recovery'] & { state?: string; maxRetries?: number; transport?: string }
+  cliShutdown?: Message['cliShutdown'] & { graceMs?: number; exitCode?: number; exitSignal?: string }
+}
+
+type RuntimeAttachment = Attachment & {
+  kind?: string
+  sizeBytes?: number
+  width?: number
+  height?: number
+}
+
+const uiErrorMessages = new Map<string, string>([
+  ['App closed before completion. The partial response is preserved.', '应用在任务完成前退出，已收到的回复仍保留。'],
+  ['ai-team is closing.', 'AI 小队正在退出。'],
+  ['The local executor stopped reporting. Check the partial output before retrying.', '本机后台执行器已停止报告状态。请先检查已有输出，再决定是否重试。'],
+  ['The remote agent did not confirm that it stopped. Check the remote job before resuming.', '远端任务尚未确认停止。请检查远端任务后再继续。'],
+  ['The CLI disconnected without a completion event. The partial reply is preserved.', 'CLI 已断开，未收到完成信号。已收到的回复仍保留。'],
+  ['CLI submission was not confirmed. Restore this message to retry.', '连接结束前尚未确认 CLI 收到消息。文字和附件已保留，可点击“恢复输入”重试。'],
+])
+
+function localizeNoteText(raw: string): string {
+  const message = raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+  const upstream = /\b(Gemini|DeepSeek|Kimi \/ Moonshot|OpenAI) returned HTTP (\d{3})\./.exec(message)
+  if (upstream) {
+    const [, provider, status] = upstream
+    const advice: Record<string, string> = {
+      '400': '请检查模型和请求设置。',
+      '401': '请检查 API Key。',
+      '403': '请检查 API Key 和模型权限。',
+      '404': '请检查模型和 API 地址。',
+      '429': '请检查该 API 项目的额度、速率限制和计费状态。',
+    }
+    return `${provider} 返回 HTTP ${status}。${advice[status] || '请检查服务状态后重试。'}`
+  }
+  if (message.includes('Gemini stream ended before a finish reason')) return 'Gemini 的回复流在收到结束信号前断开。可查看已有输出，确认后重试。'
+  if (message.includes('Upstream sent malformed stream data.')) return '模型服务返回了无法解析的流式数据。请检查服务状态后重试。'
+  if (message.includes('Upstream returned ambiguous tool call fragments.')) return '模型服务返回的工具参数无法归属到具体调用，本批工具调用未发出。'
+  if (message.includes('Upstream returned invalid tool arguments.')) return '模型服务返回了无效的工具参数。该调用未发出，可查看任务输出后重试。'
+  return uiErrorMessages.get(message) || message
+}
+
+function emptyAssistantFallback(message: RuntimeMessage): string {
+  if (message.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE') return '尚未接通 WorkBuddy 桌面账号，本次未收到回复。'
+  if (message.errorCode === 'CODEX_MODEL_REQUIRED') return '请先选择本对话使用的模型。'
+  if (message.errorCode === 'CODEX_DESKTOP_LOGIN_REQUIRED') return '请先在桌面版 Codex 中登录，再重新发送。'
+  if (message.errorCode === 'CODEX_LOGIN_REQUIRED') return '需要登录此角色后才能开始任务。'
+  if (message.status === 'running') return '正在生成…'
+  if (message.status === 'failed' || message.status === 'cancelled' || message.status === 'interrupted') return '没有收到回复内容。'
+  return ''
+}
+
+function resolveMessageNote(message: RuntimeMessage): string {
+  let note = ''
+  if (message.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE') {
+    note = '桌面版已登录不代表独立子进程能获得加密凭据。当前桌面账号兼容接入仍未完成；不会自动改用 API Key 或另一种计费方式。原提问已保留，无需重复输入。'
+  } else if (message.errorCode === 'CODEX_MODEL_REQUIRED') {
+    note = '对话模型留空时会跟随角色默认。两处均未设置，请点击“选择本对话模型”；复用登录不会自动采用桌面版的默认模型，原提问已保留。'
+  } else if (message.errorCode?.startsWith('CODEX_DESKTOP_LOGIN_')) {
+    note = '此角色复用桌面版 Codex 的登录。请在桌面版完成登录后重试；无需在这里重复授权，原提问已保留。'
+  } else if (message.errorCode === 'CODEX_LOGIN_REQUIRED') {
+    note = '此角色尚未登录 Codex。点击“登录此角色”完成授权后，再发送消息。也可在角色设置中选择复用桌面版登录；原提问已保留在聊天记录中。'
+  } else if (message.errorCode === 'CODEX_LOGIN_CHECK_FAILED') {
+    note = '无法确认此角色的 Codex 登录状态。请点击“登录此角色”重新授权；原提问已保留在聊天记录中。'
+  } else if (message.note) {
+    note = localizeNoteText(message.note)
+  }
+
+  if (message.warningCode === 'CLAUDE_PERMISSION_DENIED' ||
+      message.note === 'Some tools require approval. Use the project terminal or classic interface to approve them.') {
+    note = message.permission === 'danger-full-access'
+      ? '本次已使用 Claude 完全权限，仍有工具被拒绝。请检查 Claude 管理策略、工具自身限制或 MCP 服务授权；容器和 Linux 用户权限不会自动提升。'
+      : '本次有工具需要审批。可在角色 → 连接配置 → Agent 运行权限中选择完全权限，保存后重新发送任务。已结束的请求无法在另一个终端补批；原提问和回复已保留。'
+  }
+  if (message.errorCode === 'REMOTE_CHANNEL_CLOSED') {
+    note = message.workflowRunId && message.status === 'failed'
+      ? '远程 SSH 通道中断，未收到退出状态。已保留收到的回复，工作流会尝试后续候选角色。'
+      : '远程 SSH 通道中断，未收到退出状态；这条错误不能用于判断账号被停用。请重新连接后继续，已收到的回复和发送记录保留，任务没有自动重试。'
+  }
+  if (message.status === 'cancelled' && message.stopConfirmed === false) {
+    note = '任务尚未确认停止。请检查任务输出和进程后再继续。'
+  }
+  if (message.errorCode === 'REMOTE_AGENT_KILLED') {
+    note = '远程进程被强制终止，可能涉及资源限制或外部结束操作，需要结合服务器记录判断。已收到的回复保留，任务没有自动重试。' +
+      (message.note ? '\n' + localizeNoteText(message.note) : '')
+  }
+  if (message.errorCode === 'VENDOR_PROTOCOL_TIMEOUT') {
+    const phase = message.protocolTimeout?.method === 'initialize'
+      ? '协议握手'
+      : message.protocolTimeout?.method === 'session/new'
+        ? '创建会话／初始化 MCP'
+        : '会话配置'
+    const seconds = message.protocolTimeout?.timeoutMs
+      ? '（' + Math.ceil(message.protocolTimeout.timeoutMs / 1000) + ' 秒）'
+      : ''
+    note = '原生 CLI 在' + phase + '阶段等待超时' + seconds + '，尚未提交聊天任务。原提问已保留，程序不会自动重试。请检查官方 CLI 登录、角色代理和 MCP 启动情况后再试。'
+  }
+  if (message.contextTransfer?.mode === 'paged') {
+    const count = message.contextTransfer.messageCount ?? message.contextTransfer.totalMessages
+    const suffix = count ? '（' + count + ' 条消息）' : ''
+    note = [note, '历史较长：本次提问完整传入，完整历史通过只读工具按需分段读取' + suffix + '。'].filter(Boolean).join('\n')
+  } else if (message.contextTransfer?.mode === 'moderated') {
+    note = [note, '早期历史使用主持人摘要；最新提问和近期消息保持完整，原文可通过只读历史工具查看。'].filter(Boolean).join('\n')
+  } else if (message.contextTransfer?.summary) {
+    note = [note, '已附带上下文摘要。'].filter(Boolean).join('\n')
+  }
+  if (message.nativeSession?.reason === 'session_missing') {
+    note = [note, '原生会话已不存在；本次在提交任务前从应用保存的历史重新衔接，没有重跑上一轮任务。'].filter(Boolean).join('\n')
+  }
+  if (message.errorCode === 'NATIVE_SESSION_MISSING' || message.errorCode === 'NATIVE_SESSION_MISMATCH') {
+    note = '原生会话已失效或 ID 不匹配。可重建原生会话后手动发送，聊天记录会保留。'
+  }
+  if (message.errorCode === 'CODEX_BAD_REQUEST') {
+    note = 'Codex 模型请求返回 Bad Request，不能仅凭这条信息确定根因。已成功执行的命令和部分回复仍然保留；模型列表刷新超时不等于这些命令执行失败。' +
+      (message.recovery ? '已达到自动续接上限或无法继续恢复，请核对当前进度后再决定是否继续。' : '本次不满足安全续接条件，请先核对当前进度再继续。')
+  }
+  if (message.errorCode === 'CODEX_CAPACITY') {
+    note = 'Codex 明确报告模型容量或路由暂不可用。可稍后重试，或手动选择其他模型；已有结果保留，程序不会自动换模型。'
+  }
+  if (message.warningCode === 'CODEX_SHUTDOWN_WARNING') {
+    const shutdown = message.cliShutdown
+    if (shutdown?.reason === 'cleanup_timeout' && shutdown.graceMs) {
+      note = '回复已完成。CLI 在 ' + Math.ceil(shutdown.graceMs / 1000) + ' 秒收尾等待内未退出，已回收该进程；这不表示回答失败，任务没有重新执行。'
+    } else if (shutdown?.reason === 'nonzero_exit') {
+      note = '回复已完成；随后 CLI 以非零退出码 ' + shutdown.exitCode + ' 结束。回答已保留，任务没有重新执行。'
+    } else if (shutdown?.reason === 'signal_exit') {
+      note = '回复已完成；随后 CLI 收到 ' + shutdown.exitSignal + ' 信号而结束。回答已保留，任务没有重新执行。'
+    } else if (shutdown) {
+      note = '回复已完成；CLI 已结束，但退出状态不足以判断原因。回答已保留，任务没有重新执行。'
+    } else {
+      note = '回复已完成，CLI 已回收，任务没有重新执行。旧记录未区分超时回收与异常退出，不能仅凭此提示判断 CLI 崩溃。'
+    }
+  }
+  if (message.errorCode === 'CLI_SHUTDOWN_STALLED') {
+    note = '模型已发出结束事件，但 CLI 进程未能正常关闭。已有回复保留，程序没有自动重跑任务，请检查本次进程状态。'
+  }
+  if (message.timedOut) {
+    note = '本次步骤已超时停止。' + (message.stopConfirmed === false ? ' 尚未确认相关进程已停止。' : '')
+  }
+  return note
+}
+
+function formatCopyText(message: Message): string {
+  const files = Array.isArray(message.attachments) ? (message.attachments as RuntimeAttachment[]) : []
+  if (!files.length) return message.text || ''
+  const references = files.map((file) => ({
+    name: file.name,
+    path: file.path,
+    ...(file.kind ? { kind: file.kind } : {}),
+    ...(file.sizeBytes !== undefined ? { sizeBytes: file.sizeBytes } : {}),
+    ...(file.width ? { width: file.width, height: file.height } : {}),
+  }))
+  return [
+    message.text || '',
+    'Local file references (paths only; not uploaded). Use available filesystem or location tools to read these files:',
+    JSON.stringify(references),
+  ].filter(Boolean).join('\n\n')
+}
+
+function isSafeLink(href: string): boolean {
+  const trimmed = href.trim()
+  if (!trimmed) return false
+  if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return false
+  if (/^https?:\/\//i.test(trimmed)) return true
+  if (/^file:/i.test(trimmed)) return true
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) return true
+  return !/^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+}
+
+function isWebLink(href: string): boolean {
+  return /^https?:\/\//i.test(href.trim())
+}
+
+function safeUrlTransform(url: string): string {
+  return isSafeLink(url) ? url : ''
+}
+
+function stripWorkflowDirective(message: RuntimeMessage): string {
+  const text = message.text || ''
+  if (!text) return ''
+  if (message.kind === 'assistant' && !message.truncated && message.status === 'complete' &&
+      (message.workflowRunId || message.workflowAttemptId || message.workflowTitle)) {
+    const cleaned = text.replace(/\r?\n[ \t]*WORKFLOW: (?:EXIT \d+|BLOCKED|NEEDS_USER)\s*$/, '').trimEnd()
+    return cleaned || text
+  }
+  return text
+}
 
 function mergeMessages(current: Message[], updates: Message[]) {
   const merged = new Map(current.map((message) => [message.id, message]))
@@ -50,7 +246,10 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
       <div className="activity-heading"><ul>{activity?.map((item, index) => <li key={index}><span>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[item.status] || '工具活动'}</span>{item.title}</li>)}</ul>
       <Button variant="ghost" size="sm" onClick={async () => {
         if (terminal !== undefined) { setTerminal(undefined); return }
-        try { setTerminal(await desk?.['message-details'](chatId, message.id, 'terminal') || '暂无输出') }
+        try {
+          const raw = await desk?.['message-details'](chatId, message.id, 'terminal') || ''
+          setTerminal(stripAnsi(raw) || '暂无输出')
+        }
         catch { setError('无法读取任务输出。') }
       }}>{terminal === undefined ? '查看任务输出' : '收起任务输出'}</Button></div>
       {terminal !== undefined && <pre>{terminal}</pre>}
@@ -58,41 +257,115 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
   </details>
 }
 
-function MessageImages({ chatId, messageId }: { chatId: string; messageId: string }) {
+function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
+  chatId: string; messageId: string; projectId: string; status?: string
+  onQuotePath?: (path: string, messageId?: string) => void
+}) {
   type ReplyImage = { path: string; name: string; thumbnail?: string; sourcePath?: string }
+  const hostRef = useRef<HTMLDivElement>(null)
   const [images, setImages] = useState<ReplyImage[]>()
+  const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<ReplyImage>()
   const [original, setOriginal] = useState<string>()
   const [feedback, setFeedback] = useState('')
   const [imageBusy, setImageBusy] = useState(false)
   const [error, setError] = useState(false)
-  return <div className="message-images">
-    {!images && <Button size="sm" variant="secondary" onClick={async () => {
-      try { setImages(await desk?.['message-images'](chatId, messageId) ?? []); setError(false) }
-      catch { setError(true) }
-    }}><Image aria-hidden="true" />查看图片</Button>}
-    {error && <p role="alert">无法加载图片。</p>}
-    {images?.length === 0 && <p>没有可预览的图片。</p>}
-    {images?.map((file) => file.thumbnail ? <button key={file.path} type="button" onClick={() => { setOriginal(undefined); setFeedback(''); setPreview(file) }}>
+  const [reloadTick, setReloadTick] = useState(0)
+
+  useEffect(() => {
+    if (!desk || status === 'running') return
+    let active = true
+    let requested = false
+    const load = () => {
+      if (requested || !active) return
+      requested = true
+      setLoading(true)
+      setError(false)
+      void desk!['message-images'](chatId, messageId).then((list) => {
+        if (active) { setImages(list ?? []); setError(false) }
+      }).catch(() => {
+        if (active) setError(true)
+      }).finally(() => {
+        if (active) setLoading(false)
+      })
+    }
+    const node = hostRef.current
+    if (typeof IntersectionObserver === 'function' && node) {
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect()
+          load()
+        }
+      }, { rootMargin: '400px' })
+      observer.observe(node)
+      return () => { active = false; observer.disconnect() }
+    }
+    load()
+    return () => { active = false }
+  }, [chatId, messageId, status, reloadTick])
+
+  useEffect(() => {
+    if (!preview || !desk) return
+    let active = true
+    setOriginal(undefined)
+    setImageBusy(true)
+    setFeedback('正在加载原图…')
+    void desk['message-image-original'](chatId, messageId, preview.sourcePath || preview.path).then((result) => {
+      if (!active) return
+      if (result.dataUrl) {
+        setOriginal(result.dataUrl)
+        setFeedback('')
+      } else {
+        const reasons: Record<string, string> = {
+          path: '原图路径已不可用。',
+          size: '原图超过应用内预览限制。',
+          format: '应用无法解码原图。',
+        }
+        setFeedback((reasons[result.unavailable || ''] || '无法读取原图。') + '当前显示已加载的缩略图。')
+      }
+    }).catch(() => {
+      if (active) setFeedback('无法读取原图，已保留缩略图。')
+    }).finally(() => {
+      if (active) setImageBusy(false)
+    })
+    return () => { active = false }
+  }, [chatId, messageId, preview])
+
+  if (status === 'running') return null
+  if (images && images.length === 0 && !error) return null
+
+  return <div ref={hostRef} className="message-images">
+    {error && <div className="tool-controls">
+      <p role="alert">无法加载图片。</p>
+      <Button size="sm" variant="secondary" disabled={loading} onClick={() => setReloadTick((value) => value + 1)}>
+        <Image aria-hidden="true" />重试加载图片
+      </Button>
+    </div>}
+    {images?.map((file) => file.thumbnail ? <button key={file.path} type="button" title={file.name || file.path} onClick={() => setPreview(file)}>
       <img src={file.thumbnail} alt={file.name} loading="lazy" />
-    </button> : <p key={file.path}>{file.name} · 无法预览</p>)}
+    </button> : <Button key={file.path} size="sm" variant="secondary" title={file.path} onClick={() => void desk?.open(file.sourcePath || file.path, projectId, { chatId, messageId })}>
+      <Image aria-hidden="true" />{file.name} · 打开原图
+    </Button>)}
     {preview && <dialog className="image-dialog" aria-label="图片预览" ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setPreview(undefined)}>
       <div className="tool-controls">
-        <Button size="sm" variant="secondary" disabled={imageBusy || !!original} onClick={async () => {
-          setImageBusy(true); setFeedback('')
-          try {
-            const result = await desk!['message-image-original'](chatId, messageId, preview.sourcePath || preview.path)
-            if (result.dataUrl) setOriginal(result.dataUrl)
-            else setFeedback('无法读取原图，已保留缩略图。')
-          } catch { setFeedback('无法读取原图，已保留缩略图。') }
-          finally { setImageBusy(false) }
-        }}>查看原图</Button>
+        <Button size="sm" variant="secondary" onClick={async () => {
+          try { await desk?.open(preview.sourcePath || preview.path, projectId, { chatId, messageId }) }
+          catch { setFeedback('系统无法打开原图，请检查路径和文件关联。') }
+        }}>打开原图</Button>
         {!desk?.isMobileWeb && <Button size="sm" variant="secondary" disabled={imageBusy} onClick={async () => {
           setImageBusy(true); setFeedback('')
           try { await desk!['message-image-copy'](chatId, messageId, preview.sourcePath || preview.path); setFeedback('已复制图片') }
           catch { setFeedback('无法复制原图。') }
           finally { setImageBusy(false) }
         }}>复制图片</Button>}
+        <Button size="sm" variant="secondary" onClick={async () => {
+          try { await desk?.copy(preview.path); setFeedback('已复制路径') }
+          catch { setFeedback('无法复制路径。') }
+        }}>复制路径</Button>
+        {onQuotePath && <Button size="sm" variant="secondary" onClick={() => {
+          onQuotePath(preview.sourcePath || preview.path, messageId)
+          setPreview(undefined)
+        }}>引用图片</Button>}
         <Button size="sm" variant="secondary" onClick={() => setPreview(undefined)}>关闭预览</Button>
       </div>
       {feedback && <p role="status">{feedback}</p>}
@@ -101,7 +374,7 @@ function MessageImages({ chatId, messageId }: { chatId: string; messageId: strin
   </div>
 }
 
-function GeminiTurn({ chatId, messageId }: { chatId: string; messageId: string }) {
+function GeminiTurn({ chatId, messageId, onBindChat }: { chatId: string; messageId: string; onBindChat?: () => void }) {
   const [open, setOpen] = useState(false)
   const [reply, setReply] = useState('')
   const [error, setError] = useState('')
@@ -127,6 +400,7 @@ function GeminiTurn({ chatId, messageId }: { chatId: string; messageId: string }
           setReply(current => current || text)
         }, '无法读取剪贴板，可手动粘贴回复。')
       }}>从剪贴板录入</Button>
+      {onBindChat && <Button variant="ghost" size="sm" disabled={busy} onClick={onBindChat}>绑定对话</Button>}
     </div>
     {!open && error && <p role="alert">{error}</p>}
     {open && <dialog ref={dialog} className="workspace-dialog" aria-label="录入 Gemini 回复" onClose={() => setOpen(false)}>
@@ -155,12 +429,29 @@ interface MessageActions {
   onTaskOutput?: (message: Message) => void
   onRestore?: (message: Message) => void
   onHandoff?: (message: Message) => void
+  onQuotePath?: (path: string, messageId?: string) => void
+  onOpenRoleSettings?: (roleId: string) => void
+  onLoginRole?: (roleId: string) => void
 }
 
 const moderatorDecisions: Record<string, string> = { complete: '讨论已完成', continue: '继续讨论', needs_user: '需要你的信息或决定' }
 const messageStates: Record<string, string> = { running: '执行中', complete: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' }
+const recoveryLabels: Record<string, string> = {
+  waiting: '等待自动续接',
+  resuming: '正在恢复同一个会话',
+  recovered: '自动续接成功',
+  stopped: '自动续接已停止',
+  cancelled: '自动续接已取消',
+}
+const loginErrorCodes = new Set([
+  'CODEX_LOGIN_REQUIRED',
+  'CODEX_LOGIN_CHECK_FAILED',
+  'CODEX_DESKTOP_LOGIN_REQUIRED',
+  'CODEX_DESKTOP_LOGIN_CHECK_FAILED',
+  'VENDOR_LOGIN_REQUIRED',
+])
 
-function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOutput, onHandoff }: MessageActions &
+function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOutput, onHandoff, onQuotePath }: MessageActions &
   { chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean }) {
   const [feedback, setFeedback] = useState('')
   const [busy, setBusy] = useState(false)
@@ -184,7 +475,7 @@ function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOut
     {moderator ? <details className="activity moderator-message">
       <summary>主持人 · {message.roleName} · {outcome}</summary>
       {message.moderatorFallback && <p>本次未采用新摘要，已保留原始历史并继续角色回复。</p>}
-      <p>{message.note || (result?.kind === 'compact' ? '原始记录保留，最新提问和近期消息未压缩。' : result?.reason)}</p>
+      <p>{message.note ? localizeNoteText(message.note) : (result?.kind === 'compact' ? '原始记录保留，最新提问和近期消息未压缩。' : result?.reason)}</p>
       {moderator === 'compact' && diagnostic?.triggerBytes && diagnostic.thresholdBytes ? <p>
         历史 {(diagnostic.triggerBytes / 1024).toFixed(1)} KiB，达到 {(diagnostic.thresholdBytes / 1024).toFixed(0)} KiB 压缩阈值；
         处理 {diagnostic.sourceMessages} 条早期消息，最近 {diagnostic.retainedMessages} 条保持原样。</p> : null}
@@ -199,10 +490,13 @@ function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOut
       <small>{role ? '由 ' + role.name + ' 调用' : '手动调用'}{message.model && ' · ' + message.model}</small>
       {message.handoff && <p>{message.handoff.projectName} / {message.handoff.targetName} · {message.handoff.recipientNames.join('、')}</p>}
       <details><summary>{message.handoff ? '查看转交内容' : '查看请求'}</summary><pre>{message.request}</pre></details>
-      {message.note && <p>{message.note}</p>}
-      {!!message.files?.length && <><MessageImages chatId={chatId} messageId={message.id} /><ul>
-        {message.files.map(file => <li key={file.id || file.path}>{file.name || file.path} <Button size="sm" variant="ghost" disabled={busy}
-          onClick={() => void act(() => desk!.open(file.path, projectId, { chatId, messageId: message.id }), '无法打开原文件。')}>打开原图</Button>
+      {message.note && <p>{localizeNoteText(message.note)}</p>}
+      {!!message.files?.length && <><MessageImages chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} onQuotePath={onQuotePath} /><ul>
+        {message.files.map(file => <li key={file.id || file.path}>{file.name || file.path}
+          {onQuotePath && <Button size="sm" variant="ghost" disabled={busy}
+            onClick={() => onQuotePath(file.path, message.id)}>引用</Button>}
+          <Button size="sm" variant="ghost" disabled={busy}
+            onClick={() => void act(() => desk!.open(file.path, projectId, { chatId, messageId: message.id }), '无法打开原文件。')}>打开原图</Button>
           <Button size="sm" variant="ghost" disabled={busy}
             onClick={() => void act(() => desk!.copy(file.path), '无法复制路径。', '已复制路径')}>复制路径</Button></li>)}</ul></>}
       <div className="tool-controls">
@@ -218,41 +512,161 @@ function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOut
   </article>
 }
 
-export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal, onWorkflowRun, onTaskOutput, onRestore, onHandoff, highlight }: MessageActions &
-  { chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean }) {
+export function MessageRow({
+  chatId, projectId, message: rawMessage, role, onWorkflowProposal, onWorkflowRun,
+  onTaskOutput, onRestore, onHandoff, onQuotePath, onOpenRoleSettings, onLoginRole, highlight, disbanded,
+}: MessageActions & {
+  chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean; disbanded?: boolean
+}) {
+  const message = rawMessage as RuntimeMessage
   const [copyStatus, setCopyStatus] = useState('')
   const [linkError, setLinkError] = useState('')
+  const [actionStatus, setActionStatus] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
   const assistant = message.kind === 'assistant'
-  if (message.kind === 'skill' || message.moderatorTask) return <SpecialMessage chatId={chatId} projectId={projectId}
-    message={message} role={role} highlight={highlight} onTaskOutput={onTaskOutput} onHandoff={onHandoff} />
-  return <article className={`message message-${message.kind}${highlight ? " message-search-match" : ""}`} data-message-id={message.id}>
-    {assistant && <Avatar role={role} fallback={message.roleName} />}
+  if (message.kind === 'skill' || message.moderatorTask) {
+    return <SpecialMessage chatId={chatId} projectId={projectId}
+      message={message} role={role} highlight={highlight} onTaskOutput={onTaskOutput} onHandoff={onHandoff} onQuotePath={onQuotePath} />
+  }
+  const workflowPathLabel = (message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : '')).join(' / ')
+  if (message.workflowInstruction) {
+    return <article className={`message message-workflow-instruction${highlight ? ' message-search-match' : ''}`} data-message-id={message.id}>
+      <details className="activity">
+        <summary>节点指令{workflowPathLabel ? ' · ' + workflowPathLabel : ''}</summary>
+        <div className="markdown">
+          <Markdown skipHtml urlTransform={safeUrlTransform} remarkPlugins={markdownPlugins} components={{
+            pre: CodeBlock,
+            img: ({ alt }) => alt ? <span>{alt}</span> : null,
+          }}>{message.text || ''}</Markdown>
+        </div>
+      </details>
+    </article>
+  }
+
+  const branchContext = message.branchContext
+  const roleName = message.roleName || role?.name || 'AI 小队'
+  const canOpenRole = Boolean(assistant && !branchContext && message.roleId && !disbanded && onOpenRoleSettings)
+  const resolvedNote = resolveMessageNote(message)
+  const displayText = stripWorkflowDirective(message) || (branchContext?.summary && !message.text ? branchContext.summary : '')
+  const fallbackText = assistant ? emptyAssistantFallback(message) : ''
+  const canCopyFull = Boolean(message.text || message.attachments?.length)
+  const showLoginAction = Boolean(assistant && !disbanded && message.roleId && loginErrorCodes.has(message.errorCode || ''))
+  const showModelAction = Boolean(assistant && !disbanded && message.roleId && message.errorCode === 'CODEX_MODEL_REQUIRED' && onOpenRoleSettings)
+  const showSessionResetAction = Boolean(assistant && !disbanded && message.roleId &&
+    (message.errorCode === 'NATIVE_SESSION_MISSING' || message.errorCode === 'NATIVE_SESSION_MISMATCH'))
+  const hasRecoveryActions = showLoginAction || showModelAction || showSessionResetAction
+  const recovery = message.recovery
+  const recoveryState = recovery?.state || recovery?.status || ''
+
+  async function handleLogin() {
+    if (!message.roleId || actionBusy) return
+    if (onLoginRole) { onLoginRole(message.roleId); return }
+    if (!desk) return
+    setActionBusy(true); setActionStatus('')
+    try {
+      const result = await desk['role-login'](message.roleId)
+      if (result?.slackConnected) setActionStatus('Slack 私信授权已通过，可以重新发送消息。')
+      else if (result?.loginSource === 'desktop') setActionStatus('已确认桌面版 Codex 登录，可直接发送消息。')
+      else if (result?.desktopOpened) setActionStatus('请在官方桌面版完成账号登录，再回到这里发送消息。')
+      else if (result?.vpsConfigured) setActionStatus('远端角色已通过登录验证，可以重新发送消息。')
+      else setActionStatus('已打开登录流程，请完成后重试。')
+    } catch (reason) {
+      setActionStatus(actionError(reason, '无法启动角色登录。'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleSessionReset() {
+    if (!message.roleId || actionBusy) return
+    if (onOpenRoleSettings) { onOpenRoleSettings(message.roleId); return }
+    if (!desk) return
+    if (!confirm(`为「${roleName}」重新建立本对话的原生会话？聊天记录会保留，下次手动发送时使用新会话。`)) return
+    setActionBusy(true); setActionStatus('')
+    try {
+      await desk['chat-session-reset'](chatId, message.roleId, message.nativeSession?.id)
+      setActionStatus('下次发送将建立新的原生会话，聊天记录已保留。')
+    } catch (reason) {
+      setActionStatus(actionError(reason, '无法重建原生会话，请先暂停讨论并结束交互终端。'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  return <article className={`message message-${message.kind}${highlight ? ' message-search-match' : ''}`} data-message-id={message.id}>
+    {assistant && !branchContext && (canOpenRole ? (
+      <button type="button" className="message-avatar-btn" aria-label={roleName + ' · 本对话设置'}
+        title={roleName + ' · 本对话设置'} onClick={() => onOpenRoleSettings!(message.roleId!)}>
+        <Avatar role={role} fallback={message.roleName} />
+      </button>
+    ) : <Avatar role={role} fallback={message.roleName} />)}
     <div className="message-body">
-      {assistant && <header><strong>{message.roleName || role?.name || 'AI 小队'}</strong>{message.model && <small>{message.model}</small>}</header>}
+      {branchContext ? <header>
+        <strong>分支上下文</strong>
+        {branchContext.sourceChatName && <small>来自 {branchContext.sourceChatName}</small>}
+      </header> : assistant && <header>
+        <strong>{roleName}</strong>
+        {message.model && <small>{message.model}</small>}
+      </header>}
       {message.workflowTitle && !message.workflowResult && <small>{[message.workflowTitle,
         ...(message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : ''))].join(' / ')}</small>}
-      {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id} />}
+      {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id}
+        onBindChat={canOpenRole && role?.engine === 'gemini-web' ? () => onOpenRoleSettings!(message.roleId!) : undefined} />}
       {assistant ? <div className="markdown">
-        <Markdown skipHtml remarkPlugins={markdownPlugins} components={{
+        <Markdown skipHtml urlTransform={safeUrlTransform} remarkPlugins={markdownPlugins} components={{
           pre: CodeBlock,
           img: ({ alt }) => alt ? <span>{alt}</span> : null,
-          a: ({ href, children }) => href && (/^https?:\/\//i.test(href) || !/^[a-z][a-z0-9+.-]*:/i.test(href))
-            ? <button className="markdown-link" type="button" title={href} onClick={async () => {
-              try { await desk?.open(href, projectId, { chatId, messageId: message.id }); setLinkError('') }
-              catch { setLinkError('无法打开链接。') }
-            }}>{children}</button> : <span>{children}</span>,
-        }}>{message.text || (message.status === 'running' ? '正在生成…' : '')}</Markdown>
-      </div> : <p className="plain-message">{message.text}</p>}
-      {!!message.attachments?.length && <ul className="message-attachments">{message.attachments.map((file) =>
-        <li key={file.id || file.path}>{file.name || file.path}</li>)}</ul>}
-      {assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages chatId={chatId} messageId={message.id} />}
+          a: ({ href, children }) => href && isSafeLink(href)
+            ? <span className="markdown-link-group">
+                <button className="markdown-link" type="button" title={href} onClick={async () => {
+                  try { await desk?.open(href, projectId, { chatId, messageId: message.id }); setLinkError('') }
+                  catch { setLinkError('无法打开链接。') }
+                }}>{children}</button>
+                {!isWebLink(href) && onQuotePath && <button type="button" className="path-quote-btn"
+                  title={'引用此文件：' + href} aria-label={'引用此文件：' + href}
+                  onClick={() => onQuotePath(href, message.id)}>引用</button>}
+              </span>
+            : <span>{children}</span>,
+        }}>{displayText || fallbackText}</Markdown>
+      </div> : (message.text ? <p className="plain-message">{message.text}</p> : null)}
+      {!!message.attachments?.length && <ul className="message-attachments">{message.attachments.map((file) => {
+        const label = file.name || file.path
+        return <li key={file.id || file.path} title={file.path}>
+          <button type="button" className="attachment-open" title={'打开 ' + label} onClick={async () => {
+            try { await desk?.open(file.path, projectId, { chatId, messageId: message.id }); setLinkError('') }
+            catch { setLinkError('无法打开附件：' + label) }
+          }}>{label}</button>
+          <Button type="button" size="icon-sm" variant="ghost" title="复制路径" aria-label={'复制 ' + label + ' 的路径'} onClick={async () => {
+            try { await desk?.copy(file.path); setActionStatus('已复制路径') }
+            catch { setLinkError('无法复制路径。') }
+          }}><Copy aria-hidden="true" /></Button>
+        </li>
+      })}</ul>}
+      {assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages
+        chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} onQuotePath={onQuotePath} />}
       {message.thinking && <details className="activity message-reasoning"><summary>思考摘要</summary><pre>{message.thinking}</pre></details>}
       {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
         {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
       </Button>}
       {linkError && <p role="alert">{linkError}</p>}
-      {message.note && <p className="message-note">{message.note}</p>}
+      {resolvedNote && <p className="message-note">{resolvedNote}</p>}
+      {recovery && <p className="message-recovery">
+        {(recoveryLabels[recoveryState] || '自动续接') +
+          (recovery.attempt !== undefined ? ' · ' + recovery.attempt + '/' + (recovery.maxRetries ?? recovery.maxAttempts ?? '?') + ' 次' : '') +
+          (recovery.transport === 'uncompressed' ? ' · 已关闭本次请求压缩' : '') +
+          '；保留已有操作记录，不重新提交原始任务。'}
+      </p>}
+      {hasRecoveryActions && <div className="message-recovery-actions">
+        {showLoginAction && <Button type="button" size="sm" variant="outline" disabled={actionBusy} onClick={() => void handleLogin()}>
+          {message.errorCode?.startsWith('CODEX_DESKTOP_') ? '检查桌面版登录' : '登录此角色'}
+        </Button>}
+        {showModelAction && <Button type="button" size="sm" variant="outline" disabled={actionBusy}
+          onClick={() => onOpenRoleSettings!(message.roleId!)}>选择本对话模型</Button>}
+        {showSessionResetAction && <Button type="button" size="sm" variant="outline" disabled={actionBusy}
+          onClick={() => void handleSessionReset()}>重新建立原生会话</Button>}
+      </div>}
+      {actionStatus && <p role="status">{actionStatus}</p>}
       {assistant && (message.nativeSession || message.cacheUsage || message.cacheRequests?.length) ? <div className="message-diagnostics">
         {message.nativeSession && <small className="native-session-label" title={message.nativeSession.id || '等待 CLI 返回会话 ID'}>
           {({ resumed: '沿用原生会话', compatibility: '历史衔接（CLI 不支持恢复）' } as Record<string, string>)[message.nativeSession.mode || ''] || '新原生会话'}
@@ -260,12 +674,12 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
         <CacheUsageDetails usage={message} />
       </div> : null}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
-        {assistant && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}>任务输出</Button>}
+        {assistant && !branchContext && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}>任务输出</Button>}
         {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}>恢复输入</Button>}
         {message.workflowResult && message.workflowRunId && onWorkflowRun && <Button variant="ghost" size="sm"
           onClick={() => onWorkflowRun(message.workflowRunId!)}>查看运行记录</Button>}
-        {message.text && <Button variant="ghost" size="sm" onClick={async () => {
-          try { await desk?.copy(message.text!); setCopyStatus('已复制') }
+        {canCopyFull && <Button variant="ghost" size="sm" onClick={async () => {
+          try { await desk?.copy(formatCopyText(message)); setCopyStatus('已复制') }
           catch { setCopyStatus('复制失败') }
         }}><Copy aria-hidden="true" />{copyStatus || '复制全文'}</Button>}
       </footer>
@@ -277,8 +691,8 @@ const historyApi = desk as (typeof desk & {
   'chat-messages'(id: string, cursor?: { before?: string; after?: string; around?: string }): Promise<{ messages: Message[]; older: boolean; newer?: boolean }>
 })
 
-export function History({ chat, roles, jump, ...actions }: MessageActions & {
-  chat: Chat; roles: Role[]; jump?: MessageJump
+export function History({ chat, roles, jump, showWorkflowInstructions, ...actions }: MessageActions & {
+  chat: Chat; roles: Role[]; jump?: MessageJump; showWorkflowInstructions?: boolean
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [older, setOlder] = useState(false)
@@ -325,14 +739,14 @@ export function History({ chat, roles, jump, ...actions }: MessageActions & {
         setHighlight(target.id)
       } else if (target) {
         setHighlight(undefined)
-        setError('\u627e\u4e0d\u5230\u8fd9\u6761\u6d88\u606f\uff0c\u53ef\u80fd\u5df2\u88ab\u5220\u9664\u3002')
+        setError('找不到这条消息，可能已被删除。')
       }
       setMessages((current) => {
-        const head = page.messages[0];
+        const head = page.messages[0]
         const prefix = !target && head && page.older ? current.filter((message) => message.at < head.at) : []
         const visibleUpdates = pageHasNewer ? updates.filter(update => page.messages.some(message => message.id === update.id)) : updates
         return mergeMessages([...prefix, ...page.messages], visibleUpdates)
-      });
+      })
       if (!loadedOlder.current) setOlder(page.older)
       pending = undefined
     }).catch(() => { if (active) setError('无法加载对话消息。') })
@@ -352,8 +766,20 @@ export function History({ chat, roles, jump, ...actions }: MessageActions & {
       prependHeight.current = null
     } else if (follow.current) node.scrollTop = node.scrollHeight
   }, [messages])
+
   useEffect(() => {
-    if (!loading && !error && !newer && chat.unread && follow.current) void desk?.read(chat.id).catch(() => {})
+    const markRead = () => {
+      if (!loading && !error && !newer && chat.unread && follow.current && document.visibilityState !== 'hidden') {
+        void desk?.read(chat.id).catch(() => {})
+      }
+    }
+    markRead()
+    window.addEventListener('focus', markRead)
+    document.addEventListener('visibilitychange', markRead)
+    return () => {
+      window.removeEventListener('focus', markRead)
+      document.removeEventListener('visibilitychange', markRead)
+    }
   }, [chat.id, chat.unread, error, loading, newer])
 
   async function loadMore(side: 'before' | 'after') {
@@ -373,9 +799,9 @@ export function History({ chat, roles, jump, ...actions }: MessageActions & {
         hasNewer.current = Boolean(page.newer)
         setNewer(hasNewer.current)
       }
-      setMessages((current) => mergeMessages(page.messages, current))
+      setMessages((current) => side === 'before' ? mergeMessages(page.messages, current) : mergeMessages(current, page.messages))
     } catch {
-      if (epoch === pageEpoch.current) setError('\u65e0\u6cd5\u52a0\u8f7d\u66f4\u591a\u6d88\u606f\u3002')
+      if (epoch === pageEpoch.current) setError('无法加载更多消息。')
     } finally { if (epoch === pageEpoch.current) setLoading(false) }
   }
 
@@ -392,17 +818,27 @@ export function History({ chat, roles, jump, ...actions }: MessageActions & {
     setLatestAfterJump(target.sequence)
   }
 
+  const visibleMessages = showWorkflowInstructions ? messages : messages.filter((message) => !message.workflowInstruction)
+
   return <div ref={scroller} className="chat-scroll" onScroll={(event) => {
     const node = event.currentTarget
     follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60
-    if (follow.current && !newer && chat.unread && !loading && !error) void desk?.read(chat.id).catch(() => {})
+    if (follow.current && !newer && chat.unread && !loading && !error && document.visibilityState !== 'hidden') {
+      void desk?.read(chat.id).catch(() => {})
+    }
   }}><div className="reading-column">
     {older && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('before')}>加载更早消息</Button>}
     {error && <p role="alert">{error} <Button size="sm" variant="ghost" onClick={() => { setError(''); setLoading(true); setReload((value) => value + 1) }}>重试</Button></p>}
-    {loading && !messages.length && <p role="status">正在加载消息…</p>}
-    {!loading && !error && !messages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
-    {messages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message} {...actions} onWorkflowProposal={chat.disbandedAt ? undefined : actions.onWorkflowProposal}
-      onRestore={chat.disbandedAt ? undefined : actions.onRestore} onHandoff={chat.disbandedAt ? undefined : actions.onHandoff}
+    {loading && !visibleMessages.length && <p role="status">正在加载消息…</p>}
+    {!loading && !error && !visibleMessages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
+    {visibleMessages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message}
+      disbanded={Boolean(chat.disbandedAt)} {...actions}
+      onWorkflowProposal={chat.disbandedAt ? undefined : actions.onWorkflowProposal}
+      onRestore={chat.disbandedAt ? undefined : actions.onRestore}
+      onHandoff={chat.disbandedAt ? undefined : actions.onHandoff}
+      onQuotePath={chat.disbandedAt || chat.workflow ? undefined : actions.onQuotePath}
+      onOpenRoleSettings={chat.disbandedAt ? undefined : actions.onOpenRoleSettings}
+      onLoginRole={chat.disbandedAt ? undefined : actions.onLoginRole}
       role={roles.find((role) => role.id === (message.callerRoleId || message.roleId))} />)}
     {newer && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('after')}>
       加载更新消息</Button>}

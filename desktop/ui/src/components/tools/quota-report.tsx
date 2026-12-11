@@ -18,13 +18,18 @@ export function QuotaReportView({ value, back }: { value: QuotaSession; back: ()
   const [error, setError] = useState('')
   useEffect(() => {
     if (!host.current || !desk) return
+    const dialog = host.current.closest('dialog')
+    dialog?.classList.add('native-quota-open')
     const view = (window as unknown as QuotaWindow).createQuotaView(host.current, {
       api: desk, back: () => close.current(),
       error: (reason) => setError(actionError(reason, '额度读取失败，请稍后重试。')),
       TerminalClass: Terminal, FitAddonClass: FitAddon,
     })
     view.open(value)
-    return () => view.destroy()
+    return () => {
+      dialog?.classList.remove('native-quota-open')
+      view.destroy()
+    }
   }, [value])
   return <><div ref={host} className="native-quota-host" />{error && <p role="alert">{error}</p>}</>
 }

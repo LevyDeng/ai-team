@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
+import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -22,6 +22,52 @@ const modes = [
   { id: 'workflow', label: '工作流', Icon: Workflow },
 ] as const
 type Mode = typeof modes[number]['id']
+
+type StoredTools = { mode?: Mode; expanded?: boolean; width?: number; wide?: boolean }
+const toolsStorageKey = 'ai-team.ui-v2.tools'
+const minDrawerWidth = 300
+const maxDrawerWidth = 640
+const defaultDrawerWidth = 380
+
+function clampWidth(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(maxDrawerWidth, Math.max(minDrawerWidth, Math.round(value)))
+    : defaultDrawerWidth
+}
+
+function readStoredTools(): StoredTools {
+  try { return JSON.parse(localStorage.getItem(toolsStorageKey) || '{}') as StoredTools }
+  catch { return {} }
+}
+
+function saveStoredTools(patch: Partial<StoredTools>) {
+  try {
+    const next = { ...readStoredTools(), ...patch }
+    localStorage.setItem(toolsStorageKey, JSON.stringify(next))
+  } catch {}
+}
+
+type RunMessage = Message & { goalTask?: string; workflowAttemptId?: string }
+
+const runStatuses: Record<string, string> = {
+  running: '运行中', complete: '已完成', failed: '失败', cancelled: '已暂停', interrupted: '已中断',
+}
+const goalTaskLabels: Record<string, string> = {
+  brief: '生成验收条件', plan: '安排目标任务', evaluate: '检查本轮结果',
+}
+const moderatorTaskLabels: Record<string, string> = {
+  compact: '历史压缩', route: '讨论判断', review: '讨论判断', select: '主持选人',
+}
+
+function runOptionLabel(chat: Chat, run: RunMessage) {
+  const stage = (run.goalTask && goalTaskLabels[run.goalTask]) ||
+    (run.moderatorTask ? (moderatorTaskLabels[run.moderatorTask] || '主持任务') : '') ||
+    (run.workflowAttemptId && chat.workflowRuns?.some((item) => item.id === run.workflowRunId && item.type === 'goal') ? '执行目标任务' : '')
+  const status = run.errorCode === 'WORKFLOW_STEP_TIMEOUT'
+    ? '超时中断'
+    : (runStatuses[run.status || ''] || '任务')
+  return [new Date(run.at).toLocaleTimeString('zh-CN'), stage, status].filter(Boolean).join(' · ')
+}
 
 function ProjectTerminals({ project, directory, initialTerminalId }: { project: Project; directory: number; initialTerminalId?: string }) {
   const { sessions, error } = useSessions('terminal')
@@ -57,37 +103,49 @@ function ProjectTerminals({ project, directory, initialTerminalId }: { project: 
   </>
 }
 
-function AgentTerminals({ chat, role }: { chat: Chat; role?: Role }) {
+function AgentTerminals({ chat, role, roles, runningRoleId, onViewLogs }: {
+  chat: Chat; role?: Role; roles: Role[]; runningRoleId?: string; onViewLogs?: () => void
+}) {
   const { sessions, error } = useSessions('agent-terminal')
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState('')
-  const current = sessions.filter((session) => session.chatId === chat.id && session.roleId === role?.id).at(-1)
-  const connected = current && current.state !== 'ended'
+  const matches = sessions.filter((session) => session.chatId === chat.id && session.roleId === role?.id)
+  const current = [...matches].reverse().find((session) => session.state !== 'ended') || matches.at(-1)
+  const connected = Boolean(current && current.state !== 'ended')
   const supported = (role?.engine === 'codex' || role?.engine === 'claude') && role.enabled !== false && !chat.disbandedAt
+  const blockedByRunning = !connected && Boolean(runningRoleId)
+  const runningName = roles.find((item) => item.id === runningRoleId)?.name || '其他角色'
 
   async function change() {
     if (!role || !desk || pending || (connected && !confirm('结束交互终端会停止正在运行的任务，是否继续？'))) return
     setPending(true); setProblem('')
     try {
-      if (connected) await desk['agent-terminal-close'](current.id)
-      else if (supported) await desk['agent-terminal-open'](chat.id, role.id)
+      if (connected && current) await desk['agent-terminal-close'](current.id)
+      else if (supported && !blockedByRunning) await desk['agent-terminal-open'](chat.id, role.id)
     } catch (reason) { setProblem(actionError(reason, connected ? '无法结束交互终端。' : '无法建立交互连接，请检查角色登录和项目目录。')) }
     finally { setPending(false) }
   }
 
   return <>
-    <div className="tool-controls"><Button size="sm" variant={connected ? 'secondary' : 'default'}
-      disabled={pending || (!connected && !supported)} onClick={() => void change()}>
-      {connected ? '结束连接' : '建立连接'}
-    </Button></div>
+    <div className="tool-controls">
+      <Button size="sm" variant={connected ? 'secondary' : 'default'}
+        disabled={pending || (!connected && (!supported || blockedByRunning))} onClick={() => void change()}>
+        {connected ? '结束连接' : pending || current?.state === 'opening' ? '正在连接…' : '建立连接'}
+      </Button>
+      {blockedByRunning && onViewLogs && <Button size="sm" variant="ghost" onClick={onViewLogs}>查看任务日志</Button>}
+    </div>
+    {blockedByRunning && <p className="tool-empty" role="status">
+      本对话正在由 {runningName} 执行任务，暂不能另开交互终端。请等待结束，或在聊天区暂停任务后连接。
+    </p>}
     {(error || problem) && <p role="alert">{problem || error}</p>}
     {current ? <SessionView key={current.id} session={current} channel="agent-terminal" />
-      : <p className="tool-empty">{supported ? '连接后可在终端操作角色。' : '请选择已启用的 Codex 或 Claude 角色。'}</p>}
+      : <p className="tool-empty">{blockedByRunning ? '任务结束后可建立交互连接。' : supported ? '连接后可在终端操作角色。' : '请选择已启用的 Codex 或 Claude 角色。'}</p>}
   </>
 }
 
-function Logs({ chat, roleId, initialMessageId }: { chat: Chat; roleId: string; initialMessageId?: string }) {
-  const [runs, setRuns] = useState<Message[]>([])
+function Logs({ chat, roleId, runs, runsError, initialMessageId }: {
+  chat: Chat; roleId: string; runs: RunMessage[]; runsError: string; initialMessageId?: string
+}) {
   const [selected, setSelected] = useState(initialMessageId || '')
   const [output, setOutput] = useState<{ id: string; text: string; usage: MessageCache }>()
   const [error, setError] = useState('')
@@ -96,15 +154,6 @@ function Logs({ chat, roleId, initialMessageId }: { chat: Chat; roleId: string; 
   const current = matches.find((item) => item.id === selected) || matches.at(-1)
   const runId = current?.id
   const text = output?.id === runId ? output?.text || '' : ''
-
-  useEffect(() => {
-    if (!desk) return
-    let active = true
-    void desk['chat-runs'](chat.id).then((result) => {
-      if (active) { setRuns(result); setError('') }
-    }).catch(() => { if (active) setError('无法读取任务列表。') })
-    return () => { active = false }
-  }, [chat.id, chat.historyVersion])
 
   useEffect(() => {
     if (!desk || !runId) return
@@ -130,34 +179,86 @@ function Logs({ chat, roleId, initialMessageId }: { chat: Chat; roleId: string; 
     <div className="tool-controls">
       <select aria-label="选择任务" value={matches.some((item) => item.id === selected) ? selected : ''} onChange={(event) => { setSelected(event.target.value); setCopyError('') }}>
         <option value="">跟随最新任务</option>
-        {[...matches].reverse().map((run) => <option key={run.id} value={run.id}>
-          {new Date(run.at).toLocaleTimeString('zh-CN')} · {({ running: '运行中', complete: '已完成', failed: '失败', interrupted: '已中断' })[run.status || ''] || '任务'}
-        </option>)}
+        {[...matches].reverse().map((run) => <option key={run.id} value={run.id}>{runOptionLabel(chat, run)}</option>)}
       </select>
       <Button size="sm" variant="ghost" disabled={!runId || !text} onClick={() => {
         void desk?.copy(text).then(() => setCopyError('')).catch(() => setCopyError('无法复制输出。'))
       }}>复制输出</Button>
     </div>
-    {(error || copyError) && <p role="alert">{error || copyError}</p>}
+    {(runsError || error || copyError) && <p role="alert">{runsError || error || copyError}</p>}
     {output && output.id === runId && <CacheUsageDetails usage={output.usage} />}
     {runId ? <pre className="tool-output">{text || '正在等待任务输出…'}</pre> : <p className="tool-empty">该角色暂无任务输出。</p>}
   </>
 }
 
-function ActivityPane({ chat, roles, initialRoleId, initialMessageId }: { chat: Chat; roles: Role[]; initialRoleId?: string; initialMessageId?: string }) {
+function ActivityPane({ chat, roles, initialRoleId, initialMessageId, runningRoleId }: {
+  chat: Chat; roles: Role[]; initialRoleId?: string; initialMessageId?: string; runningRoleId?: string
+}) {
   const [interactive, setInteractive] = useState(false)
   const [selected, setSelected] = useState(initialRoleId || '')
-  const role = roles.find((item) => item.id === (selected || chat.roleIds[0]))
+  const [runs, setRuns] = useState<RunMessage[]>([])
+  const [runsError, setRunsError] = useState('')
+
+  useEffect(() => {
+    if (!desk) return
+    const api = desk
+    let active = true
+    let generation = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function refresh() {
+      const request = ++generation
+      void api['chat-runs'](chat.id).then((result) => {
+        if (active && request === generation) { setRuns(result as RunMessage[]); setRunsError('') }
+      }).catch(() => { if (active && request === generation) setRunsError('无法读取任务列表。') })
+    }
+    const unsubscribe = api.on('message', (event) => {
+      if (event.chatId !== chat.id) return
+      const message = event.message
+      if (message && !message.roleId && message.kind !== 'assistant' && !message.taskOutputOnly) return
+      if (timer) return
+      timer = setTimeout(() => { timer = undefined; refresh() }, 150)
+    })
+    refresh()
+    return () => { active = false; unsubscribe(); clearTimeout(timer) }
+  }, [chat.id, chat.historyVersion])
+
+  const roleMap = new Map<string, string>()
+  for (const id of chat.roleIds) {
+    roleMap.set(id, roles.find((item) => item.id === id)?.name || '已移除角色')
+  }
+  for (const run of runs) {
+    if (run.roleId && !roleMap.has(run.roleId)) {
+      roleMap.set(run.roleId, roles.find((item) => item.id === run.roleId)?.name || run.roleName || '已移除角色')
+    }
+  }
+  if (runningRoleId && !roleMap.has(runningRoleId)) {
+    roleMap.set(runningRoleId, roles.find((item) => item.id === runningRoleId)?.name || '运行中角色')
+  }
+  if (initialRoleId && !roleMap.has(initialRoleId)) {
+    roleMap.set(initialRoleId, roles.find((item) => item.id === initialRoleId)?.name || '已移除角色')
+  }
+  const roleOptions = [...roleMap.entries()]
+  const activeRoleId = (selected && roleMap.has(selected))
+    ? selected
+    : (!selected && runningRoleId && roleMap.has(runningRoleId))
+      ? runningRoleId
+      : (roleOptions[0]?.[0] || '')
+  const role = roles.find((item) => item.id === activeRoleId)
+
   return <>
     <div className="tool-controls">
-      <select aria-label="任务角色" value={role?.id || ''} onChange={(event) => setSelected(event.target.value)}>
-        {chat.roleIds.map((id) => <option key={id} value={id}>{roles.find((item) => item.id === id)?.name || '已移除角色'}</option>)}
+      <select aria-label="任务角色" value={activeRoleId} onChange={(event) => setSelected(event.target.value)}>
+        {roleOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
       <select aria-label="输出模式" value={interactive ? 'interactive' : 'log'} onChange={(event) => setInteractive(event.target.value === 'interactive')}>
         <option value="log">任务日志</option><option value="interactive">交互终端</option>
       </select>
     </div>
-    {interactive ? <AgentTerminals key={role?.id} chat={chat} role={role} /> : <Logs key={role?.id} chat={chat} roleId={role?.id || ''} initialMessageId={selected === initialRoleId ? initialMessageId : undefined} />}
+    {interactive
+      ? <AgentTerminals key={activeRoleId} chat={chat} role={role} roles={roles} runningRoleId={runningRoleId}
+          onViewLogs={() => { if (runningRoleId) setSelected(runningRoleId); setInteractive(false) }} />
+      : <Logs key={activeRoleId} chat={chat} roleId={activeRoleId} runs={runs} runsError={runsError}
+          initialMessageId={activeRoleId === initialRoleId ? initialMessageId : undefined} />}
   </>
 }
 
@@ -190,6 +291,10 @@ function FilesPane({ project, directory }: { project: Project; directory: number
     <div className="tool-controls">
       <Button variant="ghost" size="sm" disabled={!parts.length} onClick={() => load(parts.slice(0, -1))}><FolderUp data-icon="inline-start" aria-hidden="true" />上一级</Button>
       <Button variant="ghost" size="sm" onClick={() => load(parts, operation)}><RefreshCw data-icon="inline-start" aria-hidden="true" />刷新</Button>
+      {result && local && operation === 'read' && <Button variant="ghost" size="sm" onClick={async () => {
+        try { await desk!.open(result.path, project.id) }
+        catch (reason) { setError(actionError(reason, '无法使用系统默认方式打开文件。')) }
+      }}><ExternalLink data-icon="inline-start" aria-hidden="true" />系统打开</Button>}
       {result && <Button variant="ghost" size="sm" onClick={async () => {
         try {
           if (local) await desk!['file-explorer'](project.id, directory, parts)
@@ -205,82 +310,123 @@ function FilesPane({ project, directory }: { project: Project; directory: number
     {operation === 'read' && result && <pre className="tool-output">{result.binary ? '此文件为二进制格式。' : result.text}</pre>}
     {operation === 'list' && result?.entries && <ul className="project-files">
       {[...result.entries].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((entry) =>
-        <li key={entry.name}><button type="button" onClick={() => load([...parts, entry.name], entry.directory ? 'list' : 'read')}>
-          {entry.directory ? <Folder size={14} /> : <File size={14} />}<span>{entry.name}</span><ChevronRight size={12} />
-        </button></li>)}
+        <li key={entry.name} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button type="button" style={{ flex: 1, minWidth: 0 }} onClick={() => load([...parts, entry.name], entry.directory ? 'list' : 'read')}>
+            {entry.directory ? <Folder size={14} /> : <File size={14} />}<span>{entry.name}</span><ChevronRight size={12} />
+          </button>
+          {local && <button type="button" style={{ width: 'auto', flex: 'none', padding: '5px' }}
+            title="在系统中显示" aria-label={'在系统中显示 ' + entry.name}
+            onClick={(event) => {
+              event.stopPropagation()
+              void desk!['file-explorer'](project.id, directory, [...parts, entry.name])
+                .catch((reason) => setError(actionError(reason, '无法在系统中显示此项目。')))
+            }}><FolderOpen size={14} aria-hidden="true" /></button>}
+        </li>)}
     </ul>}
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, loginTerminalId, startCollapsed, workflow, workflowRequest, activityRequest }: {
-  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; startCollapsed?: boolean; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; messageId?: string; sequence: number }
+export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, startCollapsed, workflow, workflowRequest, activityRequest }: {
+  project?: Project; chat?: Chat; roles: Role[]; locations?: { id: string; name: string }[]; runningRoleId?: string
+  loginTerminalId?: string; startCollapsed?: boolean; workflow?: ReactNode; workflowRequest?: number
+  activityRequest?: { roleId: string; messageId?: string; sequence: number }
 }) {
-  const storageKey = 'ai-team.ui-v2.tools'
-  const initial = (() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean } }
-    catch { return {} }
-  })()
-  const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial?.mode) ? initial.mode! : 'terminal')
-  const [expanded, setExpanded] = useState(() => !!loginTerminalId || (!startCollapsed && initial?.expanded === true))
-  const [wide, setWide] = useState(false)
+  const [initial] = useState(readStoredTools)
+  const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial.mode) ? initial.mode! : 'terminal')
+  const [expanded, setExpanded] = useState(() => !!loginTerminalId || (!startCollapsed && initial.expanded === true))
+  const [wide, setWide] = useState(() => !startCollapsed && !loginTerminalId && initial.wide === true)
+  const [width, setWidth] = useState(() => clampWidth(initial.width))
   const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
   const mode = expanded ? lastAvailable : undefined
   const isWide = !!mode && wide
   const handledWorkflowRequest = useRef<number | undefined>(undefined)
+
   useEffect(() => {
     if (workflowRequest !== undefined && workflowRequest !== handledWorkflowRequest.current) {
       handledWorkflowRequest.current = workflowRequest
       setLast('workflow')
       setExpanded(true)
+      saveStoredTools({ mode: 'workflow', expanded: true })
     }
   }, [workflowRequest])
+
   function setMode(next?: Mode) {
-    setExpanded(!!next)
+    const nextExpanded = Boolean(next)
+    setExpanded(nextExpanded)
     if (next) setLast(next)
+    saveStoredTools({ mode: next || last, expanded: nextExpanded })
   }
-  useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded })) } catch {}
-  }, [last, expanded])
+
+  function setWideAndSave(next: boolean) {
+    setWide(next)
+    saveStoredTools({ wide: next })
+  }
+
   const handledActivity = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (!activityRequest || handledActivity.current === activityRequest.sequence) return
     handledActivity.current = activityRequest.sequence
     setLast('activity')
     setExpanded(true)
+    saveStoredTools({ mode: 'activity', expanded: true })
   }, [activityRequest?.sequence])
+
   const [directory, setDirectory] = useState(0)
-  const [width, setWidth] = useState(380)
-  const drag = useRef<{ x: number; width: number } | null>(null)
+  const drag = useRef<{ x: number; width: number; latest: number; moved: boolean } | null>(null)
   const selection = Math.min(directory, Math.max(0, (project?.directories?.length || 0) - 1))
-  const resize = (target: number) => setWidth(Math.min(640, Math.max(300, target)))
+  const resize = (target: number, persist = false) => {
+    const next = clampWidth(target)
+    setWidth(next)
+    if (persist) saveStoredTools({ width: next })
+    return next
+  }
 
   return <div className="tools-wrapper" data-wide={isWide && !!project} onKeyDown={(event) => {
-    if (event.key === 'Escape' && isWide && !event.defaultPrevented) setWide(false)
+    if (event.key === 'Escape' && isWide && !event.defaultPrevented) setWideAndSave(false)
   }}>
     {mode && project && <aside className="tools-drawer" aria-label="项目工具" style={isWide ? undefined : { width }}>
       {!isWide && <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"
-        aria-valuemin={300} aria-valuemax={640} aria-valuenow={width} tabIndex={0}
+        aria-valuemin={minDrawerWidth} aria-valuemax={maxDrawerWidth} aria-valuenow={width} tabIndex={0}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          event.preventDefault(); resize(width + (event.key === 'ArrowLeft' ? 20 : -20))
+          const targets: Record<string, number> = {
+            ArrowLeft: width + 20, ArrowRight: width - 20, Home: minDrawerWidth, End: maxDrawerWidth,
+          }
+          const target = targets[event.key]
+          if (target === undefined) return
+          event.preventDefault()
+          resize(target, true)
         }}
-        onPointerDown={(event) => { drag.current = { x: event.clientX, width }; event.currentTarget.setPointerCapture(event.pointerId) }}
-        onPointerMove={(event) => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX) }}
-        onLostPointerCapture={() => { drag.current = null }} />}
+        onPointerDown={(event) => {
+          drag.current = { x: event.clientX, width, latest: width, moved: false }
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return
+          drag.current.moved = true
+          drag.current.latest = resize(drag.current.width + drag.current.x - event.clientX)
+        }}
+        onLostPointerCapture={() => {
+          if (drag.current?.moved) saveStoredTools({ width: drag.current.latest })
+          drag.current = null
+        }} />}
       <header>
         <h2>{modes.find((item) => item.id === mode)?.label}</h2>
         <Button className="tools-wide-toggle" type="button" variant="ghost" size="icon-sm" aria-pressed={isWide}
           aria-label={isWide ? '还原' : '展开'} title={isWide ? '还原' : '展开'}
-          onClick={() => setWide(current => !current)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>
+          onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>
       </header>
       {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
         disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
-        {project.directories?.map((item, index) => <option key={index} value={index}>{item.path}</option>)}
+        {project.directories?.map((item, index) => {
+          const locationName = locations?.find((location) => location.id === item.locationId)?.name
+          return <option key={index} value={index}>{locationName ? `${locationName} · ${item.path}` : item.path}</option>
+        })}
       </select>}
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
-      {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
+      {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles}
+        runningRoleId={runningRoleId} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}
     </aside>}
     <nav className="tools-buttons" aria-label="项目工具快捷入口">

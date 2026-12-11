@@ -40,7 +40,8 @@ export function ProjectSettings({ project, roles, locations, settings, close, on
   const member = roles.find(role => role.id === focused && members.includes(role.id))
   const overriding = Boolean(member && Object.hasOwn(duties, member.id))
   const roleCandidates = roles.filter(role => (role.enabled !== false || members.includes(role.id)) &&
-    role.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    [role.name, role.description, role.model, role.engine, role.provider]
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const effectiveAllowed = inviteAllowed === '' ? (settings?.aiInvites?.allowed ?? false) : inviteAllowed === 'true'
   const effectiveLimit = inviteLimit === '' ? (settings?.aiInvites?.limit ?? 2) : Number(inviteLimit)
 

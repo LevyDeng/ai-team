@@ -16,7 +16,8 @@
 }
 .workspace-dialog .workspace-dialog-close:hover { background: var(--accent-soft); }
 .workspace-dialog > h2, .workspace-dialog form > h2, .workspace-dialog > header,
-.workspace-dialog > section > header, .workspace-dialog > form > header { padding-inline-end: 38px; }
+.workspace-dialog > section > header, .workspace-dialog > form > header,
+.workspace-dialog .native-quota-toolbar { padding-inline-end: 38px; }
 
 .tools-wide-toggle { flex: none; }
 .tools-wrapper[data-wide=true] .tools-drawer { max-width: none; }

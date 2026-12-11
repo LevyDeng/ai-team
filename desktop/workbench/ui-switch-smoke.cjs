@@ -662,6 +662,57 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
   }
 }
 
+async function verifyV2ParityRegressions(page, store, emit, chat) {
+  // 1. file:// and Windows drive path links render as clickable buttons + quote button
+  const linkMsg = store.message(chat.id, {
+    kind: 'assistant', roleId: chat.roleIds[0], roleName: 'Fixture', status: 'complete',
+    text: 'Check [README](file:///D:/tools/ai-team/README.md) and [Docs](D:/tools/ai-team/docs).',
+  });
+  emit();
+  const row = 'document.querySelector(' + JSON.stringify('[data-message-id="' + linkMsg.id + '"]') + ')';
+  await untilPage(page, row + '?.querySelectorAll("button.markdown-link").length === 2');
+  assert(await page(row + '.querySelectorAll("button.path-quote-btn").length === 2'));
+
+  // 2. Clicking assistant avatar opens per-chat role settings (works on mobile too)
+  await page(row + '.querySelector("button.message-avatar-btn").click()');
+  await untilPage(page, 'document.querySelector("dialog[aria-label=本对话角色设置][open]") !== null');
+  await page('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
+  await untilPage(page, '!document.querySelector("dialog[aria-label=本对话角色设置]")');
+
+  // 3. Ctrl+F opens message search dialog
+  await page('document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }))');
+  await untilPage(page, 'document.querySelector("dialog[aria-label=搜索消息][open]") !== null');
+  await page('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
+  await untilPage(page, '!document.querySelector("dialog[aria-label=搜索消息]")');
+
+  // 4. Discussion rounds persist via chat-discussion and hide in independent mode
+  await fieldValue(page, '.composer-group input[aria-label=讨论轮数上限]', '3');
+  await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' + JSON.stringify(chat.id) + ')?.maxRounds === 3)');
+  await fieldValue(page, '.composer-group select[aria-label=群聊上下文传递]', 'independent');
+  await untilPage(page, '!document.querySelector(".composer-group .round-limit")');
+  await fieldValue(page, '.composer-group select[aria-label=群聊上下文传递]', 'relay');
+  await untilPage(page, 'Boolean(document.querySelector(".composer-group .round-limit"))');
+  await fieldValue(page, '.composer-group input[aria-label=讨论轮数上限]', '1');
+  await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' + JSON.stringify(chat.id) + ')?.maxRounds === 1)');
+
+  // 5. Global AI Invites setting in GeneralSettings & PhoneSettings without duplicate public checkbox
+  await page('document.querySelector(".rail button[title=设置]").click()');
+  await untilPage(page, 'Boolean(document.querySelector(".management-editor select[name=inviteAllowed]"))');
+  await fieldValue(page, '.management-editor select[name=inviteAllowed]', 'true');
+  await fieldValue(page, '.management-editor select[name=inviteLimit]', '4');
+  await page('document.querySelector(".management-editor form button[type=submit]").click()');
+  await untilPage(page, 'window.desk.snapshot().then(s => s.settings.aiInvites?.allowed === true && s.settings.aiInvites?.limit === 4)');
+  await fieldValue(page, '.management-editor select[name=inviteAllowed]', 'false');
+  await fieldValue(page, '.management-editor select[name=inviteLimit]', '2');
+  await page('document.querySelector(".management-editor form button[type=submit]").click()');
+  await untilPage(page, 'window.desk.snapshot().then(s => s.settings.aiInvites?.allowed === false)');
+  await page('[...document.querySelectorAll(".management-list button")].find(b => b.textContent === "手机连接").click()');
+  await untilPage(page, 'document.querySelector(".management-main h2")?.textContent === "手机连接"');
+  assert.equal(await page('Boolean(document.querySelector(".management-main input[type=checkbox][name=public]"))'), false);
+  await page('document.querySelector(".rail button[title=项目]").click()');
+  await untilPage(page, '!document.querySelector(".project-workspace").hidden');
+}
+
 async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression).catch(error => {
     throw new Error('Renderer evaluation failed: ' + expression, { cause: error });
@@ -910,6 +961,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('[...document.querySelectorAll("button")].some(b => b.textContent.includes("帐号用量"))');
     await evaluate('[...document.querySelectorAll("button")].find(b => b.textContent.includes("帐号用量")).click()');
     await until('[...document.querySelectorAll(".usage-result")].some(b => b.textContent.includes("AGY fixture"))');
+    assert.equal(await evaluate('document.querySelector("dialog[aria-label=帐号用量][open]")?.classList.contains("usage-dialog-wide")'), true);
     await evaluate('[...document.querySelectorAll(".usage-result")].find(b=>b.textContent.includes("AGY fixture")).querySelector("button").click()');
     await until('document.querySelector(".usage-results").textContent.includes("剩余 0%")');
     assert(await evaluate('document.querySelector(".usage-results").textContent.includes("未知")'));
@@ -925,6 +977,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('!document.querySelector("dialog[aria-label=帐号用量]")');
     await verifyChatActions(evaluate, store, chat, crossChat);
     await verifyRemainingParity(evaluate, store, chat, crossChat);
+    await verifyV2ParityRegressions(evaluate, store, emit, chat);
   }
   store.close();
   console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');

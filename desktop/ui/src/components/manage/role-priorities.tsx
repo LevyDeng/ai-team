@@ -14,7 +14,7 @@ declare global {
       priorityView(host: HTMLElement, options: {
         rules: () => WorkflowPriority[]; roles: () => WorkspaceSnapshot['roles']
         edit: (rule?: WorkflowPriority) => void
-        icon: () => string; roleAvatar: () => string
+        icon: (name: string) => string; roleAvatar: (role: WorkspaceSnapshot['roles'][number]) => string
       }): () => void
       editPriority(host: HTMLElement, rule: WorkflowPriority | undefined,
         roles: WorkspaceSnapshot['roles'], catalog: unknown, remove: () => Promise<void>): () => WorkflowPriority
@@ -22,6 +22,18 @@ declare global {
   }
 }
 window.deskWorkflowRatings = ratings
+
+const htmlEscape = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char))
+const priorityIcons: Record<string, string> = {
+  plus: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-inline-end:4px"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+  search: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-inline-end:4px"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  edit: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;margin-inline-end:4px"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+}
+function renderRoleAvatar(role: WorkspaceSnapshot['roles'][number]) {
+  const src = role.avatarUrl?.startsWith('data:image/') ? role.avatarUrl : ''
+  const inner = src ? `<img src="${htmlEscape(src)}" alt="" />` : htmlEscape((role.name || 'AI').slice(0, 2))
+  return `<span class="avatar" aria-hidden="true" style="width:20px;height:20px;font-size:10px">${inner}</span>`
+}
 
 export function RolePriorities({ snapshot, close }: { snapshot: WorkspaceSnapshot; close: () => void }) {
   const [editing, setEditing] = useState<{ rule?: WorkflowPriority }>()
@@ -37,7 +49,7 @@ export function RolePriorities({ snapshot, close }: { snapshot: WorkspaceSnapsho
     if (!host.current) return
     refresh.current = window.deskWorkflowUI.priorityView(host.current, {
       rules: () => current.current.workflowPriorities || [], roles: () => current.current.roles,
-      edit: rule => setEditing({ rule }), icon: () => '', roleAvatar: () => '',
+      edit: rule => setEditing({ rule }), icon: (name) => priorityIcons[name] || '', roleAvatar: renderRoleAvatar,
     })
     return () => { refresh.current = undefined }
   }, [])

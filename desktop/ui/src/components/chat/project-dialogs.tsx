@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { actionError, desk, type Chat, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -186,53 +186,149 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
   </form>
 }
 
-export function ImportProjects({ locations, onImported, close }: {
-  locations: WorkspaceSnapshot['locations']; onImported: (id: string) => void; close: () => void
+type ImportRoleOption = Role & { locationId?: string; provider?: string }
+
+function defaultImportRole(roles: ImportRoleOption[], locationId: string, engine: string) {
+  const matching = roles.filter(role => role.enabled !== false && role.locationId === locationId && role.engine === engine)
+  return (matching.find(role => role.provider === 'native') || matching[0])?.id || '__auto__'
+}
+
+function formatImportTime(ts?: number) {
+  if (!ts) return ''
+  const date = new Date(ts)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export function ImportProjects({ locations, roles = [], onImported, close }: {
+  locations: WorkspaceSnapshot['locations']; roles?: ImportRoleOption[]; onImported: (id: string) => void; close: () => void
 }) {
   const [locationId, setLocationId] = useState('local')
   const [codexHome, setCodexHome] = useState('')
   const [claudeDir, setClaudeDir] = useState('')
   const [projects, setProjects] = useState<ImportProject[]>()
   const [engines, setEngines] = useState(['codex', 'claude'])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState('')
   const [merge, setMerge] = useState(true)
+  const [roleMap, setRoleMap] = useState<{ codex: string; claude: string }>(() => ({
+    codex: defaultImportRole(roles, 'local', 'codex'),
+    claude: defaultImportRole(roles, 'local', 'claude'),
+  }))
+  const [projectSelected, setProjectSelected] = useState<Record<string, boolean>>({})
+  const [projectNames, setProjectNames] = useState<Record<string, string>>({})
+  const [projectMerge, setProjectMerge] = useState<Record<string, string>>({})
+  const [sessionSelected, setSessionSelected] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const request = useRef(false)
   const key = (project: ImportProject, engine: string, id: string) => JSON.stringify([project.key, engine, id])
-  async function scan() {
-    if (!desk || request.current || !engines.length) return
+  const currentLocation = locations.find((location) => location.id === locationId)
+  const isLocal = !currentLocation || currentLocation.type === 'local'
+  const enabledRoles = roles.filter((role) => role.enabled !== false)
+
+  function seedSelections(list: ImportProject[], preferMerge: boolean) {
+    const nextProj: Record<string, boolean> = {}
+    const nextNames: Record<string, string> = {}
+    const nextMerge: Record<string, string> = {}
+    const nextSess: Record<string, boolean> = {}
+    for (const project of list) {
+      nextProj[project.key] = project.sessions.some((session) => !session.alreadyImported)
+      nextNames[project.key] = project.name
+      nextMerge[project.key] = preferMerge && project.existingMatches?.length ? project.existingMatches[0].id : ''
+      for (const session of project.sessions) {
+        nextSess[key(project, session.engine, session.sessionId)] = !session.alreadyImported
+      }
+    }
+    setProjectSelected(nextProj)
+    setProjectNames(nextNames)
+    setProjectMerge(nextMerge)
+    setSessionSelected(nextSess)
+  }
+
+  async function scan(overrides?: { locationId?: string; engines?: string[]; codexHome?: string; claudeDir?: string }) {
+    const targetLocation = overrides?.locationId ?? locationId
+    const targetEngines = overrides?.engines ?? engines
+    const targetCodexHome = overrides?.codexHome ?? codexHome
+    const targetClaudeDir = overrides?.claudeDir ?? claudeDir
+    if (!desk || request.current || !targetEngines.length) return
     request.current = true
     setPending(true)
     setError('')
     try {
-      const result = await desk['project-import-scan']({ locationId, engines, codexHome, claudeDir })
+      const result = await desk['project-import-scan']({
+        locationId: targetLocation, engines: targetEngines, codexHome: targetCodexHome, claudeDir: targetClaudeDir,
+      })
       setProjects(result.projects)
-      setSelected(new Set())
+      seedSelections(result.projects, merge)
     } catch (reason) { setError(actionError(reason, '扫描失败，请检查位置连接与 CLI 会话目录。')) }
     finally { setPending(false); request.current = false }
   }
+
+  useEffect(() => {
+    if (locationId === 'local') void scan({ locationId: 'local' })
+  }, [])
+
   async function importSelected() {
     if (!desk || request.current || !projects?.length) return
-    const chosen = projects.map((project) => ({
-      cwd: project.cwd, name: project.name, mergeProjectId: merge ? project.existingMatches?.[0]?.id || '' : '',
-      sessions: project.sessions.filter((session) => selected.has(key(project, session.engine, session.sessionId))),
-    })).filter((project) => project.sessions.length)
+    const chosen = projects.filter((project) => projectSelected[project.key]).map((project) => ({
+      cwd: project.cwd,
+      name: (projectNames[project.key] ?? project.name).trim() || project.name,
+      mergeProjectId: projectMerge[project.key] || '',
+      sessions: project.sessions.filter((session) => sessionSelected[key(project, session.engine, session.sessionId)]),
+    }))
     if (!chosen.length) return
     request.current = true
     setPending(true)
     setError('')
     try {
-      const result = await desk['project-import-run']({ locationId, codexHome, claudeDir, projects: chosen })
+      const result = await desk['project-import-run']({ locationId, codexHome, claudeDir, roleMap, projects: chosen })
       if (result.projectIds?.[0]) onImported(result.projectIds[0])
       close()
     } catch (reason) { setError(actionError(reason, '无法导入所选会话。')) }
     finally { setPending(false); request.current = false }
   }
+
+  const needle = filter.trim().toLocaleLowerCase()
+  const visibleProjects = (projects || []).filter((project) =>
+    !needle || project.name.toLocaleLowerCase().includes(needle) || project.cwd.toLocaleLowerCase().includes(needle))
+
+  let newProjects = 0
+  let mergeProjects = 0
+  let chosenSessions = 0
+  for (const project of projects || []) {
+    if (!projectSelected[project.key]) continue
+    if (projectMerge[project.key]) mergeProjects++
+    else newProjects++
+    for (const session of project.sessions) {
+      if (sessionSelected[key(project, session.engine, session.sessionId)]) chosenSessions++
+    }
+  }
+  const totalProjects = newProjects + mergeProjects
+
+  function renderRoleSelect(engine: 'codex' | 'claude', label: string) {
+    const matching = enabledRoles.filter((role) => role.locationId === locationId && role.engine === engine)
+    const others = enabledRoles.filter((role) => !(role.locationId === locationId && role.engine === engine))
+    return <label className="dialog-field">{label} 会话绑定角色<select value={roleMap[engine]} disabled={pending}
+      onChange={(event) => { const next = event.currentTarget.value; setRoleMap((before) => ({ ...before, [engine]: next })) }}>
+      <option value="__auto__">自动匹配或新建默认 {label} 角色</option>
+      {matching.map((role) => <option key={role.id} value={role.id}>{role.name}（推荐 · 同位置）</option>)}
+      {!!others.length && <optgroup label="其他角色">
+        {others.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+      </optgroup>}
+    </select></label>
+  }
+
   return <>
     <h2>导入项目</h2>
     <label className="dialog-field">项目位置<select value={locationId} disabled={pending} onChange={(event) => {
-      setLocationId(event.currentTarget.value); setProjects(undefined); setSelected(new Set())
+      const next = event.currentTarget.value
+      setLocationId(next)
+      setCodexHome('')
+      setClaudeDir('')
+      setRoleMap({ codex: defaultImportRole(roles, next, 'codex'), claude: defaultImportRole(roles, next, 'claude') })
+      setProjects(undefined)
+      setProjectSelected({})
+      setSessionSelected({})
     }}>
       {locations.filter((location) => location.type === 'local' || (location.type === 'ssh' && location.os === 'linux'))
         .map((location) => <option key={location.id} value={location.id}>{location.type === 'local' ? '本机' : location.name}</option>)}
@@ -240,32 +336,117 @@ export function ImportProjects({ locations, onImported, close }: {
     <div className="dialog-options">{[['codex', 'Codex'], ['claude', 'Claude']].map(([id, name]) => <label key={id} className="check-row">
       <Checkbox disabled={pending} checked={engines.includes(id)} onCheckedChange={(value) => {
         setEngines((current) => value ? [...current, id] : current.filter((item) => item !== id))
-        setProjects(undefined); setSelected(new Set())
+        setProjects(undefined); setProjectSelected({}); setSessionSelected({})
       }} />{name}
-    </label>)}<Button variant="secondary" disabled={pending || !engines.length} onClick={() => void scan()}>{pending && !projects ? '正在扫描…' : '扫描会话'}</Button></div>
+    </label>)}<Button type="button" variant="secondary" disabled={pending || !engines.length} onClick={() => void scan()}>{pending && !projects ? '正在扫描…' : '扫描会话'}</Button></div>
     <details><summary>自定义会话目录</summary>
-      <label className="dialog-field">Codex 目录<input disabled={pending} value={codexHome} onChange={(event) => {
-        setCodexHome(event.currentTarget.value); setProjects(undefined); setSelected(new Set())
-      }} placeholder="留空使用默认目录" /></label>
-      <label className="dialog-field">Claude 目录<input disabled={pending} value={claudeDir} onChange={(event) => {
-        setClaudeDir(event.currentTarget.value); setProjects(undefined); setSelected(new Set())
-      }} placeholder="留空使用默认目录" /></label>
+      <label className="dialog-field">Codex 目录
+        <div className="role-executable">
+          <input disabled={pending} value={codexHome} onChange={(event) => {
+            setCodexHome(event.currentTarget.value); setProjects(undefined); setProjectSelected({}); setSessionSelected({})
+          }} placeholder="留空使用默认目录" />
+          {isLocal && <Button type="button" size="sm" variant="outline" disabled={pending} onClick={async () => {
+            try {
+              const [chosen] = await desk!.pick('folder', codexHome)
+              if (chosen) { setCodexHome(chosen); setProjects(undefined); setProjectSelected({}); setSessionSelected({}) }
+            } catch (reason) { setError(actionError(reason, '无法打开目录选择器。')) }
+          }}>浏览…</Button>}
+        </div>
+      </label>
+      <label className="dialog-field">Claude 目录
+        <div className="role-executable">
+          <input disabled={pending} value={claudeDir} onChange={(event) => {
+            setClaudeDir(event.currentTarget.value); setProjects(undefined); setProjectSelected({}); setSessionSelected({})
+          }} placeholder="留空使用默认目录" />
+          {isLocal && <Button type="button" size="sm" variant="outline" disabled={pending} onClick={async () => {
+            try {
+              const [chosen] = await desk!.pick('folder', claudeDir)
+              if (chosen) { setClaudeDir(chosen); setProjects(undefined); setProjectSelected({}); setSessionSelected({}) }
+            } catch (reason) { setError(actionError(reason, '无法打开目录选择器。')) }
+          }}>浏览…</Button>}
+        </div>
+      </label>
     </details>
-    {projects && <div className="import-results">
-      {!projects.length && <p>没有找到可导入的项目。</p>}
-      {projects.map((project) => <details key={project.key}><summary>{project.name} · {project.sessions.length} 条会话</summary>
-        <p className="import-path">{project.cwd}</p>
-        {project.sessions.map((session) => {
-          const id = key(project, session.engine, session.sessionId)
-          return <label key={id} className="check-row"><Checkbox checked={selected.has(id)} disabled={pending || session.alreadyImported} onCheckedChange={(value) => {
-            setSelected((before) => { const next = new Set(before); if (value) next.add(id); else next.delete(id); return next })
-          }} />{session.title || '未命名会话'}{session.alreadyImported ? '（已导入）' : ''}</label>
-        })}
-      </details>)}
+    {!!enabledRoles.length && <div className="management-fields">
+      {renderRoleSelect('codex', 'Codex')}
+      {renderRoleSelect('claude', 'Claude')}
     </div>}
-    {projects && <label className="check-row"><Checkbox checked={merge} onCheckedChange={(value) => setMerge(value === true)} />优先合并到同目录项目</label>}
+    {projects && <>
+      <div className="dialog-options">
+        <input type="search" aria-label="筛选可导入项目" placeholder="筛选项目名或路径…" value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)} style={{ flex: 1, minWidth: 0 }} />
+        <Button type="button" size="sm" variant="ghost" disabled={pending || !visibleProjects.length} onClick={() => {
+          setProjectSelected((before) => {
+            const next = { ...before }
+            for (const project of visibleProjects) next[project.key] = true
+            return next
+          })
+        }}>全选</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={pending || !visibleProjects.length} onClick={() => {
+          setProjectSelected((before) => {
+            const next = { ...before }
+            for (const project of visibleProjects) next[project.key] = false
+            return next
+          })
+        }}>取消全选</Button>
+      </div>
+      <div className="import-results">
+        {!visibleProjects.length && <p>{projects.length ? '没有匹配的项目。' : '没有找到可导入的项目。'}</p>}
+        {visibleProjects.map((project) => {
+          const checked = Boolean(projectSelected[project.key])
+          const mergeId = projectMerge[project.key] || ''
+          const selectedCount = project.sessions.filter((session) => sessionSelected[key(project, session.engine, session.sessionId)]).length
+          return <div key={project.key} className="management-row" style={{ display: 'grid', gap: 6, paddingBlock: 8 }}>
+            <div className="dialog-options" style={{ flexWrap: 'wrap' }}>
+              <Checkbox disabled={pending} checked={checked} aria-label={'选择项目 ' + project.name} onCheckedChange={(value) => {
+                setProjectSelected((before) => ({ ...before, [project.key]: value === true }))
+              }} />
+              {mergeId ? <strong>{project.name}</strong> : <input type="text" maxLength={100} aria-label="项目名称" disabled={pending}
+                value={projectNames[project.key] ?? project.name}
+                onChange={(event) => { const next = event.currentTarget.value; setProjectNames((before) => ({ ...before, [project.key]: next })) }}
+                style={{ flex: 1, minWidth: 140 }} />}
+              <small className="tool-empty">已选 {selectedCount} / {project.sessions.length} 条会话</small>
+            </div>
+            <p className="import-path">{project.cwd}</p>
+            {!!project.existingMatches?.length && <label className="dialog-field">同目录已有项目
+              <select disabled={pending} aria-label={'项目 ' + project.name + ' 合并方式'} value={mergeId}
+                onChange={(event) => { const next = event.currentTarget.value; setProjectMerge((before) => ({ ...before, [project.key]: next })) }}>
+                {project.existingMatches.map((match) => <option key={match.id} value={match.id}>合并到已有项目「{match.name}」（会话独立）</option>)}
+                <option value="">不合并，创建为新项目</option>
+              </select>
+            </label>}
+            <details><summary>查看会话（{selectedCount}/{project.sessions.length}）</summary>
+              {project.sessions.map((session) => {
+                const id = key(project, session.engine, session.sessionId)
+                return <label key={id} className="check-row"><Checkbox checked={Boolean(sessionSelected[id])} disabled={pending} onCheckedChange={(value) => {
+                  const nextChecked = value === true
+                  setSessionSelected((before) => ({ ...before, [id]: nextChecked }))
+                  if (nextChecked) setProjectSelected((before) => ({ ...before, [project.key]: true }))
+                }} /><span>{session.engine === 'codex' ? '[Codex] ' : '[Claude] '}{session.title || '未命名会话'}
+                  {session.updatedAt ? <small className="tool-empty"> · {formatImportTime(session.updatedAt)}</small> : null}
+                  {session.alreadyImported ? <small className="tool-empty"> · 已导入过</small> : null}</span></label>
+              })}
+            </details>
+          </div>
+        })}
+      </div>
+      <label className="check-row"><Checkbox disabled={pending} checked={merge} onCheckedChange={(value) => {
+        const nextMerge = value === true
+        setMerge(nextMerge)
+        setProjectMerge((before) => {
+          const updated = { ...before }
+          for (const project of projects) {
+            if (project.existingMatches?.length) updated[project.key] = nextMerge ? project.existingMatches[0].id : ''
+          }
+          return updated
+        })
+      }} />优先合并到同目录项目</label>
+      <p className="tool-empty">{totalProjects
+        ? `已选：新建 ${newProjects} 个项目、合并 ${mergeProjects} 个项目、导入 ${chosenSessions} 条独立会话`
+        : '尚未选择要导入的项目'}</p>
+    </>}
     {error && <p role="alert">{error}</p>}
-    <footer><Button variant="ghost" onClick={close}>关闭</Button>
-      <Button disabled={pending || !selected.size} onClick={() => void importSelected()}>导入所选会话</Button></footer>
+    <footer><Button type="button" variant="ghost" onClick={close}>关闭</Button>
+      <Button type="button" disabled={pending || !totalProjects} onClick={() => void importSelected()}>{pending && projects ? '正在导入…' : '导入所选会话'}</Button></footer>
   </>
 }

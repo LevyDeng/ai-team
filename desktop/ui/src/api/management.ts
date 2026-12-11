@@ -21,32 +21,33 @@ export interface Location {
 }
 export type LocationDraft = Omit<Location, 'id' | 'type'> & { id?: string; passphrase?: string; mcpToken?: string }
 export interface TunnelStatus {
-  state: string; remotePort?: number; error?: string
+  state: string; remotePort?: number; error?: string; syncedRemoteEnv?: boolean; remoteEnvPath?: string
   directoryRequests?: { directory: string; access: string; status: string }[]
   commandRequests?: { directory: string; count: number; status: string }[]
 }
 export interface Skill {
-  id: string; name: string; command: string; enabled?: boolean; source?: string; sourceLabel?: string
+  id: string; name: string; command: string; enabled?: boolean; source?: string; sourceLabel?: string; locationName?: string
   folder?: string; description?: string; kind?: string; provider?: string; baseUrl?: string
-  model?: string; proxyMode?: string; hasKey?: boolean; instructions?: string
+  model?: string; proxyMode?: string; hasKey?: boolean; ready?: boolean; instructions?: string
+  userInvocable?: boolean; modelInvocable?: boolean
 }
 export interface SkillSource {
   id: string; label: string; enabled: boolean; locationId: string; prefix: string
-  defaultPrefix: string; directory: string; count: number; error?: string
+  defaultPrefix: string; directory: string; count: number; error?: string; skills?: { name: string; command: string }[]
 }
 export interface CliRow {
   engine: string; installed: string; latest: string; usingManaged: number; available: boolean
-  pending?: string; status?: string
+  pending?: string; status?: string; blockers?: string[]; roleCount?: number; external?: number; error?: string
 }
 export interface PhoneState {
-  running: boolean; port: number; preferredPort: number; displayAddress: string; lanUrl: string
+  running: boolean; port: number; preferredPort: number; displayAddress: string; lanUrl: string; publicUrl?: string; connectedCount?: number
   addresses: { address: string; name: string }[]; remoteTunnelSupported: boolean; remoteEnabled: boolean
   publicBaseUrl: string; remoteLocationId: string; allowSensitiveRemote: boolean
-  remoteTunnel: { candidates: { id: string; name: string }[] }
-  pairing?: { qr: string; url: string; expiresAt: number } | null
+  remoteTunnel: { ready?: boolean; activeLocationName?: string; candidates: { id: string; name: string; state?: string }[] }
+  pairing?: { qr: string; url: string; token?: string; expiresAt: number } | null
   defaultDeviceDays: number
   expiryPreferences?: { enabled: boolean; days: number }
-  devices: { id: string; name: string; online: boolean; expiresAt: number }[]
+  devices: { id: string; name: string; online: boolean; expiresAt: number; expiring?: boolean; expired?: boolean; lastSeenAt?: number; lastIp?: string }[]
 }
 
 export interface ModelOffering {
@@ -64,7 +65,7 @@ export interface ManagementDesk {
     models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string
   }>
   'agent-info'(role: Pick<RoleCatalogDraft, 'engine' | 'locationId' | 'executable' | 'acpArgs' | 'acpEnv'>): Promise<{
-    available?: boolean; executable?: string; version?: string; installed?: boolean; managed?: boolean
+    available?: boolean; executable?: string; version?: string; installed?: boolean; managed?: boolean; error?: string
   }>
   'agent-guide'(engine: string, preset?: string): Promise<void>
   'agent-install'(engine: string): Promise<{ executable?: string; version?: string }>
@@ -81,6 +82,9 @@ export interface ManagementDesk {
   'avatar-list'(): Promise<{ presets: Portrait[]; uploads: Portrait[] }>
   'avatar-upload'(): Promise<Portrait | null>
   'skill-get'(id: string): Promise<Skill>
+  'skill-models'(value: { id?: string; provider: string; baseUrl?: string; proxyMode?: string; apiKey?: string; clearKey?: boolean }, options?: { force?: boolean }): Promise<{
+    models: { id: string; label?: string }[]; cached?: boolean; warning?: string; autoModel?: string
+  }>
   'skill-save'(value: Omit<Skill, 'id'> & { id?: string; apiKey?: string; clearKey?: boolean }): Promise<Skill>
   'skill-enabled'(id: string, enabled: boolean): Promise<boolean>
   'skill-delete'(id: string): Promise<void>

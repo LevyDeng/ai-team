@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
-import { actionError, desk, type Attachment, type Chat, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
+import { actionError, desk, type Attachment, type Chat, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
+import type { ModelOffering, Skill } from '@/api/management'
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { roleRules } from '@/components/manage/role-controls'
 import type { SendShortcut } from '@/lib/send-shortcut'
 import { formatSchedule, ScheduledMessages, SchedulePicker, type ScheduledTask } from './message-schedule'
 import '../../../../workbench/mentions.js'
@@ -24,7 +26,23 @@ type ComposerApi = ChatDesk & {
   'schedule-edit'(chatId: string, id: string, at: number | null): Promise<void>
   'force-stop'(chatId: string, target: string): Promise<void>
 }
+type AgentTerminal = TerminalInfo & { steerReady?: boolean; taskState?: string }
 type MentionRole = Role & { guest?: boolean; mentionAllowed?: boolean }
+type BrowserSpeechResult = { isFinal: boolean; 0?: { transcript?: string } }
+interface BrowserSpeechRecognition {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  maxAlternatives: number
+  onstart: (() => void) | null
+  onresult: ((event: { results: ArrayLike<BrowserSpeechResult> }) => void) | null
+  onerror: ((event: { error?: string }) => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+}
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition
+
 const mentions = (window as Window & typeof globalThis & { deskMentions: {
   choices(roles: MentionRole[]): Array<MentionRole & { label: string }>
   projectGuestIds(chat: Chat, project?: Project): string[]
@@ -39,6 +57,34 @@ const draftWrites = new Map<string, Promise<unknown>>()
 const unsavedDrafts = new Set<string>()
 const draftOwners = new Map<string, symbol>()
 const draftSchedules = new Map<string, number>()
+
+const VOICE_AUTO_SEND_KEY = 'ai_team_voice_auto_send'
+const externalConversationEngines = new Set(['gemini-web', 'slack-chat', 'zcode'])
+const defaultEfforts = ['low', 'medium', 'high', 'xhigh']
+const effortLabels: Record<string, string> = {
+  none: '关闭推理',
+  minimal: '最低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '很高',
+  'extra-high': '很高',
+  max: '最高',
+}
+
+const discussionLabels: Record<string, string> = {
+  complete: 'AI 判断讨论已收敛，提前结束',
+  needs_user: '讨论已暂停：需要你的信息或决定',
+  unconfirmed: '结束判定不完整，已停止自动追加',
+  limit: '已达到轮数上限，是否继续由你决定',
+  paused: '讨论已手动结束',
+  failed: '角色调用失败，后续发言已停止',
+  moderator_failed: '主持人协调未完成，已停止自动追加',
+  moderator_budget: '主持人压缩达到本次任务上限，已暂停以控制消耗',
+  answered: '已完成本次作答',
+  summary: '总结已完成',
+}
+
 const queueReasons: Record<string, string> = {
   restart: '工作台已重开，确认后继续发送。', manual: '已手动暂停队列。', failed: '当前任务失败，后续消息已保留。',
   needs_user: '当前任务需要你的信息或决定。', unconfirmed: '讨论结束状态未确认，请检查回复后继续。',
@@ -48,6 +94,101 @@ const queueReasons: Record<string, string> = {
   stop_unconfirmed: '任务尚未确认停止。请检查任务输出和进程后再继续队列。',
   terminal_ended: '交互终端已结束，请检查后继续。',
 }
+
+// Preload's onFiles binds window listeners once without returning an unsubscribe handle.
+// Register a single module-level bridge and delegate to the currently active composer.
+let filesHookInstalled = false
+let activeFileDropHandler: { onDrop: (paths: string[]) => void; onDrag: (dragging: boolean) => void } | null = null
+function registerFileDropHandler(handler: { onDrop: (paths: string[]) => void; onDrag: (dragging: boolean) => void }) {
+  activeFileDropHandler = handler
+  if (!filesHookInstalled && desk?.onFiles && !desk.isMobileWeb) {
+    filesHookInstalled = true
+    desk.onFiles(
+      (paths) => activeFileDropHandler?.onDrop(paths),
+      (dragging) => activeFileDropHandler?.onDrag(dragging),
+    )
+  }
+  return () => {
+    if (activeFileDropHandler === handler) activeFileDropHandler = null
+  }
+}
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | undefined {
+  const win = window as Window & { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor }
+  return win.SpeechRecognition || win.webkitSpeechRecognition
+}
+
+function loadVoiceAutoSend(): boolean {
+  try { return localStorage.getItem(VOICE_AUTO_SEND_KEY) === '1' }
+  catch { return false }
+}
+
+function saveVoiceAutoSend(enabled: boolean) {
+  try { localStorage.setItem(VOICE_AUTO_SEND_KEY, enabled ? '1' : '0') }
+  catch {}
+}
+
+function mergeVoiceText(prefix: string, spoken: string): string {
+  const a = String(prefix || '')
+  const b = String(spoken || '').trim()
+  if (!b) return a
+  if (!a.trim()) return b
+  const needsSpace = /[A-Za-z0-9]$/.test(a) && /^[A-Za-z0-9]/.test(b)
+  const endsWithSpace = /\s$/.test(a)
+  return a + (endsWithSpace ? '' : needsSpace ? ' ' : '') + b
+}
+
+function isMentionBoundary(character?: string): boolean {
+  return !character || /\s/u.test(character) || '([{，,:：;；。！？!?"'.includes(character)
+}
+
+function stripInlineCodeForMentions(text: string): string {
+  return text.replace(/(`+)[\s\S]*?\1/g, (match) => ' '.repeat(match.length))
+}
+
+function findActiveMention(value: string, caret: number): { start: number; end: number; query: string } | null {
+  const start = value.lastIndexOf('@', caret - 1)
+  if (start < 0 || !isMentionBoundary(value[start - 1])) return null
+  if (stripInlineCodeForMentions(value)[start] !== '@') return null
+  const query = value.slice(start + 1, caret)
+  if (query.length > 60 || /[\r\n]/.test(query)) return null
+  return { start, end: caret, query }
+}
+
+function findActiveSlash(value: string, caret: number): { start: number; end: number; query: string } | null {
+  const match = /^\s*\/([^\s/]*)$/.exec(value.slice(0, caret))
+  if (!match) return null
+  return { start: 0, end: caret, query: match[1] }
+}
+
+function decodeLocalFilePath(raw: string): string {
+  const trimmed = raw.trim()
+  if (!/^file:/i.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    let decoded = decodeURIComponent(parsed.pathname)
+    if (/^\/[A-Za-z]:\//.test(decoded)) decoded = decoded.slice(1)
+    return decoded
+  } catch {
+    return trimmed
+  }
+}
+
+function looksLikeAbsoluteLocalPath(value: string, snapshot: WorkspaceSnapshot): boolean {
+  const text = value.trim()
+  if (!text) return false
+  if (/^[A-Za-z]:[\\/]/.test(text)) return true
+  const localLoc = snapshot.locations.find((item) => item.id === 'local')
+  if (localLoc && localLoc.os !== 'windows' && text.startsWith('/')) return true
+  return false
+}
+
+function shortFileName(filePath: string): string {
+  const cleaned = filePath.trim().replace(/[\\/]+$/, '')
+  const parts = cleaned.split(/[\\/]/)
+  return parts[parts.length - 1] || cleaned
+}
+
 function persistDraft(chatId: string, value: string) {
   const pending = draftWrites.get(chatId)
   const write = () => desk?.draft(chatId, value)
@@ -57,11 +198,11 @@ function persistDraft(chatId: string, value: string) {
   void next.then(cleanup, cleanup)
   return next
 }
-const efforts = [['', '跟随角色'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '很高']]
 
-export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequest }: {
+export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequest, quoteRequest }: {
   chat: ComposerChat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (mode: SendShortcut) => void
   restoreRequest?: { messageId: string; sequence: number }
+  quoteRequest?: { path: string; messageId?: string; sequence: number }
 }) {
   const modifiedSend = shortcut === 'ctrl-enter'
   const modifier = desk?.platform === 'darwin' ? 'Cmd' : 'Ctrl'
@@ -72,13 +213,42 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const [autoStop, setAutoStop] = useState(chat.autoStop ?? true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [mention, setMention] = useState('')
+  const [notice, setNotice] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [mentionRange, setMentionRange] = useState<{ start: number; end: number; query: string } | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
+  const [slashRange, setSlashRange] = useState<{ start: number; end: number; query: string } | null>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const [strategyExpanded, setStrategyExpanded] = useState(false)
   const [scheduledAt, setScheduledAt] = useState(() => draftSchedules.get(chat.id))
   const [schedulePicker, setSchedulePicker] = useState<{ task?: ScheduledTask }>()
+  const [agentTerminals, setAgentTerminals] = useState<AgentTerminal[]>([])
+  const [catalog, setCatalog] = useState<ModelOffering[]>([])
+
+  // Voice dictation state (Windows native Win+H, macOS Dictation, or browser Web Speech API).
+  const [voiceMode, setVoiceMode] = useState<'none' | 'windows' | 'mac' | 'web'>(() => (
+    desk?.isMobileWeb ? 'web' : 'none'
+  ))
+  const [voiceListening, setVoiceListening] = useState(false)
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [voiceStatus, setVoiceStatus] = useState('')
+  const [voiceAutoSend, setVoiceAutoSend] = useState(loadVoiceAutoSend)
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null)
+  const voiceManualStopRef = useRef(false)
+  const voiceStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const voiceAutoSendRef = useRef(voiceAutoSend)
+  voiceAutoSendRef.current = voiceAutoSend
+  const voiceModeRef = useRef(voiceMode)
+  voiceModeRef.current = voiceMode
+  const voiceListeningRef = useRef(voiceListening)
+  voiceListeningRef.current = voiceListening
+  const textRef = useRef(text)
+  textRef.current = text
+
   const strategyId = useId()
+  const modelListId = useId()
   const input = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const request = useRef(false)
@@ -105,6 +275,33 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const roleSettings = single && chat.roleSettings?.[single.id]
   const [model, setModel] = useState(roleSettings?.model || '')
   const [effort, setEffort] = useState(roleSettings?.effort || '')
+  const showQuickModel = Boolean(single && !externalConversationEngines.has(single.engine || ''))
+  const showQuickEffort = Boolean(showQuickModel && single && roleRules.supportsEffort(single.engine || ''))
+  const relayMode = chat.relayReplies !== false
+
+  function showBriefNotice(message: string, durationMs = 3000) {
+    setNotice(message)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    if (message && durationMs > 0) {
+      noticeTimerRef.current = setTimeout(() => setNotice(''), durationMs)
+    }
+  }
+
+  function showVoiceStatus(message: string, clearAfterMs = 0) {
+    setVoiceStatus(message)
+    if (voiceStatusTimerRef.current) clearTimeout(voiceStatusTimerRef.current)
+    if (message && clearAfterMs > 0) {
+      voiceStatusTimerRef.current = setTimeout(() => {
+        if (!voiceListeningRef.current) setVoiceStatus('')
+      }, clearAfterMs)
+    }
+  }
+
+  // Sync discussion settings from snapshot updates.
+  useEffect(() => {
+    setRounds(chat.maxRounds ?? 1)
+    setAutoStop(chat.autoStop ?? true)
+  }, [chat.id, chat.maxRounds, chat.autoStop])
 
   // The participant dialog can save overrides while the composer remains mounted.
   // Do not send an obsolete quick choice back over a newly saved setting.
@@ -112,6 +309,126 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     setModel(roleSettings?.model || '')
     setEffort(roleSettings?.effort || '')
   }, [single?.id, roleSettings?.model, roleSettings?.effort])
+
+  // Load cached/catalog models for quick model & effort controls in single-role chat.
+  useEffect(() => {
+    if (!desk || !single || !showQuickModel) {
+      setCatalog([])
+      return
+    }
+    let active = true
+    void desk.models(single, { force: false, model: roleSettings?.model || single.model }).then((result) => {
+      if (active) setCatalog(result.models || [])
+    }).catch(() => {
+      if (active) setCatalog([])
+    })
+    return () => { active = false }
+  }, [single?.id, single?.engine, single?.provider, single?.model, showQuickModel])
+
+  // Track interactive agent terminals to enable Codex steer ("插话").
+  useEffect(() => {
+    if (!desk || chat.disbandedAt || chat.workflow) {
+      setAgentTerminals([])
+      return
+    }
+    let active = true
+    void desk['agent-terminals']().then((list) => {
+      if (active) setAgentTerminals((list || []) as AgentTerminal[])
+    }).catch(() => {})
+    const unsubscribe = desk.on('agent-terminal', (event) => {
+      if (event.type === 'state') {
+        const info = event.info as AgentTerminal
+        setAgentTerminals((current) => {
+          const next = current.filter((item) => item.id !== info.id)
+          if (info.state !== 'ended') next.push(info)
+          return next
+        })
+      } else if (event.type === 'closed') {
+        setAgentTerminals((current) => current.filter((item) => item.id !== event.id))
+      }
+    })
+    return () => { active = false; unsubscribe() }
+  }, [chat.id, chat.disbandedAt, chat.workflow])
+
+  // Register drag-and-drop file attachment handling while this chat accepts input.
+  useEffect(() => {
+    if (!desk || desk.isMobileWeb || chat.disbandedAt || chat.workflow) return
+    const unregister = registerFileDropHandler({
+      onDrag: (over) => setDragging(over),
+      onDrop: (paths) => {
+        setDragging(false)
+        if (!paths.length) return
+        void act(() => desk!['attachment-stage'](chat.id, paths), '无法添加拖入的附件。')
+      },
+    })
+    return () => {
+      setDragging(false)
+      unregister()
+    }
+  }, [chat.id, chat.disbandedAt, chat.workflow])
+
+  // Detect desktop voice dictation capabilities and subscribe to Windows dictation status events.
+  useEffect(() => {
+    if (!desk) return
+    if (desk.isMobileWeb) {
+      setVoiceMode('web')
+      return
+    }
+    let active = true
+    const unsubscribe = desk.on('voice-dictation', (state) => {
+      if (!active || voiceModeRef.current !== 'windows') return
+      const open = Boolean(state?.open)
+      setVoiceListening(open)
+      if (!open) showVoiceStatus('')
+    })
+    if (typeof desk['voice-dictation'] === 'function') {
+      void desk['voice-dictation']('info').then((info) => {
+        if (!active) return
+        if (info?.supported && info.mode === 'mac') {
+          setVoiceMode('mac')
+        } else if (info?.supported) {
+          setVoiceMode('windows')
+          if (info.open) setVoiceListening(true)
+        } else if (getSpeechRecognitionCtor()) {
+          setVoiceMode('web')
+        } else {
+          setVoiceMode('none')
+        }
+      }).catch(() => {
+        if (active) setVoiceMode(getSpeechRecognitionCtor() ? 'web' : 'none')
+      })
+    } else {
+      setVoiceMode(getSpeechRecognitionCtor() ? 'web' : 'none')
+    }
+    return () => {
+      active = false
+      unsubscribe()
+      if (recognitionRef.current) {
+        voiceManualStopRef.current = true
+        try { recognitionRef.current.stop() } catch {}
+        recognitionRef.current = null
+      }
+      if (voiceStatusTimerRef.current) clearTimeout(voiceStatusTimerRef.current)
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    }
+  }, [])
+
+  // Poll Windows voice typing floating bar status while listening.
+  useEffect(() => {
+    if (!desk || voiceMode !== 'windows' || !voiceListening) return
+    const api = desk
+    let active = true
+    const poll = setInterval(() => {
+      if (!active || voiceBusy) return
+      void api['voice-dictation']('status').then((res) => {
+        if (active && !res?.open && voiceListeningRef.current) {
+          setVoiceListening(false)
+          showVoiceStatus('')
+        }
+      }).catch(() => {})
+    }, 2500)
+    return () => { active = false; clearInterval(poll) }
+  }, [voiceMode, voiceListening, voiceBusy])
 
   useEffect(() => {
     const owner = Symbol()
@@ -181,6 +498,77 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     finally { request.current = false; setBusy(false) }
   }
 
+  function insertQuotedPathText(targetPath: string) {
+    const snippet = '`' + targetPath.trim() + '`'
+    const current = textRef.current
+    const start = input.current?.selectionStart ?? current.length
+    const end = input.current?.selectionEnd ?? start
+    const before = current.slice(0, start)
+    const after = current.slice(end)
+    const lead = before && !/[\s([{（【「]$/.test(before) ? ' ' : ''
+    const trail = after && !/^[\s)\]}）】」，。！？、]/.test(after) ? ' ' : ' '
+    const inserted = lead + snippet + trail
+    const nextValue = before + inserted + after
+    const caret = before.length + inserted.length
+    edit(nextValue)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      try { input.current?.setSelectionRange(caret, caret) } catch {}
+    })
+  }
+
+  const handledQuote = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!desk || !quoteRequest || handledQuote.current === quoteRequest.sequence || chat.disbandedAt || chat.workflow) return
+    handledQuote.current = quoteRequest.sequence
+    const rawPath = quoteRequest.path.trim()
+    if (!rawPath) return
+    void (async () => {
+      const candidate = decodeLocalFilePath(rawPath)
+      const label = shortFileName(candidate)
+      if (looksLikeAbsoluteLocalPath(candidate, snapshot)) {
+        try {
+          await desk!['attachment-stage'](chat.id, [candidate])
+          input.current?.focus()
+          showBriefNotice('已引用到待发送附件：' + label)
+          return
+        } catch (reason) {
+          const detail = reason instanceof Error ? reason.message : ''
+          if (/at most 8 files|16 MiB|32 MiB/i.test(detail)) {
+            insertQuotedPathText(candidate)
+            showBriefNotice('已超出附件限制，已将路径引用填入输入框：' + label)
+            return
+          }
+        }
+      }
+      let resolvedPath = candidate
+      if (chat.projectId) {
+        try {
+          const result = await desk!.open(rawPath, chat.projectId, {
+            chatId: chat.id,
+            messageId: quoteRequest.messageId,
+            inspect: true,
+          })
+          const candidates = Array.isArray(result?.candidates) ? result.candidates : []
+          const fileCandidates = candidates.filter((item) => item && !item.directory && item.path)
+          if (fileCandidates.length === 1) {
+            resolvedPath = fileCandidates[0].path
+            try {
+              await desk!['attachment-stage'](chat.id, [resolvedPath])
+              input.current?.focus()
+              showBriefNotice('已引用到待发送附件：' + shortFileName(resolvedPath))
+              return
+            } catch {}
+          } else if (candidates.length === 1 && candidates[0]?.path) {
+            resolvedPath = candidates[0].path
+          }
+        } catch {}
+      }
+      insertQuotedPathText(resolvedPath)
+      showBriefNotice('已引用路径到输入框：' + shortFileName(resolvedPath))
+    })()
+  }, [quoteRequest?.sequence])
+
   const handledRestore = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (!desk || !restoreRequest || handledRestore.current === restoreRequest.sequence || chat.disbandedAt) return
@@ -197,7 +585,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       drafts.set(chat.id, result.text)
       markDraftClean(result.text)
       setText(result.text)
-      setMention('')
+      setMentionRange(null)
+      setSlashRange(null)
       requestAnimationFrame(() => input.current?.focus())
     }, '无法恢复这条消息的文字和附件。')
   }, [restoreRequest?.sequence])
@@ -223,31 +612,242 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       drafts.set(chat.id, restored.text)
       markDraftClean(restored.text)
       setText(restored.text)
-      setMention('')
+      setMentionRange(null)
+      setSlashRange(null)
       requestAnimationFrame(() => input.current?.focus())
     }, '无法还原待发消息，请先清空当前草稿和附件。')
   }
 
-  function submit(mode: 'queue' | 'interrupt') {
-    if (!desk || (!text.trim() && !files.length)) return
+  function persistDiscussion(nextRounds: number, nextAutoStop: boolean) {
+    if (!desk) return
+    const clamped = Math.min(50, Math.max(1, Math.round(Number.isFinite(nextRounds) ? nextRounds : 1)))
+    setRounds(clamped)
+    setAutoStop(nextAutoStop)
+    void desk['chat-discussion'](chat.id, { maxRounds: clamped, autoStop: nextAutoStop })
+      .catch((reason) => setError(actionError(reason, '无法保存群聊讨论设置。')))
+  }
+
+  async function saveQuickRoleSettings(nextModel: string, nextEffort: string) {
+    if (!desk || !single || !showQuickModel) return
+    const trimmedModel = nextModel.trim()
+    const effectiveEffort = showQuickEffort ? nextEffort : ''
+    if (trimmedModel === (roleSettings?.model || '') && effectiveEffort === (roleSettings?.effort || '')) return
+    try {
+      await desk['chat-role-settings'](chat.id, single.id, { model: trimmedModel, effort: effectiveEffort })
+      setError('')
+    } catch (reason) {
+      setError(actionError(reason, '无法保存本对话模型设置。'))
+    }
+  }
+
+  function stopWindowsDictationSilently() {
+    if (!desk || voiceModeRef.current !== 'windows' || !voiceListeningRef.current) return
+    setVoiceListening(false)
+    showVoiceStatus('')
+    void desk['voice-dictation']('stop').catch(() => {})
+  }
+
+  function focusInputEnd() {
+    const node = input.current
+    if (!node) return null
+    node.focus()
+    try {
+      const len = node.value.length
+      if (node.selectionStart === 0 && node.selectionEnd === 0 && len > 0) {
+        node.setSelectionRange(len, len)
+      }
+    } catch {}
+    return node
+  }
+
+  async function toggleWindowsDictation() {
+    if (!desk || voiceBusy) return
+    setVoiceBusy(true)
+    try {
+      if (voiceListeningRef.current) {
+        showVoiceStatus('正在关闭语音输入…')
+        const res = await desk['voice-dictation']('stop')
+        const stillOpen = Boolean(res?.open)
+        setVoiceListening(stillOpen)
+        showVoiceStatus(stillOpen ? '未能自动关闭，请点击浮窗右上角 ×' : '已关闭语音输入', 2200)
+        if (!stillOpen) focusInputEnd()
+      } else {
+        focusInputEnd()
+        showVoiceStatus('正在启动 Windows 语音输入…')
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        focusInputEnd()
+        const res = await desk['voice-dictation']('start')
+        if (res?.ok === false) {
+          setVoiceListening(false)
+          showVoiceStatus('无法触发 Win + H，请尝试手动按 Win + H 启动系统语音输入。', 4000)
+          return
+        }
+        const open = Boolean(res?.open || res?.triggered)
+        setVoiceListening(open)
+        showVoiceStatus(open ? 'Windows 语音输入已开启（点麦克风或发送即关闭）' : '')
+      }
+    } catch (reason) {
+      setVoiceListening(false)
+      showVoiceStatus(actionError(reason, 'Windows 语音输入操作失败，可手动按 Win + H。'), 4000)
+    } finally {
+      setVoiceBusy(false)
+    }
+  }
+
+  async function startMacDictation() {
+    if (!desk || voiceBusy) return
+    if (!focusInputEnd()) return
+    setVoiceBusy(true)
+    const manual = '请在「系统设置 → 键盘 → 听写」中开启听写，也可按键盘麦克风键或已设置的听写快捷键。'
+    try {
+      const result = await desk['voice-dictation']('start')
+      if (!result?.ok) throw new Error('无法启动听写。')
+      showVoiceStatus('可按 Esc 结束听写。若未启动，' + manual, 8500)
+    } catch {
+      showVoiceStatus('无法启动 macOS 听写。' + manual, 6000)
+    } finally {
+      setVoiceBusy(false)
+    }
+  }
+
+  function stopWebListening() {
+    voiceManualStopRef.current = true
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop() } catch {}
+    }
+  }
+
+  function startWebListening() {
+    const SpeechRec = getSpeechRecognitionCtor()
+    if (!SpeechRec) {
+      showVoiceStatus(
+        desk?.isMobileWeb
+          ? '当前浏览器不支持网页语音识别，请使用系统键盘语音输入或更换 Safari / Chrome。'
+          : '当前环境不支持内置语音识别，可使用系统听写或手机端浏览器语音输入。',
+        4500,
+      )
+      return
+    }
+    if (desk?.isMobileWeb && !window.isSecureContext) {
+      showVoiceStatus('局域网 HTTP 页面可能被浏览器限制麦克风，建议通过公网 HTTPS 地址或系统键盘语音输入。', 4500)
+    }
+    const baseText = textRef.current
+    let finalTranscript = ''
+    let interimTranscript = ''
+    voiceManualStopRef.current = false
+
+    const rec = new SpeechRec()
+    rec.lang = navigator.language || 'zh-CN'
+    rec.interimResults = true
+    rec.continuous = !voiceAutoSendRef.current
+    rec.maxAlternatives = 1
+
+    rec.onstart = () => {
+      setVoiceListening(true)
+      showVoiceStatus(voiceAutoSendRef.current ? '正在聆听（说完自动发送）…' : '正在聆听（点麦克风结束）…')
+    }
+    rec.onresult = (event) => {
+      let nextFinal = ''
+      let nextInterim = ''
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i]
+        const part = res[0]?.transcript || ''
+        if (res.isFinal) nextFinal += part
+        else nextInterim += part
+      }
+      finalTranscript = nextFinal
+      interimTranscript = nextInterim
+      const combined = mergeVoiceText(baseText, (finalTranscript + interimTranscript).trim())
+      edit(combined)
+    }
+    rec.onerror = (event) => {
+      const code = event?.error || ''
+      if (code === 'aborted' || (code === 'no-speech' && voiceManualStopRef.current)) return
+      const messages: Record<string, string> = {
+        'not-allowed': '麦克风权限被拒绝，请在系统或浏览器设置中允许麦克风访问。',
+        'service-not-allowed': '当前浏览器未启用语音识别服务，可使用系统键盘听写。',
+        'audio-capture': '未检测到可用的麦克风设备。',
+        'no-speech': '未检测到语音输入，请重试。',
+        network: desk?.isMobileWeb
+          ? '语音识别网络异常，请检查网络连接后重试。'
+          : '内置语音识别服务暂不可用，请使用系统键盘听写或通过手机端访问。',
+      }
+      showVoiceStatus(messages[code] || `语音识别失败（${code || '未知错误'}）。`, 4500)
+    }
+    rec.onend = () => {
+      const spoken = (finalTranscript || interimTranscript).trim()
+      const merged = spoken ? mergeVoiceText(baseText, spoken) : baseText
+      if (spoken) edit(merged)
+      setVoiceListening(false)
+      recognitionRef.current = null
+      if (spoken && voiceAutoSendRef.current) {
+        showVoiceStatus('已自动发送', 1800)
+        submit('queue', merged)
+      } else if (spoken) {
+        showVoiceStatus('已填入输入框，确认后点发送', 2200)
+        focusInputEnd()
+      } else {
+        showVoiceStatus('')
+      }
+    }
+
+    recognitionRef.current = rec
+    try {
+      rec.start()
+    } catch {
+      recognitionRef.current = null
+      setVoiceListening(false)
+      showVoiceStatus('无法启动语音识别，请稍后重试。', 3500)
+    }
+  }
+
+  function handleVoiceClick() {
+    if (voiceMode === 'mac') {
+      void startMacDictation()
+    } else if (voiceMode === 'windows') {
+      void toggleWindowsDictation()
+    } else if (voiceMode === 'web') {
+      if (voiceListening) stopWebListening()
+      else startWebListening()
+    }
+  }
+
+  function submit(mode: 'queue' | 'interrupt' | 'steer', overrideText?: string) {
+    const bodyText = overrideText !== undefined ? overrideText : text
+    if (!desk || (!bodyText.trim() && !files.length)) return
+    if (mode === 'steer' && files.length) {
+      setError('插话仅支持文字，请先移除附件。')
+      return
+    }
+    stopWindowsDictationSilently()
     const api = desk
     void act(async () => {
       if (timer.current !== null) clearTimeout(timer.current)
       const at = mode === 'queue' ? scheduledAt : undefined
       let roleIds: string[] = []
       if (at) {
-        const target = mentions.resolve(text, mentionRoles, chat.defaultReplyRoleIds)
+        const target = mentions.resolve(bodyText, mentionRoles, chat.defaultReplyRoleIds)
         if (target.blockedGuestIds?.length || target.disabledRoleIds?.length) throw new Error('有点名角色已禁用或无法在此对话发言。')
         if (target.explicit && !target.content && !files.length) throw new Error('请在点名后输入消息，或添加附件。')
         if (!target.roleIds.length) throw new Error('此对话没有已启用的角色，请先启用或邀请一位角色。')
         roleIds = target.roleIds
       }
-      await persistDraft(chat.id, text)
-      markDraftClean(text)
-      if (single && (model !== (roleSettings?.model || '') || effort !== (roleSettings?.effort || ''))) {
-        await api['chat-role-settings'](chat.id, single.id, { model, effort })
+      await persistDraft(chat.id, bodyText)
+      markDraftClean(bodyText)
+      if (single && showQuickModel) {
+        const nextEffort = showQuickEffort ? effort : ''
+        if (model.trim() !== (roleSettings?.model || '') || nextEffort !== (roleSettings?.effort || '')) {
+          await api['chat-role-settings'](chat.id, single.id, { model: model.trim(), effort: nextEffort })
+        }
       }
-      const value = { chatId: chat.id, text, attachmentIds: files.map((file) => file.id), rounds, autoStop, mode }
+      const value = {
+        chatId: chat.id,
+        text: bodyText,
+        attachmentIds: mode === 'steer' ? [] : files.map((file) => file.id),
+        rounds,
+        autoStop,
+        mode,
+      }
       const result = at
         ? await composerApi!['schedule-message']({ ...value, roleIds }, at)
         : await api.send({ ...value, resolveMentions: true })
@@ -257,35 +857,92 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         markDraftClean('')
         setText('')
         chooseTime()
-        setMention('')
+        setMentionRange(null)
+        setSlashRange(null)
         setExpanded(false)
       }
     }, '消息未发送，请检查角色、附件与项目目录。')
   }
 
-  function updateText(value: string, caret: number) {
+  function updateText(value: string, caret: number, selectionEnd = caret) {
     edit(value)
     setMentionIndex(0)
-    setMention(value.slice(0, caret).match(/(?:^|\s)(@[^@\n]{0,40})$/)?.[1] ?? '')
+    setSlashIndex(0)
+    if (caret !== selectionEnd) {
+      setMentionRange(null)
+      setSlashRange(null)
+      return
+    }
+    const nextSlash = findActiveSlash(value, caret)
+    if (nextSlash) {
+      setSlashRange(nextSlash)
+      setMentionRange(null)
+      return
+    }
+    setSlashRange(null)
+    setMentionRange(findActiveMention(value, caret))
   }
 
   function insertMention(label: string) {
-    const at = input.current?.selectionStart ?? text.length
-    const from = Math.max(0, at - mention.length)
-    const insert = (from && !/\s$/.test(text.slice(0, from)) ? ' ' : '') + '@' + label + ' '
+    const range = mentionRange
+    const at = range?.end ?? input.current?.selectionStart ?? text.length
+    const from = range?.start ?? Math.max(0, at)
+    const insert = '@' + label + ' '
     edit(text.slice(0, from) + insert + text.slice(at))
-    setMention('')
+    setMentionRange(null)
     requestAnimationFrame(() => {
       input.current?.focus()
       input.current?.setSelectionRange(from + insert.length, from + insert.length)
     })
   }
 
+  function insertSlashSkill(skill: Skill) {
+    const end = slashRange?.end ?? input.current?.selectionStart ?? text.length
+    const insert = '/' + skill.command + ' '
+    edit(insert + text.slice(end))
+    setSlashRange(null)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(insert.length, insert.length)
+    })
+  }
+
+  const invocableSkills = (snapshot.skills || []).filter((skill) => skill.enabled !== false && skill.userInvocable !== false)
+  const matchingSkills = slashRange
+    ? invocableSkills.filter((skill) => [skill.name, skill.command, skill.description || ''].join(' ').toLowerCase().includes(slashRange.query.toLowerCase())).slice(0, 12)
+    : []
+
   const choices = mentions.choices(mentionRoles)
     .filter(entry => entry.id === 'all' ? roster.filter(role => role.enabled !== false).length > 1 :
       entry.enabled !== false && entry.mentionAllowed !== false)
     .map(entry => entry.label)
-  const matchingMentions = mention ? choices.filter((label) => label.toLowerCase().includes(mention.slice(1).trim().toLowerCase())) : []
+  const matchingMentions = mentionRange
+    ? choices.filter((label) => label.toLowerCase().includes(mentionRange.query.trim().toLowerCase()))
+    : []
+
+  const activeOffering = single && showQuickModel
+    ? roleRules.modelOffering(catalog, model.trim() || single.model || '')
+    : undefined
+  const effortLevels = activeOffering?.efforts
+    ?? (single && roleRules.effortNeedsCatalog(single.engine || '', single.provider || 'native') ? [] : defaultEfforts)
+  const effortOptions: Array<[string, string]> = [['', '跟随角色']]
+  if (activeOffering?.efforts?.length || effort === 'model-default') {
+    effortOptions.push(['model-default', '模型默认' + (activeOffering?.defaultEffort ? '（' + activeOffering.defaultEffort + '）' : '')])
+  }
+  for (const level of effortLevels) {
+    effortOptions.push([level, effortLabels[level] ? `${effortLabels[level]} (${level})` : level])
+  }
+  if (effort && !effortOptions.some(([key]) => key === effort)) {
+    effortOptions.push([effort, effort])
+  }
+
+  const resolvedRecipients = mentions.resolve(text, mentionRoles, chat.defaultReplyRoleIds)
+  const canSteer = Boolean(
+    !workflowBusy && !scheduledAt &&
+    resolvedRecipients.roleIds.length === 1 &&
+    agentTerminals.some((item) => item.chatId === chat.id && item.roleId === resolvedRecipients.roleIds[0] && item.state === 'ready' && item.steerReady),
+  )
+
   const freeze = busy || !desk
   if (chat.disbandedAt) return <p className="read-only">此群聊已解散，聊天记录只读。</p>
   const pendingInputs = chat.inputQueue || []
@@ -328,8 +985,23 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     {error && !schedulePicker && <p role="alert" className="message-note">{error}</p>}
   </section>
 
+  const lastDiscussion = chat.lastDiscussion
+  const showDiscussionResult = Boolean(lastDiscussion && !running && roster.length > 1)
+  const voiceButtonLabel = voiceMode === 'mac'
+    ? '启动 macOS 系统听写'
+    : voiceMode === 'windows'
+      ? (voiceListening ? '关闭 Windows 语音输入' : '启动 Windows 语音输入')
+      : (voiceListening ? '停止语音输入' : '开始语音听写')
+
   return <section className="composer" aria-label="消息输入区">
     {schedules}
+    {showDiscussionResult && lastDiscussion && <p className="discussion-result-banner" title="结束判定由 AI 给出，可能有误；你仍可发送消息继续讨论。">
+      {(discussionLabels[lastDiscussion.state || ''] || '本次讨论已结束') +
+        (lastDiscussion.rounds !== undefined && lastDiscussion.maxRounds !== undefined
+          ? ` · 完成 ${lastDiscussion.rounds} 轮 / 上限 ${lastDiscussion.maxRounds} 轮`
+          : '') +
+        (lastDiscussion.reason ? ' · ' + lastDiscussion.reason : '')}
+    </p>}
     {(running || inputBusy || forceStop) && <div className="run-status"><span className="run-dot" />
       <span role="status">{running ? `${roster.find((role) => role.id === running.roleId)?.name || '角色'} ${running.stopping ? '正在停止' : '正在发言'} · ${running.round}/${running.rounds} 轮` : forceStop?.unconfirmed ? '后台任务尚未确认结束，可重试强制结束。' : '任务处理中'}</span>
       {(running || (inputBusy && !forceStop?.unconfirmed)) && <Button type="button" size="sm" variant="ghost" disabled={freeze || running?.stopping}
@@ -380,11 +1052,11 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       <Button className="composer-strategy-toggle" type="button" variant="secondary" size="sm"
         aria-controls={strategyId} aria-expanded={strategyExpanded} aria-label="群聊策略"
         onClick={() => setStrategyExpanded(!strategyExpanded)}>
-        <span>{chat.relayReplies === false ? '独立作答' : '接力讨论'} · 最多 {rounds} 轮</span>
+        <span>{relayMode ? `接力讨论 · 最多 ${rounds} 轮` : '独立作答'}</span>
         <ChevronDown aria-hidden="true" />
       </Button>
       <div className="composer-group" id={strategyId}>
-        <select aria-label="群聊上下文传递" value={chat.relayReplies === false ? 'independent' : 'relay'} disabled={freeze}
+        <select aria-label="群聊上下文传递" value={relayMode ? 'relay' : 'independent'} disabled={freeze}
           onChange={(event) => { const relay = event.target.value === 'relay'; void act(() => desk!['chat-flow'](chat.id, relay), '无法更新群聊模式。') }}>
           <option value="relay">接力讨论</option><option value="independent">独立作答</option>
         </select>
@@ -392,21 +1064,44 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           onChange={(event) => { const id = event.target.value; void act(() => desk!['chat-order'](chat.id, [id, ...chat.roleIds.filter((other) => other !== id)]), '无法调整发言顺序。') }}>
           {roster.map((role) => <option key={role.id} value={role.id}>首位 · {role.name}</option>)}
         </select>
-        <label className="round-limit">最多 <input type="number" aria-label="讨论轮数上限" min={1} max={50} value={rounds}
-          onChange={(event) => setRounds(event.currentTarget.valueAsNumber || 1)} /> 轮</label>
-        <label><Switch checked={autoStop} onCheckedChange={setAutoStop} aria-label="允许提前结束" /> AI 判断提前结束</label>
+        {relayMode && <>
+          <label className="round-limit">最多 <input type="number" aria-label="讨论轮数上限" min={1} max={50} value={rounds} disabled={freeze}
+            onChange={(event) => {
+              const next = event.currentTarget.valueAsNumber
+              if (Number.isFinite(next)) persistDiscussion(next, autoStop)
+            }}
+            onBlur={() => persistDiscussion(rounds, autoStop)} /> 轮</label>
+          <label><Switch checked={autoStop} disabled={freeze} onCheckedChange={(checked) => persistDiscussion(rounds, checked)} aria-label="允许提前结束" /> AI 判断提前结束</label>
+        </>}
       </div>
     </div>}
-    <form className="composer-card" onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
+    <form className={'composer-card' + (dragging ? ' file-drag-over' : '')} onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
       <div className="input-area">
+        {matchingSkills.length > 0 && <div id="v2-slash-skills" className="mention-menu slash-skill-menu" aria-label="斜杠技能" role="listbox">
+          {matchingSkills.map((skill, index) => <Button type="button" key={skill.id} size="sm"
+            variant={slashIndex === index ? 'secondary' : 'ghost'} id={'slash-skill-option-' + index}
+            role="option" aria-selected={slashIndex === index}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertSlashSkill(skill)}>
+            <strong>/{skill.command} · {skill.name}</strong>
+            {(skill.description || (!skill.ready && skill.kind === 'image')) && <small>
+              {(!skill.ready && skill.kind === 'image' ? '待配置 · ' : '') + (skill.description || '')}
+            </small>}
+          </Button>)}
+        </div>}
         {matchingMentions.length > 0 && <div id="v2-mentions" className="mention-menu" aria-label="发言角色" role="listbox">
-          {matchingMentions.map((label, index) => <Button type="button" key={label} size="sm" variant={mentionIndex === index ? 'secondary' : 'ghost'} id={'mention-option-' + index} role="option" aria-selected={mentionIndex === index} onClick={() => insertMention(label)}>@{label}</Button>)}
+          {matchingMentions.map((label, index) => <Button type="button" key={label} size="sm"
+            variant={mentionIndex === index ? 'secondary' : 'ghost'} id={'mention-option-' + index}
+            role="option" aria-selected={mentionIndex === index}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertMention(label)}>@{label}</Button>)}
         </div>}
         <textarea ref={input} aria-label="消息输入框" rows={expanded ? 7 : 3} maxLength={150000}
           placeholder="发送消息，输入 @ 点名角色" value={text} readOnly={busy}
-          aria-autocomplete="list" aria-controls={matchingMentions.length ? 'v2-mentions' : undefined}
-          aria-activedescendant={matchingMentions.length ? 'mention-option-' + mentionIndex : undefined}
-          onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
+          aria-autocomplete="list"
+          aria-controls={matchingSkills.length ? 'v2-slash-skills' : matchingMentions.length ? 'v2-mentions' : undefined}
+          aria-activedescendant={matchingSkills.length ? 'slash-skill-option-' + slashIndex : matchingMentions.length ? 'mention-option-' + mentionIndex : undefined}
+          onChange={(event) => updateText(event.target.value, event.target.selectionStart, event.target.selectionEnd)}
           onPaste={(event) => {
             if ([...event.clipboardData.items].some((item) => item.type.startsWith('image/'))) {
               event.preventDefault()
@@ -414,20 +1109,44 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setMention('')
-            if (matchingMentions.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-              event.preventDefault()
-              const direction = event.key === 'ArrowUp' ? -1 : 1
-              setMentionIndex((current) => (current + direction + matchingMentions.length) % matchingMentions.length)
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Escape') {
+              if (mentionRange || slashRange) {
+                event.preventDefault()
+                setMentionRange(null)
+                setSlashRange(null)
+              }
               return
             }
-            if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
-            const modified = event.ctrlKey || event.metaKey
+            if (matchingSkills.length) {
+              if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault()
+                const direction = event.key === 'ArrowUp' ? -1 : 1
+                setSlashIndex((current) => (current + direction + matchingSkills.length) % matchingSkills.length)
+                return
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                event.preventDefault()
+                insertSlashSkill(matchingSkills[slashIndex] || matchingSkills[0])
+                return
+              }
+            }
             if (matchingMentions.length) {
-              if (modified) return
-              event.preventDefault()
-              insertMention(matchingMentions[mentionIndex] || matchingMentions[0])
-            } else if (modified === (shortcut === 'ctrl-enter')) {
+              if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault()
+                const direction = event.key === 'ArrowUp' ? -1 : 1
+                setMentionIndex((current) => (current + direction + matchingMentions.length) % matchingMentions.length)
+                return
+              }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+                event.preventDefault()
+                insertMention(matchingMentions[mentionIndex] || matchingMentions[0])
+                return
+              }
+            }
+            if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
+            const modified = event.ctrlKey || event.metaKey
+            if (modified === (shortcut === 'ctrl-enter')) {
               event.preventDefault()
               submit('queue')
             }
@@ -437,7 +1156,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 /> : <Maximize2 />}</Button>
       </div>
       {!!files.length && <ul className="draft-attachments">{files.map((file) => <DraftAttachment key={file.id}
-        chatId={chat.id} file={file} disabled={freeze} remove={() => void act(() => desk!['attachment-remove'](chat.id, file.id), '无法移除附件。')} />)}</ul>}
+        chatId={chat.id} projectId={chat.projectId} file={file} disabled={freeze}
+        remove={() => void act(() => desk!['attachment-remove'](chat.id, file.id), '无法移除附件。')} />)}</ul>}
       {!!scheduledAt && <div className="schedule-selection">
         <span>定时发送 · {formatSchedule(scheduledAt)}</span>
         <Button type="button" size="sm" variant="ghost" disabled={freeze} onClick={() => { setError(''); setSchedulePicker({}) }}>改时间</Button>
@@ -448,27 +1168,41 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           const selected = await desk!.pick('files')
           if (selected.length) await desk!['attachment-stage'](chat.id, selected)
         }, '无法添加附件。')}><Paperclip /></Button>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={desk?.isMobileWeb ? "选择图片" : "粘贴图片"} disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')}><Camera /></Button>
-        {!desk?.isMobileWeb && desk?.platform !== 'linux' && <Button type="button" size="icon-sm" variant="ghost" aria-label="开始语音听写" disabled={freeze} onClick={() => {
-          input.current?.focus()
-          void act(async () => { if (!(await desk!['voice-dictation']('start')).ok) throw new Error('无法开始听写。') }, '无法开始听写。')
-        }}><Mic /></Button>}
+        <Button type="button" size="icon-sm" variant="ghost" aria-label={desk?.isMobileWeb ? '选择图片' : '粘贴图片'} disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')}><Camera /></Button>
+        {voiceMode !== 'none' && <Button type="button" size="icon-sm" variant="ghost"
+          className={'voice-input-btn' + (voiceListening ? ' is-recording' : '')}
+          aria-label={voiceButtonLabel} title={voiceButtonLabel}
+          aria-pressed={voiceMode === 'mac' ? undefined : voiceListening}
+          disabled={freeze || voiceBusy}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={handleVoiceClick}><Mic /></Button>}
+        {voiceMode === 'web' && <label className="voice-auto-send" title="关闭时：语音识别文字先留在输入框；开启时：识别完毕自动发送">
+          <input type="checkbox" checked={voiceAutoSend} onChange={(event) => {
+            const next = event.currentTarget.checked
+            setVoiceAutoSend(next)
+            saveVoiceAutoSend(next)
+          }} />
+          <span>语音直发</span>
+        </label>}
         <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" onClick={() => {
           const from = input.current?.selectionStart ?? text.length
           const to = input.current?.selectionEnd ?? from
-          const insertion = from && !/\s$/.test(text.slice(0, from)) ? ' @' : '@'
-          edit(text.slice(0, from) + insertion + text.slice(to))
+          const insertion = from && !isMentionBoundary(text[from - 1]) ? ' @' : '@'
+          const nextValue = text.slice(0, from) + insertion + text.slice(to)
+          const caret = from + insertion.length
+          edit(nextValue)
+          setSlashRange(null)
           setMentionIndex(0)
-          setMention('@')
-          requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(from + insertion.length, from + insertion.length) })
+          setMentionRange({ start: caret - 1, end: caret, query: '' })
+          requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
         }}><AtSign /></Button>
-        {!!snapshot.skills?.some((skill) => skill.enabled !== false) && <DropdownMenu.Root>
+        {invocableSkills.length > 0 && <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="composer-skills">
             <Sparkles />技能<ChevronDown />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="tool-popover" side="top" align="start" sideOffset={6}
             onCloseAutoFocus={(event) => { event.preventDefault(); input.current?.focus() }}>
-            {snapshot.skills.filter((skill) => skill.enabled !== false).map((skill) =>
+            {invocableSkills.map((skill) =>
               <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
@@ -477,26 +1211,51 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
           {shortcutLabel}
         </Button>
-        {single && <><input aria-label="对话模型" value={model} maxLength={200} onChange={(event) => setModel(event.target.value)} placeholder={single.model || '跟随角色模型'} />
-          <select aria-label="推理强度" value={effort} onChange={(event) => setEffort(event.target.value)}>
-            {effort && !efforts.some(([key]) => key === effort) && <option value={effort}>{effort}</option>}
-            {efforts.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></>}
+        {single && showQuickModel && <>
+          <input aria-label="对话模型" list={modelListId} value={model} maxLength={200}
+            onChange={(event) => setModel(event.target.value)}
+            onBlur={() => {
+              const nextModel = model.trim()
+              if (roleRules.probesModelEffort(single.engine || '') && desk) {
+                void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
+                  if (result.models) setCatalog(result.models)
+                }).catch(() => {})
+              }
+              void saveQuickRoleSettings(nextModel, effort)
+            }}
+            placeholder={single.model || '跟随角色模型'} />
+          <datalist id={modelListId}>
+            {catalog.map((item) => <option key={item.id} value={item.id} label={item.label || undefined} />)}
+          </datalist>
+          {showQuickEffort && <select aria-label="推理强度" value={effort} onChange={(event) => {
+            const nextEffort = event.target.value
+            setEffort(nextEffort)
+            void saveQuickRoleSettings(model, nextEffort)
+          }}>
+            {effortOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>}
+        </>}
         <div className="send-actions">
           <Button type="button" size="icon-sm" variant="ghost" aria-label="设置定时发送" title="设置定时发送" disabled={freeze}
             onClick={() => { setError(''); setSchedulePicker({}) }}><Clock aria-hidden="true" /></Button>
-          {inputBusy && !workflowBusy && !scheduledAt && <Button type="button" variant="secondary" size="sm" disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>立即插队</Button>}
+          {canSteer && <Button type="button" variant="secondary" size="sm"
+            title={files.length ? '插话仅支持文字，请先移除附件' : '在当前任务运行中插入补充说明'}
+            disabled={freeze || !resolvedRecipients.content || files.length > 0}
+            onClick={() => submit('steer')}>插话</Button>}
+          {inputBusy && !workflowBusy && !scheduledAt && <Button type="button" variant="secondary" size="sm"
+            disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>立即插队</Button>}
           <Button type="submit" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />
             {scheduledAt ? '定时发送' : queuePending ? '加入队列' : '发送'}</Button>
         </div>
       </div>
     </form>
+    {(voiceStatus || notice) && <p role="status" className="voice-status">{voiceStatus || notice}</p>}
     {error && !schedulePicker && <p role="alert" className="message-note">{error}</p>}
   </section>
 }
 
-
-function DraftAttachment({ chatId, file, disabled, remove }: {
-  chatId: string; file: Attachment; disabled: boolean; remove: () => void
+function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
+  chatId: string; projectId: string; file: Attachment; disabled: boolean; remove: () => void
 }) {
   const [preview, setPreview] = useState(file.thumbnail)
   useEffect(() => {
@@ -508,9 +1267,13 @@ function DraftAttachment({ chatId, file, disabled, remove }: {
     return () => { active = false }
   }, [chatId, file.id, file.name, file.path, file.thumbnail])
 
-  return <li title={file.name || file.path}>
-    {preview ? <img src={preview} alt="" /> : <span className="attachment-icon"><File size={15} /></span>}
-    <span className="attachment-name">{file.name || file.path}</span>
+  const label = file.name || file.path
+  return <li title={file.path || label}>
+    <button type="button" className="draft-attachment-open" title={file.path || label} disabled={disabled || !desk}
+      onClick={() => void desk?.open(file.path, projectId, { chatId }).catch(() => {})}>
+      {preview ? <img src={preview} alt="" /> : <span className="attachment-icon"><File size={15} /></span>}
+      <span className="attachment-name">{label}</span>
+    </button>
     <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label="移除附件" onClick={remove}><X /></Button>
   </li>
 }

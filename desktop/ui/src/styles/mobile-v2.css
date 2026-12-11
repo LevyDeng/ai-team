@@ -99,7 +99,16 @@ html[data-mobile-workbench=v2] .workspace[data-reading=true] > :is(.titlebar, .r
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .project-workspace > :is(.projects, .tools-wrapper, .mobile-chat-scrim),
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main > .composer,
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-conversation-header,
-html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-guidance { display: none; }
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-guidance,
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .message-body footer button { display: none; }
+html[data-mobile-workbench=v2] #mobile-dir-dialog {
+  margin: auto; width: min(480px, 94vw); max-height: 80vh; padding: 16px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-xl);
+  background: var(--bg-elevated); color: var(--text-primary); overflow: auto;
+}
+html[data-mobile-workbench=v2] #mobile-dir-dialog::backdrop { background: rgb(0 0 0 / .45); }
+html[data-mobile-workbench=v2] #mobile-dir-dialog .mobile-dir-list { display: grid; gap: 4px; max-height: 45vh; overflow: auto; margin-block: 8px; }
+html[data-mobile-workbench=v2] #mobile-dir-dialog button { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-primary); text-align: start; }
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main { grid-area: 1 / 1; }
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-scroll { padding-top: 0; }
 html[data-mobile-workbench=v2] .mobile-reading-bar {
