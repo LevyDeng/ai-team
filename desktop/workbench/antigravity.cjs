@@ -16,9 +16,12 @@ function validateManifest(value){
   return value;
 }
 let installing=false;
-async function manifest(request=fetch){
-  if(process.platform!=='win32'||!['x64','arm64'].includes(process.arch))throw new Error('This managed Antigravity installer requires Windows x64 or ARM64.');
-  const platform=process.arch==='arm64'?'windows_arm64':'windows_amd64';
+async function manifest(request=fetch,platform){
+  if(!platform){
+    if(process.platform!=='win32'||!['x64','arm64'].includes(process.arch))throw new Error('This managed Antigravity installer requires Windows x64 or ARM64.');
+    platform=process.arch==='arm64'?'windows_arm64':'windows_amd64';
+  }
+  if(!/^(?:windows_(?:amd64|arm64)|linux_(?:amd64|arm64)(?:_musl)?)$/.test(platform))throw new Error('Unsupported Antigravity platform.');
   const response=await request('https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/'+platform+'.json',{signal:AbortSignal.timeout(20000),redirect:'error'});
   if(!response.ok)throw new Error('Could not read Google Antigravity release manifest.');
   const body=await response.text();
@@ -27,7 +30,7 @@ async function manifest(request=fetch){
 }
 async function installed(){
   if(!fs.existsSync(executable))return '';
-  const {stdout}=await run(executable,['--version'],{encoding:'utf8',windowsHide:true,timeout:15000});
+  const {stdout}=await run(executable,['--version'],{encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,AGY_CLI_DISABLE_AUTO_UPDATE:'true'}});
   return versionFromOutput(stdout);
 }
 async function install({request=fetch,expected}={}){
@@ -45,4 +48,4 @@ async function install({request=fetch,expected}={}){
     fs.renameSync(temporary,executable);return {engine:'antigravity',version:release.version,executable};
   }finally{installing=false;try{fs.unlinkSync(temporary);}catch{}}
 }
-module.exports={directory,executable,installed,latest:async request=>(await manifest(request)).version,install,validateManifest};
+module.exports={directory,executable,installed,latest:async (request,platform)=>(await manifest(request,platform)).version,install,validateManifest};

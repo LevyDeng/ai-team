@@ -386,8 +386,17 @@ async function run(window,store,app,directory,services) {
     const managed = store.state.locations.find(location => location.managed) ||
       { id: 'managed-test-host', name: 'Managed Test VPS', type: 'ssh', os: 'linux', managed: true };
     if (!store.state.locations.includes(managed)) store.state.locations.push(managed);
-    store.state.locations.push({ id: 'external-test-host', name: 'External Test VPS', type: 'ssh', os: 'linux' });
-    store.state.roles.push({ ...role, id: 'external-test-role', engine: 'cursor', locationId: 'external-test-host', enabled: false });
+    store.state.locations.push({ id: 'external-test-host', name: 'External Test VPS', type: 'ssh', os: 'linux', control: 'ssh' });
+    store.state.locations.push({ id: 'unconfigured-test-host', name: 'Unconfigured Test VPS', type: 'ssh', os: 'linux' });
+    store.state.roles.push({ ...role, id: 'external-test-role', engine: 'claude', locationId: 'external-test-host', enabled: false });
+    const locationScans = [];
+    services.cliLocationScan.scan = async location => {
+      locationScans.push(location.id);
+      return { rows: location.id !== 'external-test-host' ? [] : [
+        { engine: 'claude', file: '/opt/claude', roles: ['Fixture role'], supported: true, installed: '2.1.308', latest: '2.1.325', available: true },
+        { engine: 'antigravity', file: '/home/test/.local/bin/agy', roles: [], supported: true, installed: '1.5.10', latest: '1.5.28', available: true, unconfigured: true },
+      ] };
+    };
     const serverCalls = [];
     services.claudeUpdater.request = async operation => {
       serverCalls.push(operation);
@@ -418,8 +427,14 @@ async function run(window,store,app,directory,services) {
     await expect('document.querySelector(".cli-update-notice").textContent', '1 个 CLI 有可用更新。');
     assert.equal(await js("$('cli-managed-title').textContent"), '本机');
     assert.equal(await js("document.querySelector('.claude-location-name').textContent"), managed.name);
-    assert.equal(await js("$('cli-other-locations').querySelector('h3').textContent"), 'External Test VPS');
-    assert.equal(await js("$('cli-other-locations').querySelector('button').disabled"), true);
+    assert.equal(await js("document.querySelector('[data-location-check=external-test-host]').parentElement.querySelector('h3').textContent"), 'External Test VPS');
+    assert.equal(await js("document.querySelector('[data-location-check=external-test-host]').disabled"), false);
+    assert.equal(await js("!!document.querySelector('[data-location-check=unconfigured-test-host]')"), true);
+    await js("document.querySelector('[data-location-check=external-test-host]').click()");
+    await expect("$('cli-other-locations').textContent.includes('已安装但未配置为角色（1）')", true);
+    await expect("$('cli-other-locations').textContent.includes('当前版本 2.1.308 · 官方最新公开版 2.1.325（有较新版本）')", true);
+    await expect("$('cli-other-locations').textContent.includes('/home/test/.local/bin/agy')", true);
+    assert.deepEqual(locationScans, ['external-test-host']);
     assert.equal(await js("document.querySelectorAll('.cli-check').length"), 0);
     assert.equal(await js("Boolean($('app-update-release-page'))"), false);
     assert.equal(await js("Boolean($('app-update-check'))"), app.isPackaged);
@@ -440,6 +455,7 @@ async function run(window,store,app,directory,services) {
     await js("document.querySelector('[data-claude-action=check]').click()");
     await expect("document.querySelector('.claude-installed').textContent", '2.1.308');
     assert.deepEqual(serverCalls, ['check']);
+    assert.deepEqual(locationScans, ['external-test-host', 'local', managed.id]);
     assert.deepEqual(calls, ['check', 'check', 'install']);
     await js("document.querySelector('[data-settings-section=about]').click()");
     assert.equal(await js("Boolean($('about-release-link'))"), true);

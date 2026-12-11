@@ -3001,26 +3001,75 @@ function renderAppUpdate() {
   $('app-update-install').hidden = appUpdate.status !== 'ready';
 }
 
+function renderLocationScan(scan, scope = '') {
+  if (!scan) return scope ? '<p class="hint">' + esc(scope) + '</p>' : '';
+  if (scan.status === 'checking') return '<p class="hint" role="status">正在检查版本并查找已安装的 Agent…</p>';
+  if (scan.status === 'failed') return '<p class="hint" role="status">无法扫描此位置。请到「位置」测试连接后重试。</p>';
+  const renderRow = row => {
+    const label = row.engine === 'mcode' ? 'MiniMax Code' : engineLabel(row.engine);
+    const version = row.installed ? '当前版本 ' + row.installed : row.file && row.supported ? '未识别当前版本' : '';
+    const release = row.latest ? '官方最新公开版 ' + row.latest + (row.available ? '（有较新版本）' : '') :
+      row.installed ? '暂无可比较的公开版本' : '';
+    const details = [
+      ...(!row.supported ? ['当前未适配在此位置运行'] : []),
+      ...(!row.file ? ['在 SSH 或本机的 Agent 查找路径中未找到启动程序'] : []),
+      ...[version, release].filter(Boolean),
+      ...(row.roles.length ? ['角色：' + row.roles.join('、')] : []),
+    ];
+    return '<div class="cli-update-row"><div><strong>' + esc(label) + '</strong>' +
+      (details.length ? '<p class="hint">' + esc(details.join(' · ')) + '</p>' : '') +
+      (row.file ? '<p class="cli-update-source">' + esc(row.file) + '</p>' : '') + '</div></div>';
+  };
+  const listed = scan.rows.filter(row => !row.unconfigured);
+  const found = scan.rows.filter(row => row.unconfigured);
+  return (scope ? '<p class="hint">' + esc(scope) + '</p>' : '') +
+    (listed.length ? '<h4>已配置的 Agent</h4>' + listed.map(renderRow).join('') : '') +
+    (found.length ? '<h4>已安装但未配置为角色（' + found.length + '）</h4>' + found.map(renderRow).join('') :
+      '<p class="hint" role="status">未发现其他已安装的 Agent。</p>') +
+    (scan.rows.some(row => row.latest) ? '<p class="hint">公开版本仅供参考；外部安装请按原安装方式和更新渠道处理。</p>' : '');
+}
+
 function renderCliUpdateLocations(value) {
   cliUpdatesView.render(value.cliUpdates);
+  const availableScans = value.cliLocationScan || {};
   const extras = (locationId, handled) => {
     const names = [...new Set(value.roles.filter(r => r.locationId === locationId && !handled.includes(r.engine))
       .map(r => engineLabel(r.engine)))];
-    return names.length ? '需自行管理：' + names.join('、') : '';
+    return names.length ? '已配置：' + names.join('、') : '';
   };
   const localOther = $('cli-local-other');
   localOther.textContent = extras('local', (value.cliUpdates?.rows || []).map(row => row.engine));
-  localOther.hidden = !localOther.textContent;
+  localOther.hidden = !localOther.textContent || Boolean(availableScans.local);
+  const localScan = availableScans.local;
+  const managedPaths = new Map((value.cliUpdates?.rows || []).map(row => [row.engine, row.managed]));
+  const sameFile = (a, b) => a === b || (/^[a-z]:[\\/]/i.test(a || '') && a.toLowerCase() === b?.toLowerCase());
+  $('cli-local-scan').innerHTML = renderLocationScan(localScan?.rows ? { ...localScan,
+    rows: localScan.rows.filter(row => row.unconfigured || !row.file || !sameFile(row.file, managedPaths.get(row.engine))),
+  } : localScan);
+
   const managedId = value.claudeUpdate?.locationId;
   const managed = value.locations.find(location => location.id === managedId);
   const claudePanel = $('claude-updater');
   claudePanel.hidden = !managed;
-  if (managed) claudeUpdateView.render(value.claudeUpdate, managed.name, extras(managed.id, ['claude']));
-  $('cli-other-locations').innerHTML = value.locations.filter(location =>
-    location.id !== 'local' && location.id !== managedId && value.roles.some(role => role.locationId === location.id))
-    .map(location => `<section class="setting-card"><div class="cli-location-header">
-      <h3>${esc(location.name)}</h3><button type="button" disabled>检查更新</button></div>
-      <p>${esc(extras(location.id, []))}</p><p class="hint">此位置未接入更新管理，请在该机器上自行检查。</p></section>`).join('');
+  if (managed) {
+    claudeUpdateView.render(value.claudeUpdate, managed.name, extras(managed.id, ['claude']));
+    $('cli-managed-scan').innerHTML = renderLocationScan(availableScans[managed.id], '以下为 SSH 宿主机上的 CLI，不含 Relay 托管容器。');
+  }
+  const remote = $('cli-other-locations');
+  remote.innerHTML = value.locations.filter(location => location.id !== 'local' && location.id !== managedId)
+    .map(location => {
+      const supported = location.type === 'ssh' && location.os === 'linux';
+      const scan = availableScans[location.id];
+      return '<section class="setting-card"><div class="cli-location-header"><h3>' + esc(location.name) +
+        '</h3><button type="button" data-location-check="' + esc(location.id) + '"' +
+        (!supported || scan?.status === 'checking' ? ' disabled' : '') + '>检查更新</button></div>' +
+        (!scan ? '<p class="hint">' + esc(extras(location.id, [])) + '</p>' : '') +
+        (supported ? renderLocationScan(scan, scan ? '' : '通过 SSH 检查版本并查找已安装的 Agent。') :
+          '<p class="hint">此位置不支持 CLI 扫描。</p>') + '</section>';
+    }).join('');
+  for (const button of remote.querySelectorAll('[data-location-check]')) {
+    button.onclick = () => action(() => api['cli-location-scan'](button.dataset.locationCheck));
+  }
 }
 
 function renderUpdateCenter() {
@@ -3042,7 +3091,11 @@ function renderUpdateCenter() {
     error: problem => toast(problem.message),
   });
   claudeUpdateView = window.createClaudeUpdateView($('claude-updater'), {
-    request: operation => api['claude-cli'](operation), error: problem => toast(problem.message),
+    request: operation => {
+      const managedId = state.claudeUpdate?.locationId;
+      if (operation === 'check' && managedId) void action(() => api['cli-location-scan'](managedId));
+      return api['claude-cli'](operation);
+    }, error: problem => toast(uiError(problem)),
   });
   renderCliUpdateLocations(state);
   if (source) return;

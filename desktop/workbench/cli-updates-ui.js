@@ -34,7 +34,7 @@
         <p class="cli-update-notice" role="status" hidden></p>
         <p class="cli-update-batch-status" role="status" hidden></p>
         <div class="cli-update-rows"></div>
-        <p class="hint" id="cli-local-other" hidden></p>
+        <p class="hint" id="cli-local-other" hidden></p><div id="cli-local-scan"></div>
       </section>`;
     const find = selector => container.querySelector(selector);
     const preferences = [...container.querySelectorAll('[data-cli-preference]')];

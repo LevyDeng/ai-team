@@ -438,7 +438,7 @@
     'draft', 'attachment-stage', 'attachment-remove', 'attachment-restore', 'read', 'send', 'pause', 'settings',
     'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals',
     'terminal-open', 'terminal-input', 'terminal-resize', 'terminal-close', 'models',
-    'cli-update-preference', 'cli-update-check', 'cli-update-install', 'account-usage', 'role-usage-stats', 'usage-guide', 'claude-cli',
+    'cli-update-preference', 'cli-update-check', 'cli-location-scan', 'cli-update-install', 'account-usage', 'role-usage-stats', 'usage-guide', 'claude-cli',
     'app-update-check', 'app-update-release-page', 'app-update-download', 'app-update-status',
     'app-update-prepare', 'app-update-install', 'app-update-ready',
     'project-select', 'project-order', 'project-search', 'chat-messages', 'chat-search', 'other-chats-search',

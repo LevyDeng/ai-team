@@ -17,6 +17,7 @@ const { Agents, findExecutable, apiProviderDefaults } = require('./agents.cjs');
 const { apiProbe, runFingerprint } = require('./model-fingerprint.cjs');
 const { ClaudeUpdater } = require('./claude-update.cjs');
 const { CliUpdates } = require('./cli-updates.cjs');
+const { CliLocationScan } = require('./cli-location-scan.cjs');
 const { AppReleaseUpdate, portableRoot, portableBoot } = require('./app-release-update.cjs');
 const { Avatars } = require('./avatars.cjs');
 const { ModelCatalogs } = require('./model-catalogs.cjs');
@@ -193,6 +194,8 @@ const cliUpdates = new CliUpdates({
   npmEnvironment: () => network.environmentFor(updateNetworkRole, process.env),
   remote: claudeUpdater, changed: emit,
 });
+const cliLocationScan = new CliLocationScan({ store, locations, resolveLocal: localExecutable,
+  fetchLocal: () => network.fetchFor(updateNetworkRole), changed: emit });
 const modelCatalogs = new ModelCatalogs({ directory: data, store, vault, locations, backend, agents, fetch: providerFetch, network });
 const accountUsage = new Usage({store,vault,agents,locations,backend,network,emit});
 const quotaConsole=new (require('./quota-console.cjs').QuotaConsole)({store,agents,network,spawn:ptySpawn});
@@ -249,6 +252,7 @@ function snapshot() {
   value.mcpTunnels = mcpTunnels.status();
   value.claudeUpdate = claudeUpdater.snapshot();
   value.cliUpdates = cliUpdates.snapshot(executables);
+  value.cliLocationScan = cliLocationScan.snapshot();
   value.accountUsage = accountUsage.snapshot();
   value.skills=skills.list();
   value.skillSources=skills.system.sources();
@@ -367,7 +371,13 @@ let updateAccepted = false;
 handle('app-update-ready', () => {
   if (updateBoot.job && !updateAccepted) fs.writeFileSync(path.join(updateBoot.job, 'ready'), String(process.pid));
 });
-handle('cli-update-check', engine => engine === 'local' ? cliUpdates.runBatch('check', { localOnly: true }) : engine === undefined ? cliUpdates.runBatch('check') : cliUpdates.check(engine));
+handle('cli-update-check', engine => engine === 'local' ? Promise.all([
+  cliUpdates.runBatch('check', { localOnly: true }), cliLocationScan.check('local'),
+]) : engine === undefined ? cliUpdates.runBatch('check') : cliUpdates.check(engine));
+handle('cli-location-scan', id => {
+  if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
+  return cliLocationScan.check(id);
+});
 handle('cli-update-install', engine => {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
   if (engine === 'local') return cliUpdates.runBatch('install', { localOnly: true });
@@ -2333,7 +2343,7 @@ async function requestQuit(restart = false, applyUpdate = false) {
       void phoneBridge.startupAutoStart();
     }
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
-    if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks }).catch(error => { console.error(error); app.exit(1); });
+    if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {
     console.error('The workbench could not finish starting:', error);
     app.exit(1);
