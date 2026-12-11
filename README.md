@@ -17,6 +17,8 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 macOS 上，从 ZIP 解压时若脚本没有执行权限，在仓库根目录运行 `chmod +x ai-team.command`。运行 `./ai-team.command --prepare-only` 可检查 Electron 和本机依赖。
 
+macOS 源码版启动后会检查 GitHub 正式版本，也可在「设置 → 更新中心」手动检查。检测到新版会提示；不会下载、覆盖源码或修改工作区。Git 克隆版同步代码后重启；源码 ZIP 版从发布页重新下载，更新前请备份旧工作区。
+
 在 macOS 的「系统设置 → 键盘 → 听写」中开启系统听写，再点击消息框旁的麦克风。识别文字会进入草稿，可按 Esc 结束听写。也可在输入框内使用键盘麦克风键或系统听写快捷键。
 
 macOS 上的远端角色可使用普通 SSH 位置，手机可通过局域网配对。本机 Windows-MCP 桌面操控、内置 Relay VPS 连接，以及通过 Windows-MCP 反向隧道的公网手机配对功能需在 Windows 上运行。

@@ -2978,12 +2978,14 @@ function renderPhoneExpiryNotice() {
 
 function renderUpdateBadges() {
   const count = state.cliUpdates?.reminders ? state.cliUpdates.count : 0;
+  const sourceUpdate = !api.isMobileWeb && state.sourceAppUpdate?.status === 'available';
   for (const [id, label] of [['cli-nav-badge', '设置'], ['cli-settings-badge', '更新中心']]) {
     const badge = $(id);
     if (!badge) continue;
-    badge.textContent = count || '';
-    badge.hidden = !count;
-    badge.closest('button').setAttribute('aria-label', count ? label + '，' + count + ' 个 CLI 有可用更新' : label);
+    badge.textContent = count || (sourceUpdate ? '•' : '');
+    badge.hidden = !count && !sourceUpdate;
+    badge.closest('button').setAttribute('aria-label', label +
+      (sourceUpdate ? '，有应用更新' : '') + (count ? '，' + count + ' 个 CLI 有可用更新' : ''));
   }
 }
 let appUpdate = { status: 'idle' };
@@ -3081,18 +3083,35 @@ function renderCliUpdateLocations(value) {
   }
 }
 
+function renderSourceAppUpdate() {
+  const update = !api.isMobileWeb && state.sourceAppUpdate;
+  if (!update || !$('source-update-status')) return;
+  $('source-update-check').disabled = update.status === 'checking';
+  $('source-update-status').textContent = update.error || ({
+    idle: '等待启动检查。', checking: '正在检查应用更新…', current: '目前没有可用的应用更新。',
+    'no-release': 'GitHub 上暂无正式发布版本。',
+    available: '发现新版 v' + update.version + '。' + (update.build === 'git'
+      ? '更新源码后重新启动。' : '从发布页下载 Source code (zip)，保留旧目录和聊天数据，再换用新版源码。'),
+  }[update.status] || '');
+}
+
 function renderUpdateCenter() {
   const source = state.appPackaged === false;
+  const checkableSource = !api.isMobileWeb && state.sourceAppUpdate;
   $('editor-view').innerHTML = `<div class="editor simple-form cli-updates-page"><header><h1>更新中心</h1></header>
     <section class="setting-card" aria-labelledby="app-update-title">
       <h3 id="app-update-title">应用更新</h3>
-      ${source ? '<p>源码版不支持应用内更新，请通过 Git 同步后重启。</p>' : `<p>当前版本 v${esc(state.appVersion)}</p>`}
+      ${checkableSource ? `<p>当前版本 v${esc(state.appVersion)} · Mac 源码版</p>
+        <p class="hint">启动时自动检查 GitHub 正式版，不会下载或替换源码。</p>` :
+        source ? '<p>源码版请同步源码后重新启动。</p>' : `<p>当前版本 v${esc(state.appVersion)}</p>`}
       <div class="cli-update-actions">
-        ${source ? '' : `<button type="button" id="app-update-check">检查应用更新</button>
+        ${checkableSource ? '<button type="button" id="source-update-check">检查应用更新</button><button type="button" id="source-update-releases">打开 GitHub 发布页</button>' :
+          source ? '' : `<button type="button" id="app-update-check">检查应用更新</button>
         <button type="button" id="app-update-download" hidden>下载更新</button>
         <button type="button" id="app-update-install" hidden>更新并重启</button>`}
       </div>
-      ${source ? '' : '<p class="hint" id="app-update-status" role="status"></p>'}
+      ${checkableSource ? '<p class="hint" id="source-update-status" role="status"></p>' : source ? '' :
+        '<p class="hint" id="app-update-status" role="status"></p>'}
     </section>
     <div id="cli-updates"></div><div id="claude-updater"></div><div id="cli-other-locations"></div></div>`;
   cliUpdatesView = window.createCliUpdatesView($('cli-updates'), {
@@ -3107,6 +3126,11 @@ function renderUpdateCenter() {
     }, error: problem => toast(uiError(problem)),
   });
   renderCliUpdateLocations(state);
+  if (checkableSource) {
+    $('source-update-check').onclick = () => action(() => api['app-update-check']());
+    $('source-update-releases').onclick = () => action(() => api['app-update-release-page']());
+    renderSourceAppUpdate();
+  }
   if (source) return;
   $('app-update-check').onclick = async () => {
     appUpdate = { status: 'checking' };
@@ -4538,6 +4562,7 @@ api.on('state', value => {
   if ($('usage-center') && $('dialog').open) usageCenter?.render(value);
   if (page === 'settings' && settingsSection === 'updates') {
     if (cliUpdatesView) renderCliUpdateLocations(value);
+    renderSourceAppUpdate();
   }
   if (page === 'projects' && !project() && state.projects.length) {
     projectId = orderedProjects()[0]?.id;

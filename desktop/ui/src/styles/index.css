@@ -409,6 +409,8 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .rail button { width: 46px; height: 46px; flex-direction: column; gap: 2px; padding: 0; font-size: 11px; }
 .rail button svg { width: 18px; height: 18px; }
 .rail button span { background: none; }
+.rail button:has(.source-update-dot) { position: relative; }
+.rail .source-update-dot { position: absolute; inline-size: 7px; block-size: 7px; inset: 4px 4px auto auto; border-radius: 50%; background: var(--brand); }
 .rail button[aria-current=page], .management-list button[aria-current=true] { background: var(--accent-soft); color: var(--text-primary); }
 .management-workspace {
   grid-column: 2 / -1; display: grid; grid-template-columns: minmax(145px, var(--sidebar-width)) minmax(0, 1fr);

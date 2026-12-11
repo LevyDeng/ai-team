@@ -65,6 +65,7 @@ function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [login, setLogin] = useState<LoginResult>()
   const showingChat = page === 'projects'
+  const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
   const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'usage'>()
   const [messageJump, setMessageJump] = useState<MessageJump>()
   const [chatRoleId, setChatRoleId] = useState('')
@@ -207,9 +208,11 @@ function App() {
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
+        aria-label={id === 'settings' && sourceUpdateAvailable ? label + '，有应用更新' : undefined}
         aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
         onClick={() => { if (id === 'settings') setSettingsSection('general'); setPage(id); setLogin(undefined); setShowChats(id === 'projects') }}>
         <Icon aria-hidden="true" /><span>{label}</span>
+        {id === 'settings' && sourceUpdateAvailable && <i className="source-update-dot" aria-hidden="true" />}
       </Button>)}
       {!desk?.isMobileWeb && <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
         aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}

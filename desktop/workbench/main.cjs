@@ -204,8 +204,13 @@ const imageSource={read:()=>readClipboardImage(clipboard,nativeImage)};
 const messageImages=new (require('./message-images.cjs').MessageImages)({store,nativeImage});
 const keepAwake = new KeepAwake(root, { enabled: store.state.settings.keepAwake, disabled: smoke, changed: emit, log: () => {} });
 const claudeUpdater = new ClaudeUpdater(root, store, backend, locations, emit);
+const mockMacSourceUpdate = uiSwitchSmoke && process.argv.includes('--mac-source-update-smoke');
+const sourceBuild = !app.isPackaged && (process.platform === 'darwin' || mockMacSourceUpdate)
+  ? (fs.existsSync(path.join(root, '.git')) ? 'git' : 'zip') : undefined;
 const appReleaseUpdate = new AppReleaseUpdate({
-  version: require('../package.json').version, request: providerFetch, open: url => shell.openExternal(url), directory: portable,
+  version: require('../package.json').version,
+  request: mockMacSourceUpdate ? async () => Response.json({ tag_name: 'v99.1.0', draft: false, prerelease: false, assets: [] }) : providerFetch,
+  open: url => shell.openExternal(url), directory: portable, sourceBuild, changed: emit,
 });
 const updateNetworkRole = { locationId: 'local', baseUrl: 'https' + '://registry.npmjs' + '.org' };
 const cliUpdates = new CliUpdates({
@@ -295,6 +300,7 @@ function snapshot() {
   }
   value.appVersion = require('../package.json').version;
   value.appPackaged = app.isPackaged;
+  if (sourceBuild) value.sourceAppUpdate = { ...appReleaseUpdate.sourceStatus, build: sourceBuild };
   value.phoneBridge = phoneBridge ? phoneBridge.status() : null;
   return value;
 }
@@ -2444,6 +2450,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
       if (process.platform === 'win32') void mcpTunnels.startupAutoStart();
       void phoneBridge.startupAutoStart();
     }
+    if (!smoke || mockMacSourceUpdate) appReleaseUpdate.scheduleSourceCheck(mockMacSourceUpdate ? 0 : undefined);
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSwitchSmoke) {
       await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs });

@@ -93,7 +93,24 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   return <div className="management-editor">
     <header><h2>更新中心</h2></header><Feedback {...action} />
     <Section title="应用更新">
-      {snapshot.appPackaged && !desk?.isMobileWeb ? <>
+      {snapshot.sourceAppUpdate && !desk?.isMobileWeb ? <>
+        <p>当前版本 v{snapshot.appVersion} · Mac 源码版</p>
+        <p className="tool-empty">启动时自动检查 GitHub 正式版，不会下载或替换源码。</p>
+        <p role="status" data-source-app-update>{snapshot.sourceAppUpdate.error ||
+          (snapshot.sourceAppUpdate.status === 'available' ? '发现新版 v' + snapshot.sourceAppUpdate.version :
+            snapshot.sourceAppUpdate.status === 'checking' ? '正在检查应用更新…' :
+              snapshot.sourceAppUpdate.status === 'current' ? '目前没有可用的应用更新。' :
+                snapshot.sourceAppUpdate.status === 'no-release' ? 'GitHub 上暂无正式发布版本。' : '等待启动检查。')}</p>
+        <div className="management-actions">
+          <Button disabled={action.busy || snapshot.sourceAppUpdate.status === 'checking'} onClick={() => void action.run(async () => {
+            await desk!['app-update-check']()
+          }, '无法检查应用更新。')}>检查应用更新</Button>
+          <Button variant="outline" onClick={() => void action.run(() => desk!['app-update-release-page'](), '无法打开 GitHub 发布页。')}>打开 GitHub 发布页</Button>
+        </div>
+        {snapshot.sourceAppUpdate.status === 'available' && <p className="tool-empty">{snapshot.sourceAppUpdate.build === 'git'
+          ? '这是 Git 工作副本，更新源码后重新启动。'
+          : '请在发布页下载 Source code (zip)，保留旧目录和聊天数据，再换用新版源码。'}</p>}
+      </> : snapshot.appPackaged && !desk?.isMobileWeb ? <>
         <p>当前版本 v{snapshot.appVersion}</p>
         <p role="status">{update.error || updateState[update.status || '']}{update.status === 'available' && update.version ? ' v' + update.version : ''}</p>
         <div className="management-actions">

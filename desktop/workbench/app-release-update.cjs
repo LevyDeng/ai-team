@@ -72,8 +72,11 @@ function matchingApplicationPackage(release, full, id) {
 }
 
 class AppReleaseUpdate {
-  constructor({ version, request, open, directory }) {
+  constructor({ version, request, open, directory, sourceBuild, changed = () => {} }) {
     this.version = version;
+    this.sourceBuild = sourceBuild;
+    this.changed = changed;
+    if (sourceBuild) this.sourceStatus = { status: 'idle' };
     this.request = request;
     this.open = open;
     this.directory = directory;
@@ -83,9 +86,29 @@ class AppReleaseUpdate {
     if (this.staging || this.handingOff) throw new Error('应用更新正在准备，请稍候。');
     if (!this.pending) {
       this.available = undefined;
-      this.pending = this.read().finally(() => { this.pending = undefined; });
+      this.pending = this.read().then(result => {
+        if (this.sourceBuild) this.updateSourceStatus(result);
+        return result;
+      }, error => {
+        if (this.sourceBuild) this.updateSourceStatus({ status: 'error', error: error.message });
+        throw error;
+      }).finally(() => { this.pending = undefined; });
+      if (this.sourceBuild) this.updateSourceStatus({ ...this.sourceStatus, status: 'checking', error: '' });
     }
     return this.pending;
+  }
+
+  updateSourceStatus(result) {
+    this.sourceStatus = result;
+    this.changed();
+  }
+
+  scheduleSourceCheck(delayMs = 4500) {
+    if (!this.sourceBuild || this.sourceTimer) return;
+    this.sourceTimer = setTimeout(() => {
+      if (this.sourceStatus.status === 'idle') void this.check().catch(() => {});
+    }, delayMs);
+    this.sourceTimer.unref?.();
   }
 
   async read() {
@@ -107,6 +130,13 @@ class AppReleaseUpdate {
     let release;
     try { release = await response.json(); }
     catch { throw new Error('GitHub 返回的版本信息无法读取，请稍后重试。'); }
+
+    if (this.sourceBuild) {
+      const tag = typeof release?.tag_name === 'string' ? release.tag_name : '';
+      const version = tag.replace(/^v/, '');
+      if (!release || release.draft || release.prerelease || !stableVersion.test(version)) return { status: 'no-release' };
+      return { status: hasUpdate(this.version, version) ? 'available' : 'current', version };
+    }
 
     const target = latestPackage(release);
     if (!target) return { status: 'no-package' };
@@ -264,6 +294,7 @@ class AppReleaseUpdate {
   }
 
   async close() {
+    clearTimeout(this.sourceTimer);
     if (this.handingOff) return;
     this.downloadAbort?.abort();
     await this.staging?.catch(() => {});

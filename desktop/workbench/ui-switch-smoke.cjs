@@ -364,7 +364,17 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   }
   if (stage === '1') {
     await until('Boolean(document.querySelector("[data-page=settings]"))');
+    if (process.argv.includes('--mac-source-update-smoke')) {
+      await until('window.desk.snapshot().then(value => value.sourceAppUpdate?.status === "available")');
+      await until('document.querySelector("[data-page=settings]")?.getAttribute("aria-label")?.includes("有应用更新")');
+    }
     await evaluate('document.querySelector("[data-page=settings]").click()');
+    if (process.argv.includes('--mac-source-update-smoke')) {
+      await until('Boolean(document.querySelector("[data-settings-section=updates]"))');
+      await evaluate('document.querySelector("[data-settings-section=updates]").click()');
+      await until('document.querySelector("#source-update-status")?.textContent.includes("v99.1.0")');
+      assert(await evaluate('Boolean(document.querySelector("#source-update-check")) && !document.querySelector("#app-update-install")'));
+    }
     await until('Boolean(document.querySelector("[data-settings-section=general]"))');
     await evaluate('document.querySelector("[data-settings-section=general]").click()');
     await until('Boolean(document.querySelector("#s-ui-v2"))');
@@ -374,6 +384,20 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     await until('document.querySelector(".composer textarea")?.value === "Shared draft fixture"');
     await until('document.querySelector(".context-ring")?.title.includes("40%")');
+    if (process.argv.includes('--mac-source-update-smoke')) {
+      await until('window.desk.snapshot().then(value => value.sourceAppUpdate?.status === "available")');
+      await until('document.querySelector(".rail button[title=设置] .source-update-dot") !== null');
+      await evaluate('document.querySelector(".rail button[title=设置]").click()');
+      await until('[...document.querySelectorAll(".management-list button")].some(button => button.textContent === "更新中心")');
+      await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "更新中心").click()');
+      await until('document.querySelector("[data-source-app-update]")?.textContent.includes("v99.1.0")');
+      assert(await evaluate('[...document.querySelectorAll(".management-main button")].some(button => button.textContent === "检查应用更新")'));
+      assert(await evaluate('![...document.querySelectorAll(".management-main button")].some(button => button.textContent === "更新并重启")'));
+      await evaluate('[...document.querySelectorAll(".management-main button")].find(button => button.textContent === "检查应用更新").click()');
+      await until('document.querySelector("[data-source-app-update]")?.textContent.includes("v99.1.0")');
+      await evaluate('document.querySelector(".rail button[title=项目]").click()');
+      await until('!document.querySelector(".project-workspace").hidden');
+    }
     await verifyTools(evaluate);
     await verifyWorkflowEntry(evaluate);
     await verifyProjectSettings(evaluate, false);

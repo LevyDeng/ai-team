@@ -259,3 +259,46 @@ test('The updater prefers the full asset with the new name and still recognizes 
   await update.download();
   assert.deepEqual(opened, [full.browser_download_url, full.browser_download_url, legacy.browser_download_url]);
 });
+
+test('Mac source update checks the stable release tag even without any Windows assets', async () => {
+  const statuses = [], opened = [];
+  let requests = 0;
+  let published = release('v0.2.0', []);
+  const update = new AppReleaseUpdate({
+    version: '0.1.9', sourceBuild: 'zip',
+    request: async url => { assert.equal(url, apiUrl); requests++; return Response.json(published); },
+    open: async url => opened.push(url), changed: () => statuses.push(update.sourceStatus.status),
+  });
+  assert.deepEqual(await Promise.all([update.check(), update.check()]), [
+    { status: 'available', version: '0.2.0' }, { status: 'available', version: '0.2.0' },
+  ]);
+  assert.equal(requests, 1);
+  assert.deepEqual(statuses, ['checking', 'available']);
+  await assert.rejects(update.download());
+  await assert.rejects(update.prepare());
+  assert.deepEqual(opened, []);
+  await update.openReleases();
+  assert.deepEqual(opened, ['https://github.com/LevyDeng/ai-team/releases']);
+  published = { ...release('v1.0.0', []), prerelease: true };
+  assert.deepEqual(await update.check(), { status: 'no-release' });
+  published = release('v0.1.8', []);
+  assert.deepEqual(await update.check(), { status: 'current', version: '0.1.8' });
+});
+
+test('startup checks Mac source once and surfaces network failure without opening or staging anything', async () => {
+  let requests = 0;
+  const checked = Promise.withResolvers();
+  const update = new AppReleaseUpdate({
+    version: '0.1.9', sourceBuild: 'git', open: () => assert.fail('Background check opened a link'),
+    request: async () => { requests++; throw new Error('offline'); },
+    changed: () => { if (update.sourceStatus.status === 'error') checked.resolve(update.sourceStatus); },
+  });
+  // The real startup timer is intentionally unreferenced.
+  const keepAlive = setTimeout(() => checked.reject(new Error('startup check did not finish')), 2000);
+  try {
+    update.scheduleSourceCheck(0);
+    update.scheduleSourceCheck(0);
+    assert.match((await checked.promise).error, /GitHub/);
+    assert.equal(requests, 1);
+  } finally { clearTimeout(keepAlive); await update.close(); }
+});

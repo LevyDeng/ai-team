@@ -89,6 +89,7 @@ export interface WorkspaceSnapshot {
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }
   interfaceMode?: { mode: 'legacy' | 'v2'; v2Available: boolean }
   appPackaged?: boolean
+  sourceAppUpdate?: AppUpdate & { build: 'git' | 'zip' }
   cliLocationScan?: Record<string, { status: string; rows?: LocatedCli[] }>
   claudeUpdate?: { locationId?: string }
   appVersion: string
@@ -102,6 +103,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'ui-switch'(mode: 'legacy' | 'v2'): Promise<boolean>
   'cli-location-scan'(id: string): Promise<WorkspaceSnapshot>
   'app-update-check'(): Promise<AppUpdate>
+  'app-update-release-page'(): Promise<void>
   'app-update-ready'?(): Promise<unknown>
   'app-update-download'(): Promise<unknown>
   'app-update-prepare'(): Promise<unknown>
