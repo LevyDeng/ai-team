@@ -400,10 +400,12 @@ class Agents {
       if (message.status !== 'running') {
         let requests = state.stepRequests ? Array.from(state.stepRequests.values(), item=>item.entry)
           : providerUsage.length ? providerUsage : nativeRequests;
+        const lastObservedRequest = [...requests].reverse().find(entry => Number.isSafeInteger(entry?.inputTokens) && entry.inputTokens > 0);
+        const observedRequestCount = requests.length;
         // Measure before accounting can discard partial cache rows.
         contextMetrics = nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)
           ? (state.contextUsage ?? (codexContext ? {lastContextTokens:codexContext.inputTokens,
-              ...(requests.length>0 && {lastTurnRequests:requests.length})} : promptCache.latestContext(requests))) : undefined;
+              ...(observedRequestCount>0 && {lastTurnRequests:observedRequestCount})} : promptCache.latestContext(requests))) : undefined;
         const turnUsage = role.engine === 'codex' && nativeSession?.resumed
           ? promptCache.since(previousCodexTotal,state.cacheUsage) : state.cacheUsage;
         const sum = promptCache.total(requests);
@@ -423,6 +425,26 @@ class Agents {
           };
         } else if (state.reportedTokens) message.tokenUsage = state.reportedTokens;
         if (requests.length) message.cacheRequests = Array.from(requests, entry=>entry || {});
+        if (nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)) {
+          const singleInput = codexContext?.inputTokens || lastObservedRequest?.inputTokens;
+          const fallbackSteps = Math.max(1, (state.activities?.length || 0) + 1);
+          const turnTotalInput = metrics?.inputTokens ?? message.tokenUsage?.inputTokens;
+          const turnTotalOutput = metrics?.outputTokens ?? message.tokenUsage?.outputTokens;
+          const estimatedInput = !singleInput && turnTotalInput > 0 ? Math.round(turnTotalInput / fallbackSteps) : 0;
+          const contextInput = singleInput || estimatedInput;
+          if (contextInput > 0 || state.contextCompacted) {
+            nativeSession.record.contextMeter = {
+              ...(contextInput > 0 ? { inputTokens: contextInput } : nativeSession.record.contextMeter?.inputTokens ? { inputTokens: nativeSession.record.contextMeter.inputTokens } : {}),
+              ...(codexContext?.modelContextWindow ? { modelContextWindow: codexContext.modelContextWindow } : nativeSession.record.contextMeter?.modelContextWindow ? { modelContextWindow: nativeSession.record.contextMeter.modelContextWindow } : {}),
+              ...(turnTotalInput > 0 ? { turnInputTokens: turnTotalInput } : {}),
+              ...(turnTotalOutput > 0 ? { turnOutputTokens: turnTotalOutput } : {}),
+              ...(observedRequestCount > 0 ? { requestCount: observedRequestCount } : {}),
+              ...(!singleInput && estimatedInput > 0 && fallbackSteps > 1 ? { estimated: true } : {}),
+              ...(state.contextCompacted || nativeSession.record.contextMeter?.compacted ? { compacted: true } : {}),
+              at: Date.now(),
+            };
+          }
+        }
       }
       if (!detached) { force ? this.store.save() : this.store.scheduleSave(); this.emit({ chatId, message }); }
     };
