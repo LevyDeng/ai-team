@@ -88,6 +88,7 @@ export interface ManagementDesk {
   'location-save'(value: LocationDraft): Promise<Location>
   'location-proxy-save'(id: string, value: ProxySettings): Promise<Location>
   'location-test'(id: string): Promise<string>
+  'location-setup-ssh-key'(value: LocationDraft, password?: string): Promise<{ needsPassword: true } | { location: Location }>
   'location-delete'(id: string): Promise<void>
   'location-mcp-start'(id: string): Promise<unknown>
   'location-mcp-stop'(id: string): Promise<unknown>

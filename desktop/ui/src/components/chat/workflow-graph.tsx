@@ -6,10 +6,11 @@ import editorUrl from '../../../../workbench/graph-workflow-ui.js?url'
 import '../../../../node_modules/drawflow/dist/drawflow.min.css'
 import './workflow-graph.css'
 
-type ReadGraph = (() => Record<string, unknown>) & { fit(): void }
+export type ProgressFrame = { nodeId: string; [key: string]: unknown }
+export type ReadGraph = (() => Record<string, unknown>) & { fit(): void; setProgress(frames: ProgressFrame[]): void }
 declare global {
   interface Window {
-    deskGraphWorkflow?: { mount(root: HTMLElement, roles: Role[], draft: Record<string, unknown>, options: { chats: Chat[] }): ReadGraph }
+    deskGraphWorkflow?: { mount(root: HTMLElement, roles: Role[], draft: Record<string, unknown>, options: { chats: Chat[]; readOnly?: boolean }): ReadGraph }
   }
 }
 
@@ -34,8 +35,8 @@ function loadGraph() {
   return loading
 }
 
-export default function WorkflowGraph({ draft, roles, chats, reader }: {
-  draft: Record<string, unknown>; roles: Role[]; chats: Chat[]; reader: RefObject<ReadGraph | null>
+export default function WorkflowGraph({ draft, roles, chats, reader, readOnly, progress }: {
+  draft: Record<string, unknown>; roles: Role[]; chats: Chat[]; reader: RefObject<ReadGraph | null>; readOnly?: boolean; progress?: ProgressFrame[]
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [initial] = useState({ draft, roles, chats })
@@ -44,11 +45,12 @@ export default function WorkflowGraph({ draft, roles, chats, reader }: {
     let current = true
     void loadGraph().then(() => {
       if (!current || !host.current) return
-      reader.current = window.deskGraphWorkflow!.mount(host.current, initial.roles, initial.draft, { chats: initial.chats })
+      reader.current = window.deskGraphWorkflow!.mount(host.current, initial.roles, initial.draft, { chats: initial.chats, readOnly })
       setStatus('ready')
     }).catch(() => { if (current) setStatus('failed') })
     return () => { current = false; reader.current = null }
-  }, [initial, reader])
+  }, [initial, reader, readOnly])
+  useEffect(() => { if (status === 'ready') reader.current?.setProgress(progress || []) }, [reader, status, progress])
 
   return <>
     {status === 'loading' && <p role="status">正在加载工作流画布…</p>}

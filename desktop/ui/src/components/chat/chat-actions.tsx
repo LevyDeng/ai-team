@@ -32,8 +32,8 @@ export function handoffTargets(source: Chat, chats: Chat[], roles: Role[]) {
       right.updatedAt - left.updatedAt)
 }
 
-export function ChatAction({ action, source, targets, projects, roles, initialText, back, open }: {
-  action: 'branch' | 'handoff'; source: Chat; targets: Chat[]; projects: Project[]; roles: Role[]; initialText: string
+export function ChatAction({ action, source, targets, projects, roles, initialText, preferredTarget, preferredRecipients, back, open }: {
+  action: 'branch' | 'handoff'; source: Chat; targets: Chat[]; projects: Project[]; roles: Role[]; initialText: string; preferredTarget?: string; preferredRecipients?: string[]
   back: () => void; open: (result: ChatDestination) => void | Promise<void>
 }) {
   const eligible = (chat?: Chat) => chat?.roleIds.filter(id => roles.some(role => role.id === id && role.enabled !== false)) || []
@@ -41,8 +41,10 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
     const recipients = eligible(chat)
     return recipients.length === 1 ? recipients : []
   }
-  const [targetId, setTargetId] = useState(targets[0]?.id || '')
-  const [selected, setSelected] = useState(() => defaultRecipients(targets[0]))
+  const initial = targets.find(chat => chat.id === preferredTarget) || targets[0]
+  const [targetId, setTargetId] = useState(initial?.id || '')
+  const [selected, setSelected] = useState(() => initial?.id === preferredTarget && preferredRecipients?.length
+    ? preferredRecipients.filter(id => eligible(initial).includes(id)) : defaultRecipients(initial))
   const [prompt, setPrompt] = useState(initialText)
   const [name, setName] = useState(source.name.slice(0, 94) + ' · 分支')
   const [pending, setPending] = useState(false)
@@ -89,7 +91,7 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
       <p className="tool-empty">保存到目标会话的输入框，确认后再发送。</p>
     </>}</fieldset>
     {error && <p role="alert">{error}</p>}
-    <footer><Button type="button" variant="ghost" onClick={back} disabled={pending}>返回对话设置</Button>
+    <footer><Button type="button" variant="ghost" onClick={back} disabled={pending}>{preferredTarget ? '取消转交' : '返回对话设置'}</Button>
       <Button type="submit" disabled={pending || !valid}>{branch ? '创建分支' : '带入草稿'}</Button></footer>
   </form>
 }

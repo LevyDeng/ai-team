@@ -7,6 +7,7 @@ export type RoleConnection = Pick<RoleSettings, 'engine' | 'provider' | 'model' 
 
 interface RoleControls {
   deskChatSettings: {
+    workflowSessionMode(workflow: Record<string, unknown> | undefined, embedded: boolean): 'chat' | 'run' | 'step'
     parseCursorModel(value?: string): { id: string; parameters: Map<string, string> }
     nativeCompactionRange(role: RoleConnection): [number, number] | null
     supportsCodexSpeed(role: RoleConnection): boolean

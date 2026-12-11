@@ -10,6 +10,8 @@ import { SettingsPage, type SettingsSection } from '@/components/manage/settings
 import { SkillsPage } from '@/components/manage/skills'
 import { Button } from '@/components/ui/button'
 import { Avatar, History } from '@/components/chat/history'
+import { ChatAction, handoffTargets } from '@/components/chat/chat-actions'
+import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
@@ -66,10 +68,13 @@ function App() {
   const [login, setLogin] = useState<LoginResult>()
   const showingChat = page === 'projects'
   const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
-  const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'usage'>()
+  const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'skill-handoff' | 'usage'>()
   const [messageJump, setMessageJump] = useState<MessageJump>()
   const [chatRoleId, setChatRoleId] = useState('')
-  const [activityRequest, setActivityRequest] = useState<{ chatId: string; roleId: string; sequence: number }>()
+  const [activityRequest, setActivityRequest] = useState<{ chatId: string; roleId: string; messageId?: string; sequence: number }>()
+  const [restoreRequest, setRestoreRequest] = useState<{ chatId: string; messageId: string; sequence: number }>()
+  const [handoffMessage, setHandoffMessage] = useState<Message>()
+  const [runView, setRunView] = useState<{ chatId: string; id: string }>()
   const [trialRole, setTrialRole] = useState<string>()
   function closeWorkspaceDialog() {
     dialogElement.current?.close()
@@ -101,10 +106,27 @@ function App() {
     setWorkflowRequest(previous => ({ chatId: chat.id, proposal, sequence: (previous?.sequence || 0) + 1 }))
     setShowChats(false)
   }
+  const workflowRoles = snapshot?.roles.flatMap(role => {
+    const location = snapshot.locations.find(item => item.id === role.locationId)
+    if (role.enabled === false || ['gemini-web', 'slack-chat'].includes(role.engine || '') ||
+      !project?.directories.some(directory => directory.locationId === role.locationId) ||
+      !location || (location.type !== 'local' && (location.os !== 'linux' || role.provider !== 'native'))) return []
+    return [{ ...role, location: location.name, local: location.type === 'local' }]
+  }) || []
+  const workflowSources = snapshot?.chats.map(item => ({ ...item, name: item.id === chat?.id ? '本群 · ' + item.name :
+    (snapshot.projects.find(candidate => candidate.id === item.projectId)?.name || '') + ' / ' + item.name })) || []
   const workflow = chat && snapshot && (canOpenWorkflow || currentWorkflowRequest) ? <WorkflowPanel
     key={chat.id + ':' + (currentWorkflowRequest?.sequence || 0)}
-    chat={chat} roles={snapshot.roles} chats={chats.filter(item => !item.workflow && !item.disbandedAt)}
-    proposalMessage={currentWorkflowRequest?.proposal} /> : undefined
+    chat={chat} roles={workflowRoles} chats={workflowSources}
+    proposalMessage={currentWorkflowRequest?.proposal} templates={snapshot.workflowTemplates || []}
+    openRun={id => setRunView({ chatId: chat.id, id })} /> : undefined
+  const currentRun = chat && runView?.chatId === chat.id && chat.workflowRuns?.find(run => run.id === runView.id)
+  function openTaskOutput(message: Message) {
+    if (chat && message.roleId) {
+      const roleId = message.roleId
+      setActivityRequest(current => ({ chatId: chat.id, roleId, messageId: message.id, sequence: (current?.sequence || 0) + 1 }))
+    }
+  }
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
   const chatRole = participants.find(role => role.id === chatRoleId)
   const currentActivityRequest = activityRequest?.chatId === chat?.id ? activityRequest : undefined
@@ -166,7 +188,7 @@ function App() {
     setSendShortcut(value)
   }
 
-  const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'chat-role-settings': '本对话角色设置', usage: '帐号用量' }
+  const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'chat-role-settings': '本对话角色设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
 
   const projectPicker = <div className="project-picker">
     <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
@@ -255,9 +277,15 @@ function App() {
     </aside>
     <main className="chat-main">
       {error && <p className="workspace-error" role="alert">{error}</p>}
-      {chat && snapshot ? <><History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} onWorkflowProposal={openWorkflowProposal}
-        jump={messageJump?.chatId === chat.id ? messageJump : undefined} />
-        <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut} changeShortcut={changeSendShortcut} /></> :
+      {chat && snapshot ? <>{currentRun ? <RunConversation key={chat.id + ':' + currentRun.id} chat={chat} run={currentRun}
+        roles={snapshot.roles} onTaskOutput={openTaskOutput} close={() => setRunView(undefined)} /> :
+        <History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} onWorkflowProposal={openWorkflowProposal}
+          onWorkflowRun={id => setRunView({ chatId: chat.id, id })} onTaskOutput={openTaskOutput}
+          onRestore={message => setRestoreRequest(current => ({ chatId: chat.id, messageId: message.id, sequence: (current?.sequence || 0) + 1 }))}
+          onHandoff={message => { setHandoffMessage(message); setDialog('skill-handoff') }}
+          jump={messageJump?.chatId === chat.id ? messageJump : undefined} />}
+        {!currentRun && <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut}
+          changeShortcut={changeSendShortcut} restoreRequest={restoreRequest?.chatId === chat.id ? restoreRequest : undefined} />}</> :
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
           {project && <Button size="sm" variant="secondary" onClick={openNewChat}>新建对话</Button>}</div>}
     </main>
@@ -283,6 +311,11 @@ function App() {
         close={closeWorkspaceDialog} onCreated={id => void chooseProject(id)} />}
       {dialog === 'message-search' && chat && snapshot && <MessageSearch chat={chat} snapshot={snapshot}
         onJump={jumpToMessage} close={closeWorkspaceDialog} />}
+      {dialog === 'skill-handoff' && snapshot && chat && handoffMessage?.handoff && <ChatAction action="handoff" source={chat}
+        targets={handoffTargets(chat, snapshot.chats, snapshot.roles)} projects={snapshot.projects} roles={snapshot.roles}
+        initialText={handoffMessage.request || ''} preferredTarget={handoffMessage.handoff.targetChatId}
+        preferredRecipients={handoffMessage.handoff.recipientIds} back={closeWorkspaceDialog}
+        open={async result => { closeWorkspaceDialog(); await openChatSelection(result) }} />}
       {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} focusRole={usageFocus} close={closeWorkspaceDialog} />}
       {dialog === 'chat-role-settings' && chat && project && chatRole && <ChatRoleEditor key={chat.id + ':' + chatRole.id}
         chat={chat} project={project} role={chatRole} close={closeWorkspaceDialog} openOutput={() => {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { desk, type WorkspaceSnapshot } from '@/api/desk'
 import type { Location, LocationDraft, TunnelStatus } from '@/api/management'
@@ -30,18 +30,17 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
   const [control, setControl] = useState(location?.control || 'ssh')
   const [proxyMode, setProxyMode] = useState(location?.proxy?.mode || 'system')
   const [output, setOutput] = useState('')
+  const [sshDraft, setSshDraft] = useState<LocationDraft>()
+  const formRef = useRef<HTMLFormElement>(null)
   const local = location?.type === 'local'
   const managed = location?.managed
   const tunnelSupported = desk?.platform === 'win32' && os === 'linux' && !local
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
+  function readLocation(form: HTMLFormElement): LocationDraft {
     const data = new FormData(form)
     const field = (key: string) => String(data.get(key) || '').trim()
-    const command = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
     const proxy = { mode: proxyMode, url: field('proxyUrl') }
-    const draft: LocationDraft = {
+    return {
       id: location?.id, name: field('name'), host: managed ? location.host : field('host'),
       port: managed ? location.port : Number(field('port')), username: managed ? location.username : field('username'),
       keyPath: managed ? location.keyPath : field('keyPath'), passphrase: String(data.get('passphrase') || ''),
@@ -52,9 +51,31 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
         syncRemoteEnv: managed || data.has('syncRemoteEnv'),
       } : undefined,
     }
+  }
+
+  function setupSsh(draft: LocationDraft, password?: string) {
+    if (desk?.isMobileWeb) return
+    void action.run(async () => {
+      const result = await desk!['location-setup-ssh-key'](draft, password)
+      if ('needsPassword' in result) { setSshDraft(draft); return }
+      setSshDraft(undefined)
+      const form = formRef.current
+      const key = form?.querySelector<HTMLInputElement>('[name=keyPath]')
+      if (key) key.value = result.location.keyPath || ''
+      for (const field of form?.querySelectorAll<HTMLInputElement>('input[type=password]') || []) field.value = ''
+      saved(result.location.id)
+      action.setNotice('SSH 免密登录已配置并通过验证。')
+    }, '配置 SSH 免密登录失败。')
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const draft = readLocation(form)
+    const command = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
     setOutput('')
     void action.run(async () => {
-      const result = local ? await desk!['location-proxy-save'](location.id, proxy) : await desk!['location-save'](draft)
+      const result = local ? await desk!['location-proxy-save'](location.id, draft.proxy!) : await desk!['location-save'](draft)
       for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
       saved(result.id)
       if (command === 'test') setOutput(await desk!['location-test'](result.id))
@@ -72,7 +93,7 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
   const status = tunnel?.state === 'ready' ? `已连接 · 127.0.0.1:${tunnel.remotePort}` :
     tunnel?.state === 'connecting' ? '正在连接…' : tunnel?.state === 'error' ? '连接失败' : '未连接'
 
-  return <main className="management-main"><form className="management-editor" onSubmit={submit}>
+  return <main className="management-main"><form ref={formRef} className="management-editor" onSubmit={submit}>
     <header><h2>{local ? '本机位置' : location ? '编辑 SSH 位置' : '添加 SSH 位置'}</h2>
       <Button type="submit" disabled={action.busy}>保存位置</Button></header>
     <Feedback {...action} />
@@ -132,6 +153,10 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
       </Section>}
       <div className="management-actions">
         <Button type="submit" value="test" variant="outline">保存并测试连接</Button>
+        {!local && !managed && os === 'linux' && !desk?.isMobileWeb && <Button type="button" variant="outline" onClick={() => {
+          const form = formRef.current
+          if (form?.reportValidity()) setupSsh(readLocation(form))
+        }}>配置免密登录</Button>}
         {location && !local && !managed && <Button type="button" variant="destructive" onClick={() => {
           if (confirm('删除此 SSH 位置？')) void action.run(async () => {
             await desk!['location-delete'](location.id); select(undefined)
@@ -140,5 +165,25 @@ function LocationEditor({ location, tunnel, select, saved }: { location?: Locati
       </div>
       {output && <pre className="management-output">{output}</pre>}
     </fieldset>
-  </form></main>
+  </form>
+  {sshDraft && <dialog className="workspace-dialog" aria-label="输入 SSH 登录密码"
+    ref={node => { if (node && !node.open) node.showModal() }} onClose={() => setSshDraft(undefined)}>
+    <form className="chat-settings-form" onSubmit={event => {
+      event.preventDefault()
+      const field = event.currentTarget.elements.namedItem('password') as HTMLInputElement
+      const password = field.value
+      field.value = ''
+      const draft = sshDraft
+      setSshDraft(undefined)
+      if (password) setupSsh(draft, password)
+    }}>
+      <h2>输入 SSH 登录密码</h2>
+      <p>{sshDraft.username}@{sshDraft.host}:{sshDraft.port}</p>
+      <p>仅用此密码登录一次，将公钥添加到这个账号。不会保存登录密码。</p>
+      <label>服务器登录密码<input name="password" type="password" maxLength={4096} required autoComplete="off" /></label>
+      <footer><Button type="button" variant="ghost" onClick={() => setSshDraft(undefined)}>取消</Button>
+        <Button type="submit">配置免密登录</Button></footer>
+    </form>
+  </dialog>}
+  </main>
 }

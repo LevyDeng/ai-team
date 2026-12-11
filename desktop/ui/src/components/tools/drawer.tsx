@@ -86,9 +86,9 @@ function AgentTerminals({ chat, role }: { chat: Chat; role?: Role }) {
   </>
 }
 
-function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
+function Logs({ chat, roleId, initialMessageId }: { chat: Chat; roleId: string; initialMessageId?: string }) {
   const [runs, setRuns] = useState<Message[]>([])
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(initialMessageId || '')
   const [output, setOutput] = useState<{ id: string; text: string; usage: MessageCache }>()
   const [error, setError] = useState('')
   const [copyError, setCopyError] = useState('')
@@ -144,7 +144,7 @@ function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
   </>
 }
 
-function ActivityPane({ chat, roles, initialRoleId }: { chat: Chat; roles: Role[]; initialRoleId?: string }) {
+function ActivityPane({ chat, roles, initialRoleId, initialMessageId }: { chat: Chat; roles: Role[]; initialRoleId?: string; initialMessageId?: string }) {
   const [interactive, setInteractive] = useState(false)
   const [selected, setSelected] = useState(initialRoleId || '')
   const role = roles.find((item) => item.id === (selected || chat.roleIds[0]))
@@ -157,7 +157,7 @@ function ActivityPane({ chat, roles, initialRoleId }: { chat: Chat; roles: Role[
         <option value="log">任务日志</option><option value="interactive">交互终端</option>
       </select>
     </div>
-    {interactive ? <AgentTerminals key={role?.id} chat={chat} role={role} /> : <Logs key={role?.id} chat={chat} roleId={role?.id || ''} />}
+    {interactive ? <AgentTerminals key={role?.id} chat={chat} role={role} /> : <Logs key={role?.id} chat={chat} roleId={role?.id || ''} initialMessageId={selected === initialRoleId ? initialMessageId : undefined} />}
   </>
 }
 
@@ -213,7 +213,7 @@ function FilesPane({ project, directory }: { project: Project; directory: number
 }
 
 export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, workflowRequest, activityRequest }: {
-  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; sequence: number }
+  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; messageId?: string; sequence: number }
 }) {
   const storageKey = 'ai-team.ui-v2.tools'
   const initial = (() => {
@@ -280,7 +280,7 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, w
       </select>}
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
-      {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles} initialRoleId={activityRequest?.roleId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
+      {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}
     </aside>}
     <nav className="tools-buttons" aria-label="项目工具快捷入口">

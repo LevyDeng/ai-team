@@ -149,14 +149,88 @@ export function Avatar({ role, fallback }: { role?: Role; fallback?: string }) {
     ? <img src={role.avatarUrl} alt="" /> : (role?.name || fallback || 'AI').slice(0, 2)}</span>
 }
 
-export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal, highlight }: { chatId: string; projectId: string; message: Message; role?: Role; onWorkflowProposal?: (message: Message) => void; highlight?: boolean }) {
+interface MessageActions {
+  onWorkflowProposal?: (message: Message) => void
+  onWorkflowRun?: (id: string) => void
+  onTaskOutput?: (message: Message) => void
+  onRestore?: (message: Message) => void
+  onHandoff?: (message: Message) => void
+}
+
+const moderatorDecisions: Record<string, string> = { complete: '讨论已完成', continue: '继续讨论', needs_user: '需要你的信息或决定' }
+const messageStates: Record<string, string> = { running: '执行中', complete: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断' }
+
+function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOutput, onHandoff }: MessageActions &
+  { chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean }) {
+  const [feedback, setFeedback] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function act(operation: () => Promise<unknown>, fallback: string, success = '') {
+    if (!desk || busy) return
+    setBusy(true); setFeedback('')
+    try { await operation(); setFeedback(success) }
+    catch (error) { setFeedback(actionError(error, fallback)) }
+    finally { setBusy(false) }
+  }
+  const moderator = message.moderatorTask
+  const result = message.moderatorResult
+  const diagnostic = message.moderatorDiagnostic
+  const stage = moderator === 'compact' ? '压缩历史' : moderator === 'workflow-route' ? '选择工作流角色' : '判断讨论'
+  const outcome = message.status === 'running' ? stage + '中…' : message.status === 'complete'
+    ? result?.kind === 'compact' ? '已压缩 ' + result.messageCount + ' 条早期消息'
+      : result?.kind === 'workflow-route' ? '已选择 ' + (result.roleName || result.roleId || '角色')
+      : moderatorDecisions[result?.decision || ''] || stage + '：正在核对结果'
+    : message.status === 'cancelled' ? stage + '已暂停' : message.moderatorFallback ? '压缩历史未完成，已回退原文' : stage + '未完成'
+  return <article data-message-id={message.id} className={'message special-message' + (highlight ? ' message-search-match' : '')}>
+    {moderator ? <details className="activity moderator-message">
+      <summary>主持人 · {message.roleName} · {outcome}</summary>
+      {message.moderatorFallback && <p>本次未采用新摘要，已保留原始历史并继续角色回复。</p>}
+      <p>{message.note || (result?.kind === 'compact' ? '原始记录保留，最新提问和近期消息未压缩。' : result?.reason)}</p>
+      {moderator === 'compact' && diagnostic?.triggerBytes && diagnostic.thresholdBytes ? <p>
+        历史 {(diagnostic.triggerBytes / 1024).toFixed(1)} KiB，达到 {(diagnostic.thresholdBytes / 1024).toFixed(0)} KiB 压缩阈值；
+        处理 {diagnostic.sourceMessages} 条早期消息，最近 {diagnostic.retainedMessages} 条保持原样。</p> : null}
+      {result?.summary && <details><summary>查看上下文摘要</summary><pre>{result.summary}</pre>
+        <Button size="sm" variant="ghost" disabled={busy}
+          onClick={() => void act(() => desk!.copy(result.summary!), '无法复制摘要。', '已复制摘要')}>复制摘要</Button>
+      </details>}
+      <CacheUsageDetails usage={message} />
+      {onTaskOutput && <Button size="sm" variant="ghost" onClick={() => onTaskOutput(message)}>查看主持人任务输出</Button>}
+    </details> : <section className="activity skill-result">
+      <header><strong>/{message.command} · {message.skillName}</strong> · {message.handoff ? '待确认' : messageStates[message.status || ''] || '技能结果'}</header>
+      <small>{role ? '由 ' + role.name + ' 调用' : '手动调用'}{message.model && ' · ' + message.model}</small>
+      {message.handoff && <p>{message.handoff.projectName} / {message.handoff.targetName} · {message.handoff.recipientNames.join('、')}</p>}
+      <details><summary>{message.handoff ? '查看转交内容' : '查看请求'}</summary><pre>{message.request}</pre></details>
+      {message.note && <p>{message.note}</p>}
+      {!!message.files?.length && <><MessageImages chatId={chatId} messageId={message.id} /><ul>
+        {message.files.map(file => <li key={file.id || file.path}>{file.name || file.path} <Button size="sm" variant="ghost" disabled={busy}
+          onClick={() => void act(() => desk!.open(file.path, projectId, { chatId, messageId: message.id }), '无法打开原文件。')}>打开原图</Button>
+          <Button size="sm" variant="ghost" disabled={busy}
+            onClick={() => void act(() => desk!.copy(file.path), '无法复制路径。', '已复制路径')}>复制路径</Button></li>)}</ul></>}
+      <div className="tool-controls">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => desk!.copy([
+          '/' + message.command, message.request, message.status, message.model, message.note, ...(message.files || []).map(file => file.path),
+        ].filter(Boolean).join('\n')), '无法复制结果。', '已复制结果')}>复制结果</Button>
+        {message.handoff && onHandoff && <Button size="sm" variant="outline" onClick={() => onHandoff(message)}>确认转交</Button>}
+        {message.status === 'running' && <Button size="sm" variant="outline" disabled={busy}
+          onClick={() => void act(() => desk!['skill-cancel'](chatId, message.id), '无法取消技能。')}>取消技能</Button>}
+      </div>
+    </section>}
+    {feedback && <p role="status">{feedback}</p>}
+  </article>
+}
+
+export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal, onWorkflowRun, onTaskOutput, onRestore, onHandoff, highlight }: MessageActions &
+  { chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean }) {
   const [copyStatus, setCopyStatus] = useState('')
   const [linkError, setLinkError] = useState('')
   const assistant = message.kind === 'assistant'
+  if (message.kind === 'skill' || message.moderatorTask) return <SpecialMessage chatId={chatId} projectId={projectId}
+    message={message} role={role} highlight={highlight} onTaskOutput={onTaskOutput} onHandoff={onHandoff} />
   return <article className={`message message-${message.kind}${highlight ? " message-search-match" : ""}`} data-message-id={message.id}>
     {assistant && <Avatar role={role} fallback={message.roleName} />}
     <div className="message-body">
       {assistant && <header><strong>{message.roleName || role?.name || 'AI 小队'}</strong>{message.model && <small>{message.model}</small>}</header>}
+      {message.workflowTitle && !message.workflowResult && <small>{[message.workflowTitle,
+        ...(message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : ''))].join(' / ')}</small>}
       {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id} />}
       {assistant ? <div className="markdown">
         <Markdown skipHtml remarkPlugins={markdownPlugins} components={{
@@ -171,7 +245,7 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
       </div> : <p className="plain-message">{message.text}</p>}
       {!!message.attachments?.length && <ul className="message-attachments">{message.attachments.map((file) =>
         <li key={file.id || file.path}>{file.name || file.path}</li>)}</ul>}
-      {(assistant || message.kind === 'skill') && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages chatId={chatId} messageId={message.id} />}
+      {assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages chatId={chatId} messageId={message.id} />}
       {message.thinking && <details className="activity message-reasoning"><summary>思考摘要</summary><pre>{message.thinking}</pre></details>}
       {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
@@ -186,6 +260,10 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
         <CacheUsageDetails usage={message} />
       </div> : null}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
+        {assistant && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}>任务输出</Button>}
+        {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}>恢复输入</Button>}
+        {message.workflowResult && message.workflowRunId && onWorkflowRun && <Button variant="ghost" size="sm"
+          onClick={() => onWorkflowRun(message.workflowRunId!)}>查看运行记录</Button>}
         {message.text && <Button variant="ghost" size="sm" onClick={async () => {
           try { await desk?.copy(message.text!); setCopyStatus('已复制') }
           catch { setCopyStatus('复制失败') }
@@ -199,8 +277,8 @@ const historyApi = desk as (typeof desk & {
   'chat-messages'(id: string, cursor?: { before?: string; after?: string; around?: string }): Promise<{ messages: Message[]; older: boolean; newer?: boolean }>
 })
 
-export function History({ chat, roles, onWorkflowProposal, jump }: {
-  chat: Chat; roles: Role[]; onWorkflowProposal?: (message: Message) => void; jump?: MessageJump
+export function History({ chat, roles, jump, ...actions }: MessageActions & {
+  chat: Chat; roles: Role[]; jump?: MessageJump
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [older, setOlder] = useState(false)
@@ -323,7 +401,9 @@ export function History({ chat, roles, onWorkflowProposal, jump }: {
     {error && <p role="alert">{error} <Button size="sm" variant="ghost" onClick={() => { setError(''); setLoading(true); setReload((value) => value + 1) }}>重试</Button></p>}
     {loading && !messages.length && <p role="status">正在加载消息…</p>}
     {!loading && !error && !messages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
-    {messages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message} onWorkflowProposal={chat.disbandedAt ? undefined : onWorkflowProposal} role={roles.find((role) => role.id === message.roleId)} />)}
+    {messages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message} {...actions} onWorkflowProposal={chat.disbandedAt ? undefined : actions.onWorkflowProposal}
+      onRestore={chat.disbandedAt ? undefined : actions.onRestore} onHandoff={chat.disbandedAt ? undefined : actions.onHandoff}
+      role={roles.find((role) => role.id === (message.callerRoleId || message.roleId))} />)}
     {newer && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('after')}>
       加载更新消息</Button>}
     {target && <Button className="history-more" variant="ghost" disabled={loading} onClick={goLatest}>回到最新</Button>}

@@ -281,6 +281,9 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('[...' + modal + '.querySelectorAll("button")].find(button => button.textContent === "查看任务输出").click()')
   await untilPage(page, 'document.querySelector(".tools-drawer h2")?.textContent === "任务输出"')
   assert.equal(await page('document.querySelector(".tools-drawer select[aria-label=任务角色]").value'), roleId)
+  const cachedId = store.state.chats.find(item => item.id === chatId).messages.find(row => row.text === 'Cache parity fixture').id
+  await untilPage(page, '[...document.querySelectorAll(".tools-drawer select[aria-label=选择任务] option")].some(item => item.value === ' + JSON.stringify(cachedId) + ')')
+  await fieldValue(page, '.tools-drawer select[aria-label=选择任务]', cachedId)
   await untilPage(page, 'document.querySelector(".tools-drawer .message-cache-usage summary")?.textContent === "2 次请求 · 缓存命中 60%"')
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
 }
@@ -295,6 +298,60 @@ async function verifyMessageCache(page) {
   assert.equal(await page('[...document.querySelectorAll("article")].find(row => row.textContent.includes("No cache parity fixture"))?.querySelector(".message-cache-usage") === null'), true);
   assert.equal(await page(selector + '.querySelector(".native-session-label").textContent.trim()'), '沿用原生会话');
   assert.equal(await page(selector + '.querySelector(".message-reasoning").open'), false);
+}
+
+async function verifyRemainingParity(page, store, chat, target) {
+  await untilPage(page, 'document.querySelector(".moderator-message > summary")?.textContent.includes("已压缩 4 条")');
+  await page('document.querySelector(".moderator-message > summary").click()');
+  await page('document.querySelector(".moderator-message details summary").click()');
+  assert(await page('document.querySelector(".moderator-message details[open] pre")?.textContent === "Archived moderator summary"'));
+  await page('[...document.querySelectorAll(".skill-result button")].find(button => button.textContent === "确认转交").click()');
+  await untilPage(page, 'document.querySelector("dialog[aria-label=确认技能转交] select")?.value === ' + JSON.stringify(target.id));
+  assert(await page('document.querySelector("dialog[aria-label=确认技能转交] textarea")?.value === "Review a skill handoff"'));
+  await page('document.querySelector("dialog[aria-label=确认技能转交] button[aria-label=关闭弹窗]").click()');
+  await untilPage(page, '!document.querySelector("dialog[aria-label=确认技能转交]")');
+
+  const message = chat.messages.find(row => row.text === 'Measured fixture');
+  const row = 'document.querySelector(' + JSON.stringify('[data-message-id="' + message.id + '"]') + ')';
+  await page('[...' + row + '.querySelectorAll("button")].find(button => button.textContent === "任务输出").click()');
+  await untilPage(page, 'document.querySelector(".tools-drawer select[aria-label=选择任务]")?.value === ' + JSON.stringify(message.id));
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+
+  await page('document.querySelector(".tools-buttons button[aria-label=工作流]").click()');
+  await untilPage(page, '[...document.querySelectorAll(".workflow-panel button")].some(button => button.textContent === "打开运行对话")');
+  await page('[...document.querySelectorAll(".workflow-panel button")].find(button => button.textContent === "打开运行对话").click()');
+  await untilPage(page, 'document.querySelector(".run-timeline")?.textContent.includes("Cache parity fixture")');
+  await page('[...document.querySelectorAll(".run-conversation button")].find(button => button.textContent === "任务与上文").click()');
+  await untilPage(page, 'document.querySelector(".run-background")?.textContent.includes("Original frozen context")');
+  await page('[...document.querySelectorAll(".run-timeline button")].find(button => button.textContent === "查看步骤详情").click()');
+  await untilPage(page, 'document.querySelector("dialog[aria-label=步骤详情]")?.open');
+  await page('document.querySelector("dialog[aria-label=步骤详情] button").click()');
+  await page('document.querySelector(".run-conversation-header button").click()');
+  await page('[...document.querySelectorAll(".workflow-panel button")].find(button => button.textContent === "流程配置").click()');
+  await untilPage(page, '!!document.querySelector(".workflow-panel textarea[name=instruction]")');
+  await fieldValue(page, '.workflow-section input[maxlength="100"]', 'Template parity fixture');
+  await fieldValue(page, '.workflow-section select[name=role]', chat.roleIds[0]);
+  await fieldValue(page, '.workflow-section textarea[name=instruction]', 'Template instruction');
+  await page('[...document.querySelectorAll(".workflow-panel button")].find(button => button.textContent === "另存为模板").click()');
+  await untilPage(page, 'document.querySelector(".workflow-panel")?.textContent.includes("已保存模板")');
+  const template = store.state.workflowTemplates.find(item => item.title === 'Template parity fixture');
+  assert(template);
+  const templateSelect = 'select:has(option[value=' + JSON.stringify(template.id) + '])';
+  await fieldValue(page, templateSelect, template.id);
+  await page('[...document.querySelectorAll(".workflow-panel button")].find(button => button.textContent === "载入模板").click()');
+  await untilPage(page, 'document.querySelector(".graph-canvas")?.getClientRects().length > 0');
+  assert(!chat.workflowDefinitions?.some(item => item.id === template.id));
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+
+  const restore = chat.messages.find(row => row.text === 'Restore original fixture');
+  const draftInput = '.composer textarea';
+  await fieldValue(page, draftInput, '');
+  await untilPage(page, 'document.querySelector(".composer textarea")?.value === ""');
+  const restoreRow = 'document.querySelector(' + JSON.stringify('[data-message-id="' + restore.id + '"]') + ')';
+  await page('[...' + restoreRow + '.querySelectorAll("button")].find(button => button.textContent === "恢复输入").click()');
+  await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Restore original fixture"');
+  await fieldValue(page, draftInput, 'Shared draft fixture');
+  await page('window.saveDraftNow()');
 }
 
 async function verifyPhone(bridge) {
@@ -346,7 +403,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, text: 'Measured fixture', status:'complete',
       cacheUsage: { inputTokens: 111, cachedInputTokens: 0, outputTokens: 22 } });
     chat.workflowRuns = [{ id: 'cache-workflow-fixture', type: 'graph', status: 'complete', attempts: [],
-      title: 'Cache workflow fixture', groupDelivery: 'expanded' }];
+      title: 'Cache workflow fixture', groupDelivery: 'expanded', goal: 'Frozen goal fixture',
+      baseSnapshot: { name: 'Frozen background fixture', messages: [{ id: 'run-bg', kind: 'user', text: 'Original frozen context' }] } }];
     store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, status: 'complete',
       workflowRunId: 'cache-workflow-fixture', workflowAttemptId: 'cache-attempt-fixture',
       text: 'Cache parity fixture', thinking: 'Synthetic reasoning summary', nativeSession: { mode: 'resumed', id: 'verified-fixture-session' },
@@ -362,6 +420,11 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     const searchChat = store.createChat({ projectId: project.id, name:'跨项目检索对话', roleIds:[roles[0].id] });
     store.message(searchChat.id, { kind:'user', text:'Cross-project archived result', status:'accepted' });
     store.saveDraft(searchChat, 'Keep this draft');
+    store.message(chat.id, { kind: 'user', status: 'accepted', text: 'Restore original fixture' });
+    store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, moderatorTask: 'compact',
+      status: 'complete', moderatorResult: { kind: 'compact', messageCount: 4, summary: 'Archived moderator summary' } });
+    store.message(chat.id, { kind: 'skill', status: 'complete', skillName: 'Handoff fixture', command: 'handoff', request: 'Review a skill handoff',
+      handoff: { targetChatId: searchChat.id, targetName: searchChat.name, projectName: project.name, recipientIds: [roles[0].id], recipientNames: [roles[0].name] } });
     searchChat.queuePaused = true;
     searchChat.queueReason = 'manual';
     searchChat.inputQueue = [{id:'parity-fixture-queue', at:Date.now(), state:'pending', value:{
@@ -583,6 +646,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await evaluate('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
     await until('!document.querySelector("dialog[aria-label=帐号用量]")');
     await verifyChatActions(evaluate, store, chat, crossChat);
+    await verifyRemainingParity(evaluate, store, chat, crossChat);
   }
   store.close();
   console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');

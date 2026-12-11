@@ -59,8 +59,9 @@ function persistDraft(chatId: string, value: string) {
 }
 const efforts = [['', '跟随角色'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '很高']]
 
-export function Composer({ chat, snapshot, shortcut, changeShortcut }: {
+export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequest }: {
   chat: ComposerChat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (mode: SendShortcut) => void
+  restoreRequest?: { messageId: string; sequence: number }
 }) {
   const modifiedSend = shortcut === 'ctrl-enter'
   const modifier = desk?.platform === 'darwin' ? 'Cmd' : 'Ctrl'
@@ -179,6 +180,27 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut }: {
     catch (reason) { setError(actionError(reason, fallback)) }
     finally { request.current = false; setBusy(false) }
   }
+
+  const handledRestore = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!desk || !restoreRequest || handledRestore.current === restoreRequest.sequence || chat.disbandedAt) return
+    handledRestore.current = restoreRequest.sequence
+    if (request.current) { setError('请等待当前操作完成，再恢复输入。'); return }
+    if ((text.trim() || files.length) && !confirm('恢复这条消息会替换输入框当前的文字和附件。继续吗？')) return
+    void act(async () => {
+      if (timer.current !== null) clearTimeout(timer.current)
+      await draftWrites.get(chat.id)
+      const revision = draftRevision.current
+      const result = await desk!['attachment-restore'](chat.id, restoreRequest.messageId)
+      if (draftRevision.current !== revision) return
+      draftRevision.current++
+      drafts.set(chat.id, result.text)
+      markDraftClean(result.text)
+      setText(result.text)
+      setMention('')
+      requestAnimationFrame(() => input.current?.focus())
+    }, '无法恢复这条消息的文字和附件。')
+  }, [restoreRequest?.sequence])
 
   function chooseTime(value?: number) {
     if (value === undefined) draftSchedules.delete(chat.id)

@@ -37,6 +37,10 @@ export interface WorkflowRun {
   publishedAt?: number
   acceptedAt?: number
   cacheUsage?: CacheUsage & { steps: number }
+  frames?: { nodeId: string; [key: string]: unknown }[]
+  nodes?: { id: string; title: string }[]
+  nodeIndex?: number
+  groupDelivery?: 'summary' | 'expanded'
 }
 
 export interface GoalInput {
@@ -48,7 +52,13 @@ export interface GoalInput {
   independentVerify: boolean
 }
 
+export interface WorkflowTimeline {
+  records: (Message & { truncated?: boolean })[]; older: string | null
+  title?: string; status?: string; goal?: string; reason?: string; handoffNote?: string; criteria?: string
+  hasStartup?: boolean; sources?: { id: string; name?: string }[]
+}
 export interface WorkflowDesk {
+  'workflow-template-save'(definition: Record<string, unknown>): Promise<WorkflowDefinition>
   'workflow-priority-save'(id: string | undefined, rule: WorkflowPriority | null): Promise<WorkflowPriority[]>
   'workflow-group-save'(chatId: string, id: string | undefined, definition: Record<string, unknown>,
     revision: string | null, creationId: string | null, confirmedRunIds: string[]): Promise<WorkflowDefinition>
@@ -60,7 +70,11 @@ export interface WorkflowDesk {
   'workflow-group-resume'(chatId: string, id: string, guidance: string, resolution?: 'retry' | 'findings'): Promise<void>
   'workflow-group-finish'(chatId: string, id: string): Promise<void>
   'workflow-group-confirm-stop'(chatId: string, id: string): Promise<void>
-  'workflow-group-records'(chatId: string, id: string, options: { timeline: true; before?: string }): Promise<{ records: Message[]; older: string | null }>
+  'workflow-group-records'(chatId: string, id: string, options: { timeline: true; before?: string }): Promise<WorkflowTimeline>
+  'workflow-group-records'(chatId: string, id: string, options: { messageId: string }): Promise<{ message: Message; terminal: string; inputs: { brief?: string }[] }>
+  'workflow-group-records'(chatId: string, id: string, options: { backgroundId: string; offset?: number }): Promise<{
+    records: { id: string; kind: string; roleName?: string; preview: string }[]; title?: string; nextOffset: number | null }>
+  'workflow-group-records'(chatId: string, id: string, options: { backgroundId: string; messageId: string }): Promise<{ message: Message }>
   'workflow-resume'(chatId: string, mode: 'retry', guidance: string): Promise<void>
   'workflow-stop-after-node'(chatId: string): Promise<void>
   'schedule-workflow'(chatId: string, id: string, goal: string, at: number, note: string): Promise<unknown>

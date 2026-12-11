@@ -44,11 +44,21 @@ export interface CacheUsage {
   estimatedExpiresAt?: number; expiryBound?: 'minimum' | 'maximum'; expiryScope?: 'write' | 'request'
 }
 export interface MessageCache { cacheUsage?: CacheUsage; cacheRequests?: CacheUsage[] }
+export interface HandoffProposal {
+  targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
+}
 export interface Message extends MessageCache {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; attachments?: Attachment[]; imagePaths?: string[]
-  locationId?: string; thinking?: string; geminiWeb?: boolean; nativeSession?: { mode?: string; id?: string }
+  locationId?: string; thinking?: string; geminiWeb?: boolean;
+  workflowRunId?: string; workflowResult?: boolean; workflowTitle?: string; nativeTerminalId?: string
+  workflowPath?: { title: string; round?: number }[]
+  moderatorTask?: string; moderatorFallback?: boolean
+  moderatorResult?: { kind?: string; decision?: string; roleName?: string; roleId?: string; summary?: string; reason?: string; messageCount?: number }
+  moderatorDiagnostic?: { triggerBytes?: number; thresholdBytes?: number; sourceMessages?: number; retainedMessages?: number }
+  command?: string; skillName?: string; callerRoleId?: string; request?: string; files?: Attachment[]; handoff?: HandoffProposal
+  nativeSession?: { mode?: string; id?: string }
 }
 export interface MessageEvent { chatId: string; message?: Message; atEnd?: boolean }
 export interface ImportSession {
@@ -82,6 +92,7 @@ export interface WorkspaceSnapshot {
   projects: Project[]
   accountUsage?: UsageEntry[]
   workflowPriorities?: WorkflowPriority[]
+  workflowTemplates?: WorkflowDefinition[]
   chats: Chat[]
   roles: RoleSettings[]
   locations: Location[]
@@ -126,6 +137,8 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[] }>
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<void>
   'chat-branch'(id: string, name: string): Promise<{ id: string; projectId: string }>
+  'attachment-restore'(id: string, messageId: string): Promise<{ text: string; attachments: Attachment[] }>
+  'skill-cancel'(chatId: string, messageId: string): Promise<unknown>
   'chat-handoff'(sourceId: string, targetId: string, ids: string[], prompt: string): Promise<{ id: string; projectId: string }>
   'chat-disband'(id: string): Promise<void>
   'chat-delete'(id: string): Promise<void>

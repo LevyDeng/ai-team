@@ -601,3 +601,17 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
 .native-quota-toolbar strong { flex:1;min-width:190px; }
 .native-quota-host button { font-size:12px;padding:7px 10px;border:1px solid var(--border-default);border-radius:6px; }
 .native-quota-terminal { flex:1;min-height:0;min-width:0;padding:12px;background:#15191e;border:1px solid var(--border-default);border-radius:9px;overflow:hidden; }
+
+/* Workflow records share message styling without taking over the project or its draft. */
+.run-conversation { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.run-conversation-header, .run-guidance { padding: 8px 12px; }
+.run-conversation-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.run-background { max-height: 35vh; overflow: auto; padding: 8px 12px; }
+.run-timeline { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px; }
+.run-timeline-item { margin-block: 8px; }
+.run-timeline-item > button { margin-inline-start: 34px; }
+.run-step-detail { padding: 12px; }
+.run-step-detail pre, .special-message pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-guidance textarea { display: block; width: 100%; }
+.special-message { padding-block: 4px; }
+.special-message > .activity { flex: 1; min-width: 0; padding: 8px 12px; }
