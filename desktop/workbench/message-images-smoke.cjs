@@ -45,7 +45,7 @@ async function run({window,store,app,directory,services,fixture,js,errors}){
     await js(`document.querySelector(${JSON.stringify(selector+' figcaption button:last-child')}).click()`);await until(async()=>copied.length>0);assert.equal(copied.at(-1),output);
     await js('activateChat()');await until(async()=>await js(`Boolean(document.querySelector(${JSON.stringify(selector+' img')})?.naturalWidth)`));
     await js(`document.querySelector(${JSON.stringify('#msg-'+message.id)}).scrollIntoView({block:'center'})`);await wait(100);fs.writeFileSync(path.join(directory,'message-images.png'),(await window.webContents.capturePage()).toPNG());
-    const explicit=store.message(fixture.chat.id,{kind:'assistant',roleId:fixture.roles[0].id,roleName:fixture.roles[0].name,locationId:'local',text:'![Result](</'+output.replaceAll('\\','/')+'>)',status:'complete'});
+    const explicit=store.message(fixture.chat.id,{kind:'assistant',roleId:fixture.roles[0].id,roleName:fixture.roles[0].name,locationId:'local',text:'![Result](<'+output.replaceAll('\\','/')+'>)',status:'complete'});
     const remote=store.message(fixture.chat.id,{kind:'assistant',roleId:fixture.roles[0].id,roleName:fixture.roles[0].name,locationId:'local',text:'![Remote](https://fixture.invalid/private-tracker.png)',status:'complete'});
     await js('(async()=>{state=await api.snapshot();activateChat();})()');await until(async()=>await js(`Boolean(document.querySelector('#msg-${explicit.id} .message-images img')?.naturalWidth)`));
     await wait(100);assert.equal(await js(`document.querySelectorAll('#msg-${remote.id} img[src*="fixture.invalid"]').length`),0);

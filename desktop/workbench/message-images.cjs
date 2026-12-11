@@ -1,5 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const paths=require('../path-links.js');
+const {isAbsoluteLocal}=require('../project-paths.cjs');
 const {readMessageDetail}=require('./workspace-db.cjs');
 const {findProjectPaths,messagePaths}=require('./path-resolution.cjs');
 const imageExtension=/\.(?:png|jpe?g|webp|gif|bmp)$/i;
@@ -19,7 +20,12 @@ function withinPreviewDimensions({ width, height }) {
 }
 
 function imagePath(value,encoded=false){
-  try{const name=paths.normalize(value,{encoded});return imageExtension.test(name)&&!/^[/\\]/.test(name)?name:null;}catch{return null;}
+  try {
+    const name = paths.normalize(value, { encoded });
+    if (!imageExtension.test(name)) return null;
+    if (/^[\\/]/.test(name) && !isAbsoluteLocal(name)) return null;
+    return name;
+  } catch { return null; }
 }
 function imageLinks(text){return paths.links(String(text||'')).filter(link=>link.kind==='local').map(link=>imagePath(link.value)).filter(Boolean);}
 function displayPath(reference, roots) {
