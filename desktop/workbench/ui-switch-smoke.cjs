@@ -574,7 +574,37 @@ async function verifyPhonePresentation(phone, page) {
   await untilPage(page, '!document.querySelector(".tools-drawer")');
 }
 
-async function verifyPhone(bridge) {
+async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mobile = false) {
+  const scope = mobile ? '.drawer-project-picker' : '.title-project-picker';
+  const select = scope + ' select';
+  const badge = 'document.querySelector("' + scope + ' .project-unread-dot")';
+  const label = '跨项目检索验证';
+  const option = id => 'Array.from(document.querySelector("' + select + '").options).find(o => o.value === ' + JSON.stringify(id) + ')';
+  if (mobile) await page('if (document.querySelector(".projects").dataset.mobileOpen !== "true") document.querySelector(".mobile-chat-toggle").click()');
+  assert.equal(await page('Boolean(' + badge + ')'), false);
+  unreadChat.unread = true;
+  store.save();
+  emit();
+  await untilPage(page, badge + '?.getBoundingClientRect().width > 0');
+  assert.equal(await page(badge + '.getAttribute("aria-label")'), '新回复：' + label);
+  assert.equal(await page(option(unreadChat.projectId) + '.textContent'), '● ' + label);
+  assert(!((await page(option(sourceChat.projectId) + '.textContent')).startsWith('● ')));
+  await fieldValue(page, select, unreadChat.projectId);
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "跨项目检索对话"');
+  // The desktop test previously jumped to a historical search result; return to the latest messages before checking read state.
+  const latest = 'Array.from(document.querySelectorAll(".reading-column .history-more")).find(b => b.textContent === "回到最新")';
+  if (await page('Boolean(' + latest + ')')) {
+    await untilPage(page, latest + '?.disabled === false');
+    await page(latest + '.click()');
+  }
+  await untilPage(page, 'window.desk.snapshot().then(value => !value.chats.find(c => c.id === ' + JSON.stringify(unreadChat.id) + ').unread)');
+  await fieldValue(page, select, sourceChat.projectId);
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
+  await untilPage(page, '!' + badge + ' && ' + option(unreadChat.projectId) + '?.textContent === ' + JSON.stringify(label));
+  if (mobile) await page('if (document.querySelector(".projects").dataset.mobileOpen === "true") document.querySelector(".mobile-chat-toggle").click()');
+}
+
+async function verifyPhone(bridge, store, emit, chat, crossChat) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
   const base = 'http://127.0.0.1:' + status.port;
@@ -595,6 +625,7 @@ async function verifyPhone(bridge) {
     await verifyTools(page);
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
+    await verifyProjectUnread(page, store, emit, chat, crossChat, true);
     assert.equal(await page('Boolean(document.querySelector(".rail .rail-phone"))'), false);
     await verifyRolePersona(page, false);
     await page('document.querySelector(".app-menu-trigger").click()');
@@ -777,7 +808,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
     await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
     await verifyChatSettingsParity(evaluate, store, chat.id);
-    await verifyPhone(phoneBridge);
+    await verifyProjectUnread(evaluate, store, emit, chat, crossChat);
+    await verifyPhone(phoneBridge, store, emit, chat, crossChat);
     await verifyWorkflowLifecycle(evaluate, store, emit, agents, chat);
     const { dialog } = require('electron');
     const showMessageBox = dialog.showMessageBox;

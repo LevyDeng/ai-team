@@ -142,7 +142,13 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .titlebar :is(details, summary, label, input) { -webkit-app-region: no-drag; }
 .project-picker, .title-chat, .participants { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .project-picker { width: min(24vw, 248px); flex: none; }
+.project-picker .project-select-wrap { flex: 1; min-width: 0; position: relative; }
 .project-picker select { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-picker .project-select-wrap[data-unread=true] select { padding-inline-end: 44px; }
+.project-picker .project-unread-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--brand);
+  position: absolute; inset-inline-end: 28px; inset-block-start: 50%; transform: translateY(-50%); pointer-events: none;
+}
 .title-chat { flex: 1; }
 .title-chat h1 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .participants .avatar { width: 25px; height: 25px; font-size: 9px; }

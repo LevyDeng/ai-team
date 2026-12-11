@@ -89,6 +89,11 @@ function App() {
   const projectOrder = useProjectOrder(snapshot)
   const projects = projectOrder.projects
   const project = projects.find((item) => item.id === (selectedProject || snapshot?.settings.lastProjectId)) || projects[0]
+  const unreadProjectIds = new Set(snapshot?.chats.filter(item => item.unread &&
+    !snapshot.running[item.id] && item.workflow?.status !== 'queued' && item.workflow?.status !== 'running')
+    .map(item => item.projectId))
+  const unreadProjectNames = projects.filter(item => item.id !== project?.id && unreadProjectIds.has(item.id)).map(item => item.name)
+  const projectUnreadLabel = unreadProjectNames.length ? '新回复：' + unreadProjectNames.join('、') : undefined
   const chats = (snapshot?.chats || []).filter((chat) => chat.projectId === project?.id)
     .sort((left, right) => right.updatedAt - left.updatedAt)
   const messageSearch = useProjectSearch(project?.id, query)
@@ -195,10 +200,13 @@ function App() {
   const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'chat-role-settings': '本对话角色设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
 
   const projectPicker = <div className="project-picker">
-    <select aria-label="切换项目" value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
-      {!projects.length && <option value="">没有项目</option>}
-      {projects.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-    </select>
+    <div className="project-select-wrap" data-unread={!!projectUnreadLabel}>
+      <select aria-label="切换项目" title={projectUnreadLabel} value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
+        {!projects.length && <option value="">没有项目</option>}
+        {projects.map(({ id, name }) => <option key={id} value={id}>{id !== project?.id && unreadProjectIds.has(id) ? '● ' : ''}{name}</option>)}
+      </select>
+      {projectUnreadLabel && <span className="project-unread-dot" role="img" aria-label={projectUnreadLabel} />}
+    </div>
     <Button variant="ghost" size="icon-sm" aria-label="项目设置" title="项目设置" aria-haspopup="dialog"
       onClick={() => setDialog('project-settings')} disabled={!project}><Settings /></Button>
     <Button variant="ghost" size="icon-sm" aria-label="新建项目" title="新建项目" aria-haspopup="dialog"
