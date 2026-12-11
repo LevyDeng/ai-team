@@ -97,7 +97,7 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         <p>当前版本 v{snapshot.appVersion} · Mac {snapshot.sourceAppUpdate.build === 'git' ? 'Git 安装版' : '源码 ZIP 版'}</p>
         <p className="tool-empty">{snapshot.sourceAppUpdate.build === 'git'
           ? <>启动时自动检查正式版。也可退出应用后，在项目目录运行 <code>git pull --ff-only</code>，再重新启动。</>
-          : '源码 ZIP 可以检查版本，但不能用 Git 更新。请先改用官方 Git 克隆安装，并从旧目录迁移 .runtime 和 .env（如果有）。'}</p>
+          : '首次更新会先原地接入官方 Git 仓库，再更新并重启。不会搬动聊天和配置。'}</p>
         <p role="status" data-source-app-update>{snapshot.sourceAppUpdate.error ||
           (snapshot.sourceAppUpdate.status === 'available' ? '发现新版 v' + snapshot.sourceAppUpdate.version :
             snapshot.sourceAppUpdate.status === 'checking' ? '正在检查应用更新…' :
@@ -107,9 +107,7 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           <Button disabled={action.busy || snapshot.sourceAppUpdate.status === 'checking'} onClick={() => void action.run(async () => {
             await desk!['app-update-check']()
           }, '无法检查应用更新。')}>检查应用更新</Button>
-          {snapshot.sourceAppUpdate.build === 'zip' ? <Button variant="outline" disabled={action.busy}
-            onClick={() => void action.run(() => desk!['app-update-release-page'](), '无法打开 Git 安装说明。')}>查看 Git 安装说明</Button>
-            : snapshot.sourceAppUpdate.status === 'available' && <Button disabled={action.busy}
+          {snapshot.sourceAppUpdate.status === 'available' && <Button disabled={action.busy}
               onClick={() => void action.run(async () => { await desk!['app-update-install']() }, '无法安装应用更新。')}>更新并重启</Button>}
         </div>
       </> : snapshot.appPackaged && !desk?.isMobileWeb ? <>

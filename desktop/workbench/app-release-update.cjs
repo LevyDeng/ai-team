@@ -137,7 +137,7 @@ class AppReleaseUpdate {
       const version = tag.replace(/^v/, '');
       if (!release || release.draft || release.prerelease || !stableVersion.test(version)) return { status: 'no-release' };
       const newer = hasUpdate(this.version, version);
-      if (newer && this.sourceBuild === 'git') this.sourceTarget = { tag, version };
+      if (newer) this.sourceTarget = { tag, version };
       return { status: newer ? 'available' : 'current', version };
     }
 

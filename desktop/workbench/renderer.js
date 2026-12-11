@@ -3087,6 +3087,11 @@ let sourceUpdateInstalling = false;
 function renderSourceAppUpdate() {
   const update = !api.isMobileWeb && state.sourceAppUpdate;
   if (!update || !$('source-update-status')) return;
+  const build = $('source-update-build'), hint = $('source-update-hint');
+  if (build) build.textContent = update.build === 'git' ? 'Git 安装版' : '源码 ZIP 版';
+  if (hint) hint.textContent = update.build === 'git'
+    ? '启动时自动检查正式版。也可退出应用后，在项目目录运行 git pull --ff-only，再重新启动。'
+    : '首次更新会先原地接入官方 Git 仓库，再更新并重启。不会搬动聊天和配置。';
   $('source-update-check').disabled = update.status === 'checking' || sourceUpdateInstalling;
   const install = $('source-update-install');
   if (install) {
@@ -3107,15 +3112,12 @@ function renderUpdateCenter() {
   $('editor-view').innerHTML = `<div class="editor simple-form cli-updates-page"><header><h1>更新中心</h1></header>
     <section class="setting-card" aria-labelledby="app-update-title">
       <h3 id="app-update-title">应用更新</h3>
-      ${checkableSource ? `<p>当前版本 v${esc(state.appVersion)} · Mac ${checkableSource.build === 'git' ? 'Git 安装版' : '源码 ZIP 版'}</p>
-        <p class="hint">${checkableSource.build === 'git'
-          ? '启动时自动检查正式版。也可退出应用后，在项目目录运行 git pull --ff-only，再重新启动。'
-          : '源码 ZIP 可以检查版本，但不能用 Git 更新。请先改用官方 Git 克隆安装，并从旧目录迁移 .runtime 和 .env（如果有）。'}</p>` :
+      ${checkableSource ? `<p>当前版本 v${esc(state.appVersion)} · Mac <span id="source-update-build"></span></p>
+        <p class="hint" id="source-update-hint"></p>` :
         source ? '<p>源码版请同步源码后重新启动。</p>' : `<p>当前版本 v${esc(state.appVersion)}</p>`}
       <div class="cli-update-actions">
         ${checkableSource ? '<button type="button" id="source-update-check">检查应用更新</button>' +
-          (checkableSource.build === 'git' ? '<button type="button" id="source-update-install" hidden>更新并重启</button>' :
-            '<button type="button" id="source-update-releases">查看 Git 安装说明</button>') :
+          '<button type="button" id="source-update-install" hidden>更新并重启</button>' :
           source ? '' : `<button type="button" id="app-update-check">检查应用更新</button>
         <button type="button" id="app-update-download" hidden>下载更新</button>
         <button type="button" id="app-update-install" hidden>更新并重启</button>`}
@@ -3138,7 +3140,6 @@ function renderUpdateCenter() {
   renderCliUpdateLocations(state);
   if (checkableSource) {
     $('source-update-check').onclick = () => action(() => api['app-update-check']());
-    if ($('source-update-releases')) $('source-update-releases').onclick = () => action(() => api['app-update-release-page']());
     if ($('source-update-install')) $('source-update-install').onclick = async () => {
       if (sourceUpdateInstalling) return;
       sourceUpdateInstalling = true;

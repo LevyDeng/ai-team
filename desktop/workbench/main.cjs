@@ -205,10 +205,9 @@ const messageImages=new (require('./message-images.cjs').MessageImages)({store,n
 const keepAwake = new KeepAwake(root, { enabled: store.state.settings.keepAwake, disabled: smoke, changed: emit, log: () => {} });
 const claudeUpdater = new ClaudeUpdater(root, store, backend, locations, emit);
 const mockMacSourceUpdate = uiSwitchSmoke && process.argv.includes('--mac-source-update-smoke');
-const sourceBuild = !app.isPackaged && (process.platform === 'darwin' || mockMacSourceUpdate)
+let sourceBuild = !app.isPackaged && (process.platform === 'darwin' || mockMacSourceUpdate)
   ? (mockMacSourceUpdate && process.argv.includes('--source-zip-smoke') ? 'zip' :
     fs.existsSync(path.join(root, '.git')) ? 'git' : 'zip') : undefined;
-const sourceUpdater = sourceBuild === 'git' && !smoke ? new (require('./source-update.cjs').SourceUpdate)(root) : undefined;
 let installingSourceUpdate = false;
 const appReleaseUpdate = new AppReleaseUpdate({
   version: require('../package.json').version,
@@ -419,17 +418,28 @@ handle('app-update-prepare', () => appReleaseUpdate.prepare());
 handle('app-update-install', async () => {
   if (!sourceBuild) return requestQuit(false, true);
   if (installingSourceUpdate || quitting || confirmingQuit) return false;
-  if (sourceBuild !== 'git') throw new Error('请先改用 Git 克隆安装。');
-  if (!sourceUpdater || !appReleaseUpdate.sourceTarget) throw new Error('请先检查应用更新。');
+  if (smoke || !appReleaseUpdate.sourceTarget) throw new Error('请先检查应用更新。');
+  const release = appReleaseUpdate.sourceTarget;
   installingSourceUpdate = true;
+  let connected = false;
   try {
     if (await showUpdateBusy()) return false;
-    const plan = await sourceUpdater.prepare(appReleaseUpdate.sourceTarget);
+    if (sourceBuild === 'zip') {
+      await require('./source-git-connect.cjs').connectSourceGit(root);
+      connected = true;
+      sourceBuild = appReleaseUpdate.sourceBuild = 'git';
+      emit();
+    }
+    const sourceUpdater = new (require('./source-update.cjs').SourceUpdate)(root);
+    const plan = await sourceUpdater.prepare(release);
     const relaunch = {
       execPath: '/bin/bash',
       args: [path.join(root, 'ai-team.command'), '--after-source-update', ...process.argv.slice(2)],
     };
     return await requestQuit(true, false, () => sourceUpdater.apply(plan), relaunch);
+  } catch (error) {
+    if (connected) throw new Error('已接入 Git，但尚未更新应用。' + error.message);
+    throw error;
   } finally { installingSourceUpdate = false; }
 });
 let updateAccepted = false;

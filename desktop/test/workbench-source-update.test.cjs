@@ -5,6 +5,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const { SourceUpdate } = require('../workbench/source-update.cjs');
+const { connectSourceGit } = require('../workbench/source-git-connect.cjs');
 
 function git(dir, ...args) {
   return execFileSync('git', args, {
@@ -22,9 +23,11 @@ async function fixture(t) {
   const commit = (where, message) => git(where, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Fixture', '-c', 'commit.gpgsign=false', 'commit', '-m', message);
   const version = (where, v) => fs.writeFile(path.join(where, 'desktop/package.json'), JSON.stringify({ version: v }));
   await fs.writeFile(path.join(origin, '.gitignore'), '.runtime/\n.env\n');
+  await fs.writeFile(path.join(origin, 'ai-team.command'), '#!/usr/bin/env bash\n');
   await version(origin, '0.1.0');
   git(origin, 'add', '.');
   commit(origin, 'initial release');
+  git(origin, 'tag', 'v0.1.0');
   git(dir, 'clone', origin, clone);
   await fs.mkdir(path.join(clone, '.runtime'));
   await fs.writeFile(path.join(clone, '.runtime/user-data'), 'fixture database');
@@ -99,4 +102,52 @@ test('Mac Git updater rejects a mismatched tag and refuses to replace an ignored
   assert.throws(() => updater.apply(plan), /无法快进/);
   assert.equal(git(clone, 'rev-parse', 'HEAD'), plan.head);
   assert.equal(await fs.readFile(path.join(clone, '.env'), 'utf8'), 'fixture config');
+});
+
+async function archiveFixture(t) {
+  const base = await fixture(t);
+  const zip = path.join(path.dirname(base.clone), 'unpacked archive');
+  await fs.mkdir(path.join(zip, '.runtime'), { recursive: true });
+  git(base.clone, 'checkout-index', '--all', '--prefix=' + zip.replaceAll('\\', '/') + '/');
+  await fs.writeFile(path.join(zip, '.env'), 'unpacked config');
+  await fs.writeFile(path.join(zip, '.runtime', 'user.sqlite'), 'unpacked database');
+  return { ...base, zip, url: git(base.clone, 'remote', 'get-url', 'origin') };
+}
+
+test('ZIP conversion attaches the exact tagged tree and updates in place without touching local data', async t => {
+  const { zip, url, release, origin } = await archiveFixture(t);
+  const initial = await fs.readFile(path.join(zip, 'desktop/package.json'));
+  const launcher = await fs.readFile(path.join(zip, 'ai-team.command'));
+  assert.deepEqual(await connectSourceGit(zip, { url }), { version: '0.1.0' });
+  assert.equal(git(zip, 'remote', 'get-url', 'origin'), url);
+  assert.equal(git(zip, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main');
+  assert.equal(git(zip, 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'v0.1.0'));
+  assert.equal(git(zip, 'status', '--porcelain'), '');
+  assert.deepEqual(await fs.readFile(path.join(zip, 'desktop/package.json')), initial);
+  assert.deepEqual(await fs.readFile(path.join(zip, 'ai-team.command')), launcher);
+  assert(!(await fs.readdir(zip)).some(name => name.startsWith('.ai-team-git-')));
+  const updater = new SourceUpdate(zip, { test: value => value === url });
+  updater.apply(await updater.prepare(target));
+  assert.equal(git(zip, 'rev-parse', 'HEAD'), release);
+  assert.equal(await fs.readFile(path.join(zip, '.env'), 'utf8'), 'unpacked config');
+  assert.equal(await fs.readFile(path.join(zip, '.runtime', 'user.sqlite'), 'utf8'), 'unpacked database');
+});
+
+test('ZIP conversion refuses a modified source archive and leaves no Git metadata behind', async t => {
+  const { zip, url } = await archiveFixture(t);
+  const file = path.join(zip, 'ai-team.command');
+  await fs.appendFile(file, '# local edit\n');
+  await assert.rejects(connectSourceGit(zip, { url }), /不一致/);
+  assert(!(await fs.readdir(zip)).some(name => name === '.git' || name.startsWith('.ai-team-git-')));
+  assert.match(await fs.readFile(file, 'utf8'), /local edit/);
+});
+
+test('ZIP conversion refuses a folder with existing Git metadata or an unrecognized release', async t => {
+  const { zip, clone, url, version } = await archiveFixture(t);
+  const initial = git(clone, 'rev-parse', 'HEAD');
+  await assert.rejects(connectSourceGit(clone, { url }), /已有 Git/);
+  assert.equal(git(clone, 'rev-parse', 'HEAD'), initial);
+  await version(zip, '99.1.0');
+  await assert.rejects(connectSourceGit(zip, { url }), /正式版本标签/);
+  assert(!(await fs.readdir(zip)).some(name => name === '.git' || name.startsWith('.ai-team-git-')));
 });

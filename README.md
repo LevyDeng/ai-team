@@ -17,7 +17,9 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 **macOS 推荐用 Git 克隆安装，不要用 GitHub 的 Source code (zip) 当安装包。** Git 版启动后会自动检查正式版本；有新版时，在「设置 → 更新中心」点「更新并重启」。应用只快进到官方发布标签，不会覆盖本地修改。也可退出应用后，在项目目录运行 `git pull --ff-only`，再通过 `ai-team.command` 启动；该命令跟随主分支，可能包含未发布改动。
 
-已经使用源码 ZIP？先退出应用并保留旧目录，把官方仓库克隆到同级新目录，再把旧目录的 `.runtime/` 和 `.env`（如有）复制到新目录；不要复制 `node_modules`。若需保留原路径，可先把旧目录改名，再把新目录改成原名。打开新目录下的 `ai-team.command`，确认聊天、附件和配置都能使用后，再考虑删除旧目录。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
+已经使用源码 ZIP？发现新版后点同一个「更新并重启」。应用会检查本地源码是否匹配对应的正式标签，匹配后原地接入 Git 再更新，保留 `.runtime/` 和 `.env`。不匹配时会停止，不会覆盖文件。
+
+如果旧 ZIP 连「更新并重启」都没有，可单独下载 [Git 接入脚本](desktop/workbench/source-git-connect.cjs)。退出应用，在旧 ZIP 的解压目录运行 `node /脚本所在目录/source-git-connect.cjs`，接入成功后运行 `git pull --ff-only`，再打开 `ai-team.command`。若源码不是正式版或已改动，请保留原目录，另外克隆并迁移 `.runtime/` 和 `.env`（如有）。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
 
 在 macOS 的「系统设置 → 键盘 → 听写」中开启系统听写，再点击消息框旁的麦克风。识别文字会进入草稿，可按 Esc 结束听写。也可在输入框内使用键盘麦克风键或系统听写快捷键。
 
