@@ -8,7 +8,7 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 旧版是默认界面。在「设置 → 通用设置 → 界面版本」可以试用新版，也可以从新版右上角菜单切回旧版。切换使用同一个本地工作区，不会另建聊天数据库；电脑端切换会重新启动工作台。部分高级操作仍使用旧版。
 
-手机连接页可单独使用新版或旧版（访问地址带上 `?ui=v2` 或 `?ui=legacy`），切换不需要重新配对。新版手机顶栏有阅读模式和横屏视图；项目终端和角色交互终端底部有触屏快捷键。
+手机连接页可单独使用新版或旧版（访问地址带上 `?ui=v2` 或 `?ui=legacy`），切换不需要重新配对。新版手机顶栏有阅读模式，导航栏末尾的手机图标用于切换横竖屏；横屏的工具栏在右侧。项目终端和角色交互终端底部有触屏快捷键。
 
 1. 安装带 npm 的 Node.js 24，再安装一个受支持的 Agent，例如 Claude Code 或 Codex CLI，并准备好账号。
 2. 安装 Git 后运行 `git clone https://github.com/LevyDeng/ai-team.git`。Windows 双击 `ai-team.cmd`，macOS 在访达双击 `ai-team.command`，也可在终端运行 `./ai-team.command`。首次打开会下载 Electron 和依赖。
@@ -19,9 +19,9 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 **macOS 推荐用 Git 克隆安装，不要用 GitHub 的 Source code (zip) 当安装包。** Git 版启动后会自动检查正式版本；有新版时，在「设置 → 更新中心」点「更新并重启」。应用只快进到官方发布标签，不会覆盖本地修改。也可退出应用后，在项目目录运行 `git pull --ff-only`，再通过 `ai-team.command` 启动；该命令跟随主分支，可能包含未发布改动。
 
-已经使用源码 ZIP？发现新版后点同一个「更新并重启」。应用会检查本地源码是否匹配对应的正式标签，匹配后原地接入 Git 再更新，保留 `.runtime/` 和 `.env`。不匹配时会停止，不会覆盖文件。
+已经使用源码 ZIP？如果当前版本已有「更新并重启」，可在发现新版后点同一个按钮。应用会检查本地源码是否匹配对应的正式标签，匹配后原地接入 Git 再更新，保留 `.runtime/` 和 `.env`。不匹配时会停止，不会覆盖文件。
 
-如果旧 ZIP 连「更新并重启」都没有，可单独下载 [Git 接入脚本](desktop/workbench/source-git-connect.cjs)。退出应用，在旧 ZIP 的解压目录运行 `node /脚本所在目录/source-git-connect.cjs`，接入成功后运行 `git pull --ff-only`，再打开 `ai-team.command`。若源码不是正式版或已改动，请保留原目录，另外克隆并迁移 `.runtime/` 和 `.env`（如有）。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
+如果旧 ZIP 没有「更新并重启」（例如 v0.1.9），先从 [发布页](https://github.com/LevyDeng/ai-team/releases/latest) 单独下载 Git 接入脚本 source-git-connect.cjs。退出应用，在旧 ZIP 的解压目录运行 `node /脚本所在目录/source-git-connect.cjs`，接入成功后运行 `git pull --ff-only`，再打开 `ai-team.command`。若源码不是正式版或已改动，请保留原目录，另外克隆并迁移 `.runtime/` 和 `.env`（如有）。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
 
 在 macOS 的「系统设置 → 键盘 → 听写」中开启系统听写，再点击消息框旁的麦克风。识别文字会进入草稿，可按 Esc 结束听写。也可在输入框内使用键盘麦克风键或系统听写快捷键。
 
