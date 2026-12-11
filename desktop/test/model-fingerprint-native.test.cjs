@@ -7,7 +7,7 @@ const child = require('node:child_process');
 
 test('Native fingerprint uses isolated native CLI and ACP turns without accessing a chat', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fingerprint-native-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }));
   const spawn = child.spawn;
   const calls = [];
   const fixture = path.join(dir, 'fixture.cjs');
