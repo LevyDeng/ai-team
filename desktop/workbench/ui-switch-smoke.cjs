@@ -103,8 +103,10 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       };
       assert.equal(await evaluate('window.desk["ui-switch"]("legacy")'), false);
       assert.equal(readMode(), 'v2');
-      assert.deepEqual(switchDialogs[0]?.buttons, ['取消', '关闭终端并切换']);
+      assert.deepEqual(switchDialogs[0]?.buttons, ['取消', '关闭终端并重启']);
       assert.match(switchDialogs[0].detail, /项目终端 · 幻想乡 ARPG/);
+      assert.equal(await evaluate('window.desk["workbench-restart"]()'), false);
+      assert.deepEqual(switchDialogs[0], switchDialogs[1]);
       assert.equal(await evaluate('window.desk.terminals().then(list => list.some(item => item.id === ' +
         JSON.stringify(terminalId) + ' && item.state !== "ended"))'), true);
 
@@ -112,8 +114,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       try {
         chat.workflow = { status: 'running' };
         assert.equal(await evaluate('window.desk["ui-switch"]("legacy")'), false);
-        assert.deepEqual(switchDialogs[1]?.buttons, ['确定']);
-        assert.match(switchDialogs[1].detail, /工作流 · 项目讨论组/);
+        assert.deepEqual(switchDialogs[2]?.buttons, ['确定']);
+        assert.match(switchDialogs[2].detail, /工作流 · 项目讨论组/);
         assert.equal(readMode(), 'v2');
       } finally { chat.workflow = originalWorkflow; }
     } finally {

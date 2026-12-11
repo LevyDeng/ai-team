@@ -2235,20 +2235,19 @@ function describeQuitResources(items) {
 }
 
 async function confirmRestart(switching = false) {
-  const title = switching ? '切换界面' : '重启工作台';
   let { tasks, terminals } = restartResources(switching);
   if (!tasks.length && terminals.length) {
     const result = await showQuitDialog({
-      type: 'warning', title, message: switching ? '切换界面需要重启，并关闭以下终端。' : '重启前需要关闭以下终端。',
+      type: 'warning', title: '重启工作台', message: '重启前需要关闭以下终端。',
       detail: describeQuitResources(terminals) + '\n\n关闭终端可能中断其中的命令。后台执行器管理的本机任务会继续运行。',
-      buttons: ['取消', switching ? '关闭终端并切换' : '关闭终端并重启'], defaultId: 0, cancelId: 0, noLink: true,
+      buttons: ['取消', '关闭终端并重启'], defaultId: 0, cancelId: 0, noLink: true,
     });
     if (result.response !== 1) return false;
     tasks = restartResources(switching).tasks;
   }
   if (!tasks.length) return true;
   await showQuitDialog({
-    type: 'info', title, message: switching ? '以下任务暂时不能中断，请等待结束后再切换界面。' : '以下任务或角色终端暂时阻止重启。',
+    type: 'info', title: '重启工作台', message: '以下任务或角色终端暂时阻止重启。',
     detail: describeQuitResources(tasks) + '\n\n请等待任务结束，或在对应对话的「对话任务输出」中检查角色终端。后台执行器管理的本机任务会继续运行。',
     buttons: ['确定'], noLink: true,
   });
