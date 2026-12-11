@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Activity, ChevronRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare, X } from 'lucide-react'
+import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -242,9 +242,7 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId }: { project
         onPointerDown={(event) => { drag.current = { x: event.clientX, width }; event.currentTarget.setPointerCapture(event.pointerId) }}
         onPointerMove={(event) => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX) }}
         onLostPointerCapture={() => { drag.current = null }} />
-      <header><h2>{modes.find((item) => item.id === mode)?.label}</h2>
-        <Button variant="ghost" size="icon-sm" aria-label="收起项目工具" onClick={() => setMode(undefined)}><X /></Button>
-      </header>
+      <header><h2>{modes.find((item) => item.id === mode)?.label}</h2></header>
       {mode !== 'activity' && <select aria-label="工具项目目录" value={selection}
         disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
@@ -255,8 +253,8 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId }: { project
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id} chat={chat} roles={roles} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
     </aside>}
     <nav className="tools-buttons" aria-label="项目工具快捷入口">
-      <Button size="icon-sm" variant="ghost" disabled={!project} aria-label={expanded ? '收起上次工具' : '展开上次工具'}
-        title={expanded ? '收起上次工具' : '展开上次工具'} onClick={() => setMode(expanded ? undefined : last)}>{expanded ? <X /> : <ChevronRight />}</Button>
+      <Button size="icon-sm" variant="ghost" disabled={!project} aria-expanded={expanded} aria-label={expanded ? '收起工具面板' : '展开工具面板'}
+        title={expanded ? '收起工具面板' : '展开工具面板'} onClick={() => setMode(expanded ? undefined : last)}>{expanded ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
       {modes.map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
         aria-label={label} title={label} aria-pressed={mode === id} onClick={() => setMode(mode === id ? undefined : id)}><Icon /></Button>)}
     </nav>

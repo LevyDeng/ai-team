@@ -10,6 +10,24 @@ async function untilPage(evaluate, expression) {
   throw new Error('UI did not reach: ' + expression);
 }
 
+async function verifyTools(page) {
+  const toggle = 'document.querySelector(".tools-buttons button[aria-expanded]")';
+  const drawer = 'document.querySelector(".tools-drawer")';
+  await untilPage(page, toggle + '?.getAttribute("aria-expanded") === "false"');
+  assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-left") !== null'), true);
+  await page('document.querySelector(".tools-buttons button[title=任务输出]").click()');
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
+  assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-right") !== null'), true);
+  assert.equal(await page(drawer + '.querySelector("header button") === null'), true);
+  await page(toggle + '.click()');
+  await untilPage(page, '!' + drawer);
+  assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-left") !== null'), true);
+  await page(toggle + '.click()');
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
+  await page(toggle + '.click()');
+  await untilPage(page, '!' + drawer);
+}
+
 async function verifyPhone(bridge) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -26,6 +44,7 @@ async function verifyPhone(bridge) {
       ";document.querySelector('#mobile-pair-form').requestSubmit()");
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
+    await verifyTools(page);
     await page('document.querySelector(".app-menu-trigger").click()');
     await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
     await page('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
@@ -70,6 +89,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     await until('document.querySelector(".composer textarea")?.value === "Shared draft fixture"');
     await until('document.querySelector(".context-ring")?.title.includes("40%")');
+    await verifyTools(evaluate);
     await verifyPhone(phoneBridge);
     const dispatched = [];
     agents.run = async (chatId, role) => {
