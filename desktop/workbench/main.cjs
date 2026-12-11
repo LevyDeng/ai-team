@@ -2381,10 +2381,8 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
   handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
-    if (process.platform === 'darwin') {
-      app.setName('AI 小队');
-      app.dock?.setIcon(brandIcon);
-    }
+    // Keep Electron's application identity stable for macOS safeStorage.
+    if (process.platform === 'darwin') app.dock?.setIcon(brandIcon);
     const w = createWindow();
     if (updateBoot.job) {
       const deadline = Date.now() + 55000;

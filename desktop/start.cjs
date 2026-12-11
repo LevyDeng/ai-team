@@ -97,7 +97,9 @@ if (process.argv.findLast(arg => arg.startsWith('--ui=')) !== '--ui=legacy') {
     console.warn('新版界面构建未完成，改用旧版界面。', error.message);
   }
 }
-if (process.platform === 'darwin') {
+// An ad-hoc re-sign can change macOS Keychain access. Keep the original Electron
+// binary by default; the contributed branded wrapper is an explicit opt-in.
+if (process.platform === 'darwin' && process.env.AI_TEAM_MAC_BRANDED_APP === '1') {
   try { binary = require('./macos-app.cjs').prepareMacApp(binary, path.join(root, '.runtime')); }
   catch (error) {
     console.warn('无法准备 AI 小队应用外壳，继续使用 Electron 启动。', error.message);
