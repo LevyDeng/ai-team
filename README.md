@@ -8,6 +8,8 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 
 旧版是默认界面。在「设置 → 通用设置 → 界面版本」可以试用新版，也可以从新版右上角菜单切回旧版。切换使用同一个本地工作区，不会另建聊天数据库；电脑端切换会重新启动工作台。部分高级操作仍使用旧版。
 
+手机连接页可单独使用新版或旧版（访问地址带上 `?ui=v2` 或 `?ui=legacy`），切换不需要重新配对。新版手机顶栏有阅读模式和横屏视图；项目终端和角色交互终端底部有触屏快捷键。
+
 1. 安装带 npm 的 Node.js 24，再安装一个受支持的 Agent，例如 Claude Code 或 Codex CLI，并准备好账号。
 2. 安装 Git 后运行 `git clone https://github.com/LevyDeng/ai-team.git`。Windows 双击 `ai-team.cmd`，macOS 在访达双击 `ai-team.command`，也可在终端运行 `./ai-team.command`。首次打开会下载 Electron 和依赖。
 3. 在「角色」中选择 Agent 和运行位置。用原生账号时，可以在角色设置中点「登录原生账号」。

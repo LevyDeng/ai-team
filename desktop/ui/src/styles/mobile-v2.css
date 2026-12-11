@@ -1,0 +1,93 @@
+/* Touch workbench overrides; a narrow desktop window keeps its existing UI. */
+html[data-mobile-workbench=v2] .workspace {
+  height: var(--mobile-usable-height, 100dvh);
+  min-height: 0;
+  --mobile-bottom-rail: 46px;
+}
+html[data-mobile-workbench=v2] .titlebar {
+  padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
+}
+html[data-mobile-workbench=v2] .titlebar > button {
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 44px;
+}
+html[data-mobile-workbench=v2] .title-chat { min-width: 0; flex: 1; }
+html[data-mobile-workbench=v2] .mobile-terminal-keys {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px 0;
+}
+html[data-mobile-workbench=v2] .mobile-terminal-keys > button { flex: 0 0 auto; min-height: 40px; min-width: 40px; }
+html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) {
+  display: flex;
+  flex-flow: column;
+  gap: 5px;
+}
+html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .terminal-host {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+@media (max-width: 960px) {
+  html[data-mobile-workbench=v2] .workspace .rail > button { min-height: var(--mobile-bottom-rail); }
+  html[data-mobile-workbench=v2] .workspace .projects[data-mobile-open=true],
+  html[data-mobile-workbench=v2] .mobile-chat-scrim { bottom: calc(var(--mobile-bottom-rail) + env(safe-area-inset-bottom)); }
+  html[data-mobile-workbench=v2] .tools-buttons > button { width: 44px; height: 44px; }
+  html[data-mobile-workbench=v2] .tools-drawer {
+    top: calc(98px + env(safe-area-inset-top));
+    bottom: calc(var(--mobile-bottom-rail) + env(safe-area-inset-bottom));
+  }
+  html[data-mobile-workbench=v2] .chat-scroll { padding-top: 50px; scrollbar-gutter: auto; }
+  html[data-mobile-workbench=v2] .composer-toolbar :is(button, .composer-send) { min-height: 40px; }
+  html[data-mobile-workbench=v2] .composer-toolbar > button[data-size=icon-sm] { min-width: 40px; }
+}
+
+html[data-mobile-workbench=v2][data-mobile-keyboard] .workspace > .rail { display: none; }
+html[data-mobile-workbench=v2][data-mobile-keyboard] .workspace { --mobile-bottom-rail: 0px; }
+
+html[data-mobile-workbench=v2] .workspace[data-reading=true] {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+html[data-mobile-workbench=v2] .workspace[data-reading=true] > :is(.titlebar, .rail),
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .project-workspace > :is(.projects, .tools-wrapper, .mobile-chat-scrim),
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main > .composer,
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-conversation-header,
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-guidance { display: none; }
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main { grid-area: 1 / 1; }
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-scroll { padding-top: 0; }
+html[data-mobile-workbench=v2] .mobile-reading-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  padding-inline: 12px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+}
+html[data-mobile-workbench=v2] .mobile-reading-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-mobile-workbench=v2] .mobile-reading-bar button { flex: none; min-height: 44px; }
+
+@media (orientation: portrait) {
+  html[data-mobile-workbench=v2] { overflow: hidden; }
+  html[data-mobile-workbench=v2] body.mobile-force-landscape {
+    position: fixed;
+    inset: 0 auto auto 0;
+    width: 100dvh;
+    height: 100vw;
+    overflow: hidden;
+    transform: translateX(100vw) rotate(90deg);
+    transform-origin: left top;
+  }
+  html[data-mobile-workbench=v2] body.mobile-force-landscape .workspace { width: 100%; height: 100vw; min-height: 0; }
+  html[data-mobile-workbench=v2] body.mobile-force-landscape .workspace-dialog { max-width: min(94dvh, 500px); max-height: 80vw; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  html[data-mobile-workbench=v2] .composer { padding-bottom: 5px; }
+  html[data-mobile-workbench=v2] .composer textarea[rows="3"] { height: 42px; }
+}

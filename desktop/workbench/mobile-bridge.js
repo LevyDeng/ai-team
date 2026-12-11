@@ -535,6 +535,7 @@
   let landscapeFullscreen = false;
 
   function syncLandscapeButton() {
+    window.dispatchEvent(new Event('ai-team-landscape'));
     if (!landscapeButton) return;
     const active = landscapeMode !== 'off';
     landscapeButton.setAttribute('aria-pressed', String(active));
@@ -587,6 +588,23 @@
     window.dispatchEvent(new Event('resize'));
   }
 
+  function restoreLandscape() {
+    try {
+      if (sessionStorage.getItem(LANDSCAPE_KEY) === '1') {
+        landscapeMode = 'simulated';
+        document.body.classList.add('mobile-force-landscape');
+        syncLandscapeButton();
+      }
+    } catch {}
+  }
+
+  // The V2 renderer shares the same orientation controller as legacy. This is
+  // purely local; it is not an RPC or a permission to control the host.
+  if (uiV2) window.aiTeamMobileView = {
+    landscape: () => landscapeMode !== 'off',
+    toggleLandscape: () => landscapeMode === 'off' ? enterLandscape() : exitLandscape(),
+  };
+
   function installMobileUi() {
     document.body.classList.add('mobile-web');
 
@@ -599,7 +617,7 @@
     });
     window.addEventListener('pageshow', () => { if (authenticated) connectWs(); });
     window.addEventListener('online', () => { if (authenticated) connectWs(); });
-    if (uiV2) return;
+    if (uiV2) { restoreLandscape(); return; }
 
     const backdrop = document.createElement('div');
     backdrop.id = 'mobile-backdrop';
@@ -757,15 +775,7 @@
       actTools.appendChild(bar);
     }
 
-    try {
-      if (sessionStorage.getItem(LANDSCAPE_KEY) === '1') {
-        landscapeMode = 'simulated';
-        document.body.classList.add('mobile-force-landscape');
-        syncLandscapeButton();
-      }
-    } catch {}
-
-
+    restoreLandscape();
   }
 
   window.addEventListener('DOMContentLoaded', installMobileUi, { once: true });

@@ -5,6 +5,13 @@ import '@xterm/xterm/css/xterm.css'
 import { actionError, desk, type TerminalEvent, type TerminalInfo } from '@/api/desk'
 
 import { sessionsRequest, type TerminalChannel } from './terminal'
+import { Button } from '@/components/ui/button'
+
+const mobileKeys = [
+  ['Esc', '退出键', '\x1b'], ['Tab', '制表键', '\t'], ['Ctrl+C', '中断（Ctrl+C）', '\x03'],
+  ['Ctrl+D', '文件结束符（Ctrl+D）', '\x04'], ['↑', '方向上', '\x1b[A'], ['↓', '方向下', '\x1b[B'],
+  ['←', '方向左', '\x1b[D'], ['→', '方向右', '\x1b[C'], ['Enter', '回车', '\r'],
+] as const
 
 export default function TerminalView({ session, channel }: { session: TerminalInfo; channel: TerminalChannel }) {
   const host = useRef<HTMLDivElement>(null)
@@ -95,6 +102,12 @@ export default function TerminalView({ session, channel }: { session: TerminalIn
 
   return <div className="terminal-view">
     <div className="terminal-host" ref={host} />
+    {desk?.isMobileWeb && <div className="mobile-terminal-keys" role="group" aria-label="终端快捷键">
+      {mobileKeys.map(([label, title, bytes]) => <Button key={label} type="button" size="sm" variant="outline"
+        disabled={session.state !== 'ready'} aria-label={title} onPointerDown={event => event.preventDefault()}
+        onClick={() => void desk?.[channel + '-input' as 'terminal-input' | 'agent-terminal-input'](id, bytes)
+          .catch(reason => setError(actionError(reason, '无法发送终端快捷键。')))}>{label}</Button>)}
+    </div>}
     {error && <p role="alert">{error}</p>}
   </div>
 }

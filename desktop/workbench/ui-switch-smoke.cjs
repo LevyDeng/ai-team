@@ -354,6 +354,67 @@ async function verifyRemainingParity(page, store, chat, target) {
   await page('window.saveDraftNow()');
 }
 
+async function verifyPhonePresentation(phone, page) {
+  const main = 'document.querySelector(".workspace")';
+  const nav = 'document.querySelector(".rail")';
+  const draft = await page('document.querySelector(".composer textarea").value');
+  const scroll = 'document.querySelector(".chat-scroll")';
+  await page(scroll + '.scrollTop = 0');
+  await page('document.querySelector("button[aria-label=阅读模式]").click()');
+  await untilPage(page, main + '?.dataset.reading === "true"');
+  assert.equal(await page('document.querySelector(".composer").getClientRects().length'), 0);
+  assert.equal(await page(nav + '.getClientRects().length'), 0);
+  assert.equal(await page('document.activeElement?.textContent'), '退出阅读');
+  await page('document.querySelector(".mobile-reading-bar button").click()');
+  await untilPage(page, '!' + main + '?.dataset.reading');
+  assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
+  assert.equal(await page('document.activeElement?.getAttribute("aria-label")'), '阅读模式');
+
+  // Exercise the simulated branch used when the device cannot lock rotation.
+  await page('(() => { Object.defineProperty(screen.orientation, "lock", { configurable: true, value: undefined }); })()');
+  await page('document.querySelector("button[aria-label=切换为横屏视图]").click()');
+  await untilPage(page, 'document.body.classList.contains("mobile-force-landscape")');
+  const rotated = await page('[' + main + '.clientWidth, ' + main + '.clientHeight, document.body.clientWidth, document.body.clientHeight]');
+  assert(rotated[0] > rotated[1], 'expected wide landscape layout, got ' + rotated.join('×'));
+  await page('document.querySelector("button[aria-label=恢复竖屏视图]").click()');
+  await untilPage(page, '!document.body.classList.contains("mobile-force-landscape")');
+
+  phone.setContentSize(320, 700);
+  await untilPage(page, 'innerWidth === 320');
+  assert(await page(main + '.scrollWidth <= 320'));
+  assert(await page('document.querySelector(".composer-send").getBoundingClientRect().right <= 320'));
+  const keyboardMock = '(() => { document.querySelector(".composer textarea").focus(); ' +
+    'Object.defineProperty(window.visualViewport, "height", { configurable: true, value: 430 }); ' +
+    'window.visualViewport.dispatchEvent(new Event("resize")); })()';
+  await page(keyboardMock);
+  await untilPage(page, 'document.documentElement.hasAttribute("data-mobile-keyboard")');
+  assert(await page(main + '.clientHeight <= 430'));
+  assert.equal(await page(nav + '.getClientRects().length'), 0);
+  assert(await page('document.querySelector(".composer-send").getBoundingClientRect().bottom <= 430'));
+  await page('delete window.visualViewport.height; document.activeElement.blur(); window.visualViewport.dispatchEvent(new Event("resize"))');
+  await untilPage(page, '!document.documentElement.hasAttribute("data-mobile-keyboard")');
+  phone.setContentSize(390, 844);
+  await untilPage(page, 'innerWidth === 390');
+
+  await page('document.querySelector(".tools-buttons button[aria-label=项目终端]").click()');
+  await untilPage(page, '!!document.querySelector(".tools-drawer")');
+  const project = await page('window.desk.snapshot().then(value => value.projects.find(item => item.name === "幻想乡 ARPG").id)');
+  const term = await page('window.desk["terminal-open"](' + JSON.stringify(project) + ', 0)');
+  try {
+    // Select only the disposable terminal created for this test. The initial
+    // contents can contain echoed input, so wait for a second occurrence.
+    await untilPage(page, 'Boolean(document.querySelector(".mobile-terminal-keys button[aria-label=回车]:enabled"))');
+    const payload = 'echo MOBILE_TOUCH_KEY_FIXTURE';
+    await page('window.desk["terminal-input"](' + JSON.stringify(term) + ',' + JSON.stringify(payload) + ')');
+    await page('document.querySelector(".mobile-terminal-keys button[aria-label=回车]").click()');
+    await untilPage(page, '(document.querySelector(".tools-drawer .xterm-rows")?.textContent.match(/MOBILE_TOUCH_KEY_FIXTURE/g) || []).length >= 2');
+  } finally {
+    await page('window.desk["terminal-close"](' + JSON.stringify(term) + ')');
+  }
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await untilPage(page, '!document.querySelector(".tools-drawer")');
+}
+
 async function verifyPhone(bridge) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -371,6 +432,7 @@ async function verifyPhone(bridge) {
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
     await verifyMessageCache(page);
+    await verifyPhonePresentation(phone, page);
     await verifyTools(page);
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
@@ -507,6 +569,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       await evaluate('document.querySelector(".rail button[title=项目]").click()');
       await until('!document.querySelector(".project-workspace").hidden');
     }
+    assert.equal(await evaluate('Boolean(document.querySelector("button[aria-label=阅读模式],button[aria-label=切换为横屏视图]"))'), false);
     await verifyTools(evaluate);
     await verifyWorkflowEntry(evaluate);
     await verifyProjectSettings(evaluate, false);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
+import { BookOpen, Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
 import type { LoginResult } from '@/api/management'
@@ -15,6 +15,7 @@ import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
+import { MobileLandscapeButton, useMobileReading, useMobileViewport } from '@/components/mobile-view'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { ChatRoleEditor } from '@/components/chat/chat-role-settings'
 import { Composer, readComposerDraft } from '@/components/chat/composer'
@@ -26,6 +27,7 @@ import { connectWorkspace, useWorkspace } from '@/stores/workspace'
 import brandIcon from '../../workbench/icons/app-mark.png'
 import './styles/index.css'
 import './styles/workspace-tools.css'
+import './styles/mobile-v2.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function subscribeColorScheme(notify: () => void) {
@@ -121,6 +123,8 @@ function App() {
     proposalMessage={currentWorkflowRequest?.proposal} templates={snapshot.workflowTemplates || []}
     openRun={id => setRunView({ chatId: chat.id, id })} /> : undefined
   const currentRun = chat && runView?.chatId === chat.id && chat.workflowRuns?.find(run => run.id === runView.id)
+  const mobileReading = useMobileReading(showingChat && chat ? chat.id + ':' + (currentRun ? currentRun.id : '') : undefined)
+  useMobileViewport()
   function openTaskOutput(message: Message) {
     if (chat && message.roleId) {
       const roleId = message.roleId
@@ -202,7 +206,7 @@ function App() {
     <Button variant="ghost" size="icon-sm" aria-label="导入项目" title="导入项目" onClick={() => setDialog('import')} disabled={!snapshot}><Folder /></Button>
   </div>
 
-  return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen}>
+  return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen} data-reading={mobileReading.reading || undefined}>
     <header className="titlebar">
       {showingChat && <Button className="mobile-chat-toggle" variant="ghost" size="icon-sm" aria-label="会话列表"
         aria-controls="chat-sidebar" aria-expanded={showChats} onClick={() => setShowChats(!showChats)}><List /></Button>}
@@ -226,6 +230,10 @@ function App() {
         onClick={() => setDialog('message-search')}><Search /></Button>}
       {showingChat && chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置"
         onClick={() => setDialog('chat-settings')}><Settings2 /></Button>}
+      {desk?.isMobileWeb && showingChat && chat && <Button ref={mobileReading.readingToggle} variant="ghost" size="icon-sm"
+        aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
+        onClick={() => { setShowChats(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
+      <MobileLandscapeButton />
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
     </header>
     <nav className="rail" aria-label="工作区">
@@ -276,6 +284,10 @@ function App() {
       {snapshot && <footer>版本 {snapshot.appVersion}</footer>}
     </aside>
     <main className="chat-main">
+      {mobileReading.reading && <header className="mobile-reading-bar">
+        <span>{currentRun ? currentRun.title || '运行记录' : chat?.name}</span>
+        <Button ref={mobileReading.closeReading} variant="ghost" size="sm" onClick={() => mobileReading.toggleReading(false)}>退出阅读</Button>
+      </header>}
       {error && <p className="workspace-error" role="alert">{error}</p>}
       {chat && snapshot ? <>{currentRun ? <RunConversation key={chat.id + ':' + currentRun.id} chat={chat} run={currentRun}
         roles={snapshot.roles} onTaskOutput={openTaskOutput} close={() => setRunView(undefined)} /> :
