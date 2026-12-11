@@ -9,15 +9,15 @@ AI 小队是一个中文优先的桌面工作台，提供 Windows 和 macOS 源�
 旧版是默认界面。在「设置 → 通用设置 → 界面版本」可以试用新版，也可以从新版右上角菜单切回旧版。切换使用同一个本地工作区，不会另建聊天数据库；电脑端切换会重新启动工作台。部分高级操作仍使用旧版。
 
 1. 安装带 npm 的 Node.js 24，再安装一个受支持的 Agent，例如 Claude Code 或 Codex CLI，并准备好账号。
-2. 克隆本仓库。Windows 双击 `ai-team.cmd`，macOS 在访达双击 `ai-team.command`，也可在终端运行 `./ai-team.command`。首次打开会下载 Electron 和依赖。
+2. 安装 Git 后运行 `git clone https://github.com/LevyDeng/ai-team.git`。Windows 双击 `ai-team.cmd`，macOS 在访达双击 `ai-team.command`，也可在终端运行 `./ai-team.command`。首次打开会下载 Electron 和依赖。
 3. 在「角色」中选择 Agent 和运行位置。用原生账号时，可以在角色设置中点「登录原生账号」。
 4. 在「项目」里添加该角色运行位置上的工作目录，并邀请角色。然后新建单聊或群聊，发送一条短消息测试。
 
 只用本机角色时，可以直接启动。想在 Linux VPS 上运行角色时，按[安装与连接指南](docs/SETUP.md)添加 SSH 位置或运行自动安装。每个角色只需要其所在位置的项目目录。
 
-macOS 上，从 ZIP 解压时若脚本没有执行权限，在仓库根目录运行 `chmod +x ai-team.command`。运行 `./ai-team.command --prepare-only` 可检查 Electron 和本机依赖。
+**macOS 推荐用 Git 克隆安装，不要用 GitHub 的 Source code (zip) 当安装包。** Git 版启动后会自动检查正式版本；有新版时，在「设置 → 更新中心」点「更新并重启」。应用只快进到官方发布标签，不会覆盖本地修改。也可退出应用后，在项目目录运行 `git pull --ff-only`，再通过 `ai-team.command` 启动；该命令跟随主分支，可能包含未发布改动。
 
-macOS 源码版启动后会检查 GitHub 正式版本，也可在「设置 → 更新中心」手动检查。检测到新版会提示；不会下载、覆盖源码或修改工作区。Git 克隆版同步代码后重启；源码 ZIP 版从发布页重新下载，更新前请备份旧工作区。
+已经使用源码 ZIP？先退出应用并保留旧目录，把官方仓库克隆到同级新目录，再把旧目录的 `.runtime/` 和 `.env`（如有）复制到新目录；不要复制 `node_modules`。若需保留原路径，可先把旧目录改名，再把新目录改成原名。打开新目录下的 `ai-team.command`，确认聊天、附件和配置都能使用后，再考虑删除旧目录。首次启动可用 `./ai-team.command --prepare-only` 检查 Electron 和本机依赖。
 
 在 macOS 的「系统设置 → 键盘 → 听写」中开启系统听写，再点击消息框旁的麦克风。识别文字会进入草稿，可按 Esc 结束听写。也可在输入框内使用键盘麦克风键或系统听写快捷键。
 

@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawnSync, spawn } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
@@ -31,8 +32,16 @@ function runNpm(args, cwd = __dirname) {
   return spawnSync(process.execPath, [npmCli, ...args], options);
 }
 
+// Git updates can change the runtime lockfile without removing old packages.
+const macLockStamp = process.platform === 'darwin' ? path.join(__dirname, 'node_modules', '.ai-team-runtime-lock') : '';
+const macLockHash = macLockStamp && createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'package-lock.json'))).digest('hex');
+let macLockMatches = !macLockStamp;
+if (macLockStamp) {
+  try { macLockMatches = fs.readFileSync(macLockStamp, 'utf8') === macLockHash; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
 let binary = resolveElectronBinary();
-if (!fs.existsSync(binary) || ['node-pty', 'yaml', '@langchain/langgraph'].some(name => !fs.existsSync(path.join(__dirname, 'node_modules', name, 'package.json')))) {
+if (!macLockMatches || !fs.existsSync(binary) || ['node-pty', 'yaml', '@langchain/langgraph'].some(name => !fs.existsSync(path.join(__dirname, 'node_modules', name, 'package.json')))) {
   console.log('Preparing ai-team for first use...');
   const cache = path.join(root, '.runtime', 'npm-cache');
   const install = runNpm(['ci', '--cache', cache, '--no-audit', '--no-fund', '--omit=optional']);
@@ -43,6 +52,7 @@ if (!fs.existsSync(binary) || ['node-pty', 'yaml', '@langchain/langgraph'].some(
     if (runtime.error || runtime.status !== 0) { console.error(runtime.error?.message || 'Electron installation failed.'); process.exit(runtime.status || 1); }
     binary = resolveElectronBinary();
   }
+  if (macLockStamp) fs.writeFileSync(macLockStamp, macLockHash);
 }
 if (process.argv.includes('--prepare-only')) {
   const script = `

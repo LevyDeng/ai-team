@@ -86,6 +86,7 @@ class AppReleaseUpdate {
     if (this.staging || this.handingOff) throw new Error('应用更新正在准备，请稍候。');
     if (!this.pending) {
       this.available = undefined;
+      this.sourceTarget = undefined;
       this.pending = this.read().then(result => {
         if (this.sourceBuild) this.updateSourceStatus(result);
         return result;
@@ -135,7 +136,9 @@ class AppReleaseUpdate {
       const tag = typeof release?.tag_name === 'string' ? release.tag_name : '';
       const version = tag.replace(/^v/, '');
       if (!release || release.draft || release.prerelease || !stableVersion.test(version)) return { status: 'no-release' };
-      return { status: hasUpdate(this.version, version) ? 'available' : 'current', version };
+      const newer = hasUpdate(this.version, version);
+      if (newer && this.sourceBuild === 'git') this.sourceTarget = { tag, version };
+      return { status: newer ? 'available' : 'current', version };
     }
 
     const target = latestPackage(release);
@@ -146,6 +149,11 @@ class AppReleaseUpdate {
     this.available = alreadyStaged?.url === target.url && alreadyStaged.digest === target.digest && alreadyStaged.size === target.size &&
       JSON.stringify(alreadyStaged.application) === JSON.stringify(target.application) ? alreadyStaged : target;
     return { status: 'available', version: target.version, direct: Boolean(this.directory && target.digest && target.size) };
+  }
+
+  async openGitInstallGuide() {
+    try { await this.open('https://github.com/' + repository + '#快速上手'); }
+    catch { throw new Error('无法在浏览器中打开 Git 安装说明，请稍后重试。'); }
   }
 
   async download() {

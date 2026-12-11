@@ -374,6 +374,13 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       await evaluate('document.querySelector("[data-settings-section=updates]").click()');
       await until('document.querySelector("#source-update-status")?.textContent.includes("v99.1.0")');
       assert(await evaluate('Boolean(document.querySelector("#source-update-check")) && !document.querySelector("#app-update-install")'));
+      if (snapshot.sourceAppUpdate.build === 'git') {
+        assert(await evaluate('document.querySelector("#source-update-install")?.hidden === false'));
+        assert(await evaluate('!document.querySelector("#source-update-releases")'));
+      } else {
+        assert(await evaluate('!document.querySelector("#source-update-install")'));
+        assert(await evaluate('document.querySelector("#source-update-releases")?.textContent === "查看 Git 安装说明"'));
+      }
     }
     await until('Boolean(document.querySelector("[data-settings-section=general]"))');
     await evaluate('document.querySelector("[data-settings-section=general]").click()');
@@ -392,7 +399,10 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "更新中心").click()');
       await until('document.querySelector("[data-source-app-update]")?.textContent.includes("v99.1.0")');
       assert(await evaluate('[...document.querySelectorAll(".management-main button")].some(button => button.textContent === "检查应用更新")'));
-      assert(await evaluate('![...document.querySelectorAll(".management-main button")].some(button => button.textContent === "更新并重启")'));
+      const texts = await evaluate('[...document.querySelectorAll(".management-main button")].map(button => button.textContent)');
+      assert.equal(texts.includes('更新并重启'), snapshot.sourceAppUpdate.build === 'git');
+      assert.equal(texts.includes('查看 Git 安装说明'), snapshot.sourceAppUpdate.build === 'zip');
+      assert(!texts.some(text => text.includes('下载')));
       await evaluate('[...document.querySelectorAll(".management-main button")].find(button => button.textContent === "检查应用更新").click()');
       await until('document.querySelector("[data-source-app-update]")?.textContent.includes("v99.1.0")');
       await evaluate('document.querySelector(".rail button[title=项目]").click()');

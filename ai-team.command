@@ -4,6 +4,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
+AFTER_UPDATE=0
+if [ "${1:-}" = "--after-source-update" ]; then
+  AFTER_UPDATE=1
+  shift
+  mkdir -p "$ROOT_DIR/.runtime"
+  exec >> "$ROOT_DIR/.runtime/mac-source-update.log" 2>&1
+fi
+
 # Finder can launch with a minimal PATH. Keep the caller's tools first.
 EXTRA_PATHS=(
   "/opt/homebrew/bin"
@@ -26,7 +34,9 @@ pause_on_error() {
   local code=$?
   echo ""
   echo "AI 小队启动失败（退出码 $code）。请检查上方输出。"
-  if [ -t 0 ]; then
+  if [ "$AFTER_UPDATE" = "1" ]; then
+    /usr/bin/osascript -e 'display alert "AI 小队未能启动" message "源码已更新，但重新启动失败。请在访达双击 ai-team.command 重试，或查看 .runtime/mac-source-update.log。" as critical' || true
+  elif [ -t 0 ]; then
     read -r -p "按回车键关闭窗口..." _ || true
   fi
   exit "$code"

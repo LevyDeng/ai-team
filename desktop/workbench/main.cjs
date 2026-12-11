@@ -206,7 +206,10 @@ const keepAwake = new KeepAwake(root, { enabled: store.state.settings.keepAwake,
 const claudeUpdater = new ClaudeUpdater(root, store, backend, locations, emit);
 const mockMacSourceUpdate = uiSwitchSmoke && process.argv.includes('--mac-source-update-smoke');
 const sourceBuild = !app.isPackaged && (process.platform === 'darwin' || mockMacSourceUpdate)
-  ? (fs.existsSync(path.join(root, '.git')) ? 'git' : 'zip') : undefined;
+  ? (mockMacSourceUpdate && process.argv.includes('--source-zip-smoke') ? 'zip' :
+    fs.existsSync(path.join(root, '.git')) ? 'git' : 'zip') : undefined;
+const sourceUpdater = sourceBuild === 'git' && !smoke ? new (require('./source-update.cjs').SourceUpdate)(root) : undefined;
+let installingSourceUpdate = false;
 const appReleaseUpdate = new AppReleaseUpdate({
   version: require('../package.json').version,
   request: mockMacSourceUpdate ? async () => Response.json({ tag_name: 'v99.1.0', draft: false, prerelease: false, assets: [] }) : providerFetch,
@@ -405,12 +408,30 @@ handle('claude-cli', async action => {
   }
 });
 handle('cli-update-preference', (key, value) => cliUpdates.savePreference(key, value));
-handle('app-update-check', () => appReleaseUpdate.check());
-handle('app-update-release-page', () => appReleaseUpdate.openReleases());
+handle('app-update-check', () => {
+  if (installingSourceUpdate) throw new Error('应用正在更新，请稍候。');
+  return appReleaseUpdate.check();
+});
+handle('app-update-release-page', () => sourceBuild === 'zip' ? appReleaseUpdate.openGitInstallGuide() : appReleaseUpdate.openReleases());
 handle('app-update-download', () => appReleaseUpdate.download());
 handle('app-update-status', () => appReleaseUpdate.status());
 handle('app-update-prepare', () => appReleaseUpdate.prepare());
-handle('app-update-install', () => requestQuit(false, true));
+handle('app-update-install', async () => {
+  if (!sourceBuild) return requestQuit(false, true);
+  if (installingSourceUpdate || quitting || confirmingQuit) return false;
+  if (sourceBuild !== 'git') throw new Error('请先改用 Git 克隆安装。');
+  if (!sourceUpdater || !appReleaseUpdate.sourceTarget) throw new Error('请先检查应用更新。');
+  installingSourceUpdate = true;
+  try {
+    if (await showUpdateBusy()) return false;
+    const plan = await sourceUpdater.prepare(appReleaseUpdate.sourceTarget);
+    const relaunch = {
+      execPath: '/bin/bash',
+      args: [path.join(root, 'ai-team.command'), '--after-source-update', ...process.argv.slice(2)],
+    };
+    return await requestQuit(true, false, () => sourceUpdater.apply(plan), relaunch);
+  } finally { installingSourceUpdate = false; }
+});
 let updateAccepted = false;
 handle('app-update-ready', () => {
   if (updateBoot.job && !updateAccepted) fs.writeFileSync(path.join(updateBoot.job, 'ready'), String(process.pid));
@@ -2260,23 +2281,30 @@ async function confirmRestart(switching = false) {
   return false;
 }
 
-async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
+function updateBusy() {
+  return running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
+    localLogins.size || antigravitySetups.size || cliUpdates.installing() || fingerprintBusy ||
+    store.state.chats.some(chat => chat.localTask) ||
+    [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'));
+}
+
+async function showUpdateBusy() {
+  if (!updateBusy()) return false;
+  await showQuitDialog({ type:'info', title:'安装应用更新', message:'请等待任务和 CLI 更新结束，并关闭已连接的终端后重试。', buttons:['确定'], noLink:true });
+  return true;
+}
+
+async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sourceRelaunch) {
   if (quitting || confirmingQuit) return;
   confirmingQuit = true;
   try {
-    if (applyUpdate && (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
-      localLogins.size || antigravitySetups.size || cliUpdates.installing() ||
-      store.state.chats.some(chat => chat.localTask) ||
-      [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended')))) {
-      await showQuitDialog({ type:'info', title:'安装应用更新', message:'请等待任务和 CLI 更新结束，并关闭已连接的终端后重试。', buttons:['确定'], noLink:true });
-      return;
-    }
+    if ((applyUpdate || sourceRelaunch) && await showUpdateBusy()) return false;
     if (cliUpdates.installing()) {
       await showQuitDialog({ type:'info', title:'CLI 正在更新', message:'请等待本机 CLI 更新完成后再退出或重启。', buttons:['确定'], noLink:true });
       return;
     }
     if (restart) {
-      if (!await confirmRestart(Boolean(beforeQuit))) return false;
+      if (!await confirmRestart(Boolean(beforeQuit) && !sourceRelaunch)) return false;
     } else if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
       [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
       const result = await showQuitDialog({
@@ -2293,6 +2321,9 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
     confirmingQuit = false;
   }
 
+  // Recheck synchronously before changing tracked files; new activity may have
+  // appeared while the release was fetched or the dialog was on screen.
+  if (sourceRelaunch && updateBusy()) { await showUpdateBusy(); return false; }
   beforeQuit?.();
   quitting = true;
   if (applyUpdate) {
@@ -2347,7 +2378,11 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit) {
     catch (error) { console.error('Could not clean up the staged app update:', error); }
     quitReady = true;
     if (restart) {
-      try { if (beforeQuit) app.relaunch({ args: uiMode.relaunchArgs(process.argv) }); else app.relaunch(); } catch (error) { console.error('Could not restart the workbench:', error); }
+      try {
+        if (sourceRelaunch) app.relaunch(sourceRelaunch);
+        else if (beforeQuit) app.relaunch({ args: uiMode.relaunchArgs(process.argv) });
+        else app.relaunch();
+      } catch (error) { console.error('Could not restart the workbench:', error); }
     }
     app.quit();
   }
