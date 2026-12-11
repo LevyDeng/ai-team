@@ -146,6 +146,9 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .title-chat { flex: 1; }
 .title-chat h1 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .participants .avatar { width: 25px; height: 25px; font-size: 9px; }
+.chat-role-trigger { padding: 0; border: 0; background: none; border-radius: 50%; }
+.chat-role-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.chat-role-trigger:not([disabled]) { cursor: pointer; }
 .participants .avatar + .avatar { margin-left: -11px; box-shadow: 0 0 0 2px var(--bg-rail); }
 .rail span { display: grid; place-items: center; width: 34px; height: 32px; border-radius: var(--radius-md); }
 .app-menu-trigger[data-state=open] { background: var(--accent-soft); }

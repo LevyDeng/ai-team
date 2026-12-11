@@ -59,7 +59,7 @@ export interface RoleCatalogDraft {
 }
 
 export interface ManagementDesk {
-  models(input: RoleCatalogDraft, options: { force?: boolean; model?: string }): Promise<{
+  models(input: RoleCatalogDraft | RoleSettings, options: { force?: boolean; model?: string }): Promise<{
     models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string
   }>
   'agent-info'(role: Pick<RoleCatalogDraft, 'engine' | 'locationId' | 'executable' | 'acpArgs' | 'acpEnv'>): Promise<{
@@ -76,7 +76,7 @@ export interface ManagementDesk {
   'role-clone'(id: string): Promise<RoleSettings>
   'role-delete'(id: string): Promise<void>
   'role-login'(id: string): Promise<LoginResult | void>
-  'gemini-web-open'(): Promise<void>
+  'gemini-web-open'(chatId?: string, roleId?: string): Promise<void>
   'avatar-list'(): Promise<{ presets: Portrait[]; uploads: Portrait[] }>
   'avatar-upload'(): Promise<Portrait | null>
   'skill-get'(id: string): Promise<Skill>

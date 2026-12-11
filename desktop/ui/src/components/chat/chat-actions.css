@@ -1,0 +1,12 @@
+.chat-settings-form { display: grid; gap: 12px; min-width: 0; }
+.chat-settings-form fieldset { min-width: 0; }
+.chat-settings-section { display: grid; gap: 6px; min-width: 0; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.chat-settings-section h3 { font-weight: 650; }
+.chat-role-choices { display: grid; gap: 4px; max-height: 210px; overflow-y: auto; }
+.chat-role-choices label { display: flex; gap: 8px; }
+.chat-role-choices label > small { margin-inline-start: auto; color: var(--text-muted); }
+.chat-selected-roles, .chat-settings-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.chat-speaking-order { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.chat-speaking-order li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
+.chat-speaking-order li span { overflow-wrap: anywhere; }
+.chat-settings-form textarea { width: 100%; resize: vertical; background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 8px; padding: 6px 8px; }

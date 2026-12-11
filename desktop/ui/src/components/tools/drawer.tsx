@@ -142,9 +142,9 @@ function Logs({ chat, roleId }: { chat: Chat; roleId: string }) {
   </>
 }
 
-function ActivityPane({ chat, roles }: { chat: Chat; roles: Role[] }) {
+function ActivityPane({ chat, roles, initialRoleId }: { chat: Chat; roles: Role[]; initialRoleId?: string }) {
   const [interactive, setInteractive] = useState(false)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(initialRoleId || '')
   const role = roles.find((item) => item.id === (selected || chat.roleIds[0]))
   return <>
     <div className="tool-controls">
@@ -210,8 +210,8 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, workflowRequest }: {
-  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number
+export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, workflowRequest, activityRequest }: {
+  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number; activityRequest?: { roleId: string; sequence: number }
 }) {
   const storageKey = 'ai-team.ui-v2.tools'
   const initial = (() => {
@@ -239,6 +239,13 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, w
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded, wide })) } catch {}
   }, [last, expanded, wide])
+  const handledActivity = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!activityRequest || handledActivity.current === activityRequest.sequence) return
+    handledActivity.current = activityRequest.sequence
+    setLast('activity')
+    setExpanded(true)
+  }, [activityRequest?.sequence])
   const [directory, setDirectory] = useState(0)
   const [width, setWidth] = useState(380)
   const drag = useRef<{ x: number; width: number } | null>(null)
@@ -270,7 +277,7 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, w
       </select>}
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
-      {mode === 'activity' && (chat ? <ActivityPane key={chat.id} chat={chat} roles={roles} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
+      {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles} initialRoleId={activityRequest?.roleId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}
     </aside>}
     <nav className="tools-buttons" aria-label="项目工具快捷入口">

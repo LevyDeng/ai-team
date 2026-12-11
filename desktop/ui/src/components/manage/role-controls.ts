@@ -7,6 +7,7 @@ export type RoleConnection = Pick<RoleSettings, 'engine' | 'provider' | 'model' 
 
 interface RoleControls {
   deskChatSettings: {
+    parseCursorModel(value?: string): { id: string; parameters: Map<string, string> }
     nativeCompactionRange(role: RoleConnection): [number, number] | null
     supportsCodexSpeed(role: RoleConnection): boolean
     cacheTtlValues(role: RoleConnection): string[]
@@ -22,7 +23,7 @@ interface RoleControls {
     load: (force: boolean, model: string) => Promise<{ models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string }>
     loadOnOpen?: boolean
     reloadOnModelChange?: () => boolean
-    cursor?: { active: () => boolean; effort: HTMLSelectElement }
+    cursor?: { active: () => boolean; effort: HTMLSelectElement; inherit?: () => string | undefined }
     onCatalog?: (catalog: ModelOffering[]) => void
   }): { update(force?: boolean): Promise<void>; value(): string; reset(): void; destroy(): void }
 }

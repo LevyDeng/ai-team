@@ -8,6 +8,7 @@ import './project-settings.css'
 const tabs = [['general', '常规'], ['roles', '角色'], ['collaboration', '协作']] as const
 type Tab = typeof tabs[number][0]
 type Directory = Project['directories'][number] & { key: number }
+const projectApi = desk as (typeof desk & { 'project-save'(project: Omit<Project, 'id'> & { id?: string }): Promise<Project> })
 const dutyLimit = 240
 const inviteLimits = [1, 2, 3, 4, 5]
 const dutyExamples = [
@@ -16,21 +17,24 @@ const dutyExamples = [
   ['资料整理', '收集并核对资料，整理结论和出处。'],
 ]
 
-export function ProjectSettings({ project, roles, locations, settings, close }: {
-  project: Project; roles: RoleSettings[]; locations: Location[]; settings?: WorkspaceSnapshot['settings']; close: () => void
+export function ProjectSettings({ project, roles, locations, settings, close, onCreated }: {
+  project?: Project; roles: RoleSettings[]; locations: Location[]; settings?: WorkspaceSnapshot['settings']; close: () => void
+  onCreated?: (id: string) => void
 }) {
   const [tab, setTab] = useState<Tab>('general')
-  const [name, setName] = useState(project.name)
-  const [directories, setDirectories] = useState<Directory[]>(() => project.directories.map((directory, key) => ({ ...directory, key })))
-  const nextKey = useRef(project.directories.length)
-  const [members, setMembers] = useState(project.roleIds)
-  const [focused, setFocused] = useState(project.roleIds[0])
-  const [duties, setDuties] = useState(project.roleDuties || {})
+  const [name, setName] = useState(project?.name || '')
+  const localId = locations.find(item => item.type === 'local')?.id || locations[0]?.id || ''
+  const [directories, setDirectories] = useState<Directory[]>(() => project?.directories.map((directory, key) => ({ ...directory, key })) ??
+    [{ key: 0, locationId: localId, path: '' }])
+  const nextKey = useRef(directories.length)
+  const [members, setMembers] = useState(() => project?.roleIds || roles.filter(role => role.enabled !== false).map(role => role.id))
+  const [focused, setFocused] = useState(members[0])
+  const [duties, setDuties] = useState(project?.roleDuties || {})
   const [pickerOpen, setPickerOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [allowGuestMentions, setGuestMentions] = useState(project.allowGuestMentions !== false)
-  const [inviteAllowed, setInviteAllowed] = useState(String(project.aiInvites?.allowed ?? ''))
-  const [inviteLimit, setInviteLimit] = useState(String(project.aiInvites?.limit ?? ''))
+  const [allowGuestMentions, setGuestMentions] = useState(project?.allowGuestMentions !== false)
+  const [inviteAllowed, setInviteAllowed] = useState(String(project?.aiInvites?.allowed ?? ''))
+  const [inviteLimit, setInviteLimit] = useState(String(project?.aiInvites?.limit ?? ''))
   const [validation, setValidation] = useState('')
   const action = useManagementAction()
   const member = roles.find(role => role.id === focused && members.includes(role.id))
@@ -79,18 +83,19 @@ export function ProjectSettings({ project, roles, locations, settings, close }: 
     }
     setValidation('')
     await action.run(async () => {
-      await desk!['project-save']({
-        id: project.id, name: name.trim(), allowGuestMentions, roleIds: members,
+      const saved = await projectApi!['project-save']({
+        id: project?.id, name: name.trim(), allowGuestMentions, roleIds: members,
         directories: directories.map(({ locationId, path }) => ({ locationId, path: path.trim() })),
         roleDuties: Object.fromEntries(members.filter(id => Object.hasOwn(duties, id)).map(id => [id, duties[id]])),
         aiInvites: { ...(inviteAllowed && { allowed: inviteAllowed === 'true' }), ...(inviteLimit && { limit: Number(inviteLimit) }) },
       })
+      if (!project) onCreated?.(saved.id)
       close()
     }, '无法保存项目设置。请检查目录是否使用对应位置的绝对路径。')
   }
 
   return <form className="project-settings" onSubmit={event => void save(event)} noValidate>
-    <h2>项目设置</h2>
+    <h2>{project ? '项目设置' : '新建项目'}</h2>
     <div role="tablist" aria-label="项目设置" className="project-settings-tabs">
       {tabs.map(([id, label], index) => <Button key={id} role="tab" id={'project-settings-tab-' + id}
         aria-controls={'project-settings-pane-' + id} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
@@ -119,18 +124,18 @@ export function ProjectSettings({ project, roles, locations, settings, close }: 
         <div className="project-settings-actions"><Button type="button" size="sm" variant="outline"
           disabled={!locations.length || directories.length >= 12}
           onClick={() => { const key = nextKey.current++; setDirectories(rows => [...rows, { key, locationId: locations.find(item => item.type === 'local')?.id || locations[0].id, path: '' }]) }}>添加目录</Button>
-          {settings?.projectOrder === 'manual' && ([-1, 1] as const).map(offset => <Button key={offset} type="button" size="sm" variant="ghost"
+          {project && settings?.projectOrder === 'manual' && ([-1, 1] as const).map(offset => <Button key={offset} type="button" size="sm" variant="ghost"
             onClick={() => void action.run(async () => {
               await desk!['project-move'](project.id, offset)
               action.setNotice('项目顺序已更新。')
             }, '无法调整项目顺序。')}>{offset === -1 ? '上移项目' : '下移项目'}</Button>)}
         </div>
-        <section className="project-settings-archive"><h3>危险操作</h3>
+        {project && <section className="project-settings-archive"><h3>危险操作</h3>
           <p>项目和聊天将移出列表并存入本机归档。工作目录和磁盘文件会保留。{desk?.isMobileWeb && '需要在电脑上确认。'}</p>
           <Button type="button" size="sm" variant="destructive" onClick={() => void action.run(async () => {
             if (await desk!['project-delete'](project.id)) close()
           }, '无法删除并归档项目。')}>删除项目并归档</Button>
-        </section>
+        </section>}
       </section>
 
       <section className="project-settings-pane" role="tabpanel" id="project-settings-pane-roles"
@@ -184,7 +189,7 @@ export function ProjectSettings({ project, roles, locations, settings, close }: 
     {validation && <p className="management-error" role="alert">{validation}</p>}
     <footer>
       <Button type="button" variant="ghost" onClick={close}>取消</Button>
-      <Button type="submit" disabled={action.busy}>保存项目设置</Button>
+      <Button type="submit" disabled={action.busy}>{project ? '保存项目设置' : '创建项目'}</Button>
     </footer>
   </form>
 }

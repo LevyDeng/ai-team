@@ -1,3 +1,4 @@
+import type { MessageJump } from './message-search'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -82,11 +83,11 @@ export function Avatar({ role, fallback }: { role?: Role; fallback?: string }) {
     ? <img src={role.avatarUrl} alt="" /> : (role?.name || fallback || 'AI').slice(0, 2)}</span>
 }
 
-export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal }: { chatId: string; projectId: string; message: Message; role?: Role; onWorkflowProposal?: (message: Message) => void }) {
+export function MessageRow({ chatId, projectId, message, role, onWorkflowProposal, highlight }: { chatId: string; projectId: string; message: Message; role?: Role; onWorkflowProposal?: (message: Message) => void; highlight?: boolean }) {
   const [copyStatus, setCopyStatus] = useState('')
   const [linkError, setLinkError] = useState('')
   const assistant = message.kind === 'assistant'
-  return <article className={`message message-${message.kind}`} data-message-id={message.id}>
+  return <article className={`message message-${message.kind}${highlight ? " message-search-match" : ""}`} data-message-id={message.id}>
     {assistant && <Avatar role={role} fallback={message.roleName} />}
     <div className="message-body">
       {assistant && <header><strong>{message.roleName || role?.name || 'AI 小队'}</strong>{message.model && <small>{message.model}</small>}</header>}
@@ -120,9 +121,22 @@ export function MessageRow({ chatId, projectId, message, role, onWorkflowProposa
   </article>
 }
 
-export function History({ chat, roles, onWorkflowProposal }: { chat: Chat; roles: Role[]; onWorkflowProposal?: (message: Message) => void }) {
+const historyApi = desk as (typeof desk & {
+  'chat-messages'(id: string, cursor?: { before?: string; after?: string; around?: string }): Promise<{ messages: Message[]; older: boolean; newer?: boolean }>
+})
+
+export function History({ chat, roles, onWorkflowProposal, jump }: {
+  chat: Chat; roles: Role[]; onWorkflowProposal?: (message: Message) => void; jump?: MessageJump
+}) {
   const [messages, setMessages] = useState<Message[]>([])
   const [older, setOlder] = useState(false)
+  const [newer, setNewer] = useState(false)
+  const hasNewer = useRef(false)
+  const [latestAfterJump, setLatestAfterJump] = useState<number>()
+  const [highlight, setHighlight] = useState<string>()
+  const scrollTarget = useRef<string | undefined>(undefined)
+  const pageEpoch = useRef(0)
+  const target = jump && jump.sequence !== latestAfterJump ? jump : undefined
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
@@ -132,64 +146,112 @@ export function History({ chat, roles, onWorkflowProposal }: { chat: Chat; roles
   const loadedOlder = useRef(false)
 
   useEffect(() => {
-    if (!desk) return
+    if (!historyApi) return
     let active = true
+    pageEpoch.current++
+    setLoading(true)
+    if (target) {
+      follow.current = false
+      loadedOlder.current = false
+      prependHeight.current = null
+    } else setHighlight(undefined)
     let pending: Map<string, Message> | undefined = new Map()
-    const unsubscribe = desk.on('message', ({ chatId, message, atEnd }) => {
+    const unsubscribe = historyApi.on('message', ({ chatId, message, atEnd }) => {
       if (chatId !== chat.id || !message || message.taskOutputOnly) return
       if (pending) pending.set(message.id, message)
-      else setMessages((current) => atEnd || current.some((item) => item.id === message.id)
+      else setMessages((current) => (!hasNewer.current && atEnd) || current.some((item) => item.id === message.id)
         ? mergeMessages(current, [message]) : current)
     })
-    void desk['chat-messages'](chat.id).then((page) => {
+    void historyApi['chat-messages'](chat.id, target ? { around: target.id } : undefined).then((page) => {
       if (!active || !pending) return
-      const updates = [...pending.values()];
+      const updates = [...pending.values()]
+      const pageHasNewer = Boolean(page.newer)
+      hasNewer.current = pageHasNewer
+      setNewer(pageHasNewer)
+      if (target && page.messages.some(message => message.id === target.id)) {
+        scrollTarget.current = target.id
+        setHighlight(target.id)
+      } else if (target) {
+        setHighlight(undefined)
+        setError('\u627e\u4e0d\u5230\u8fd9\u6761\u6d88\u606f\uff0c\u53ef\u80fd\u5df2\u88ab\u5220\u9664\u3002')
+      }
       setMessages((current) => {
         const head = page.messages[0];
-        const prefix = head && page.older ? current.filter((message) => message.at < head.at) : [];
-        return mergeMessages([...prefix, ...page.messages], updates);
+        const prefix = !target && head && page.older ? current.filter((message) => message.at < head.at) : []
+        const visibleUpdates = pageHasNewer ? updates.filter(update => page.messages.some(message => message.id === update.id)) : updates
+        return mergeMessages([...prefix, ...page.messages], visibleUpdates)
       });
       if (!loadedOlder.current) setOlder(page.older)
       pending = undefined
     }).catch(() => { if (active) setError('无法加载对话消息。') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false; unsubscribe() }
-  }, [chat.id, chat.historyVersion, reload])
+  }, [chat.id, chat.historyVersion, reload, target?.id, target?.sequence])
 
   useLayoutEffect(() => {
     const node = scroller.current
     if (!node) return
-    if (prependHeight.current !== null) {
+    if (scrollTarget.current) {
+      const row = node.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(scrollTarget.current) + '"]')
+      if (row) row.scrollIntoView({ block: 'center' })
+      scrollTarget.current = undefined
+    } else if (prependHeight.current !== null) {
       node.scrollTop += node.scrollHeight - prependHeight.current
       prependHeight.current = null
     } else if (follow.current) node.scrollTop = node.scrollHeight
   }, [messages])
   useEffect(() => {
-    if (!loading && !error && chat.unread && follow.current) void desk?.read(chat.id).catch(() => {})
-  }, [chat.id, chat.unread, error, loading])
+    if (!loading && !error && !newer && chat.unread && follow.current) void desk?.read(chat.id).catch(() => {})
+  }, [chat.id, chat.unread, error, loading, newer])
 
-  async function loadOlder() {
-    if (!desk || !messages[0] || loading) return
+  async function loadMore(side: 'before' | 'after') {
+    const anchor = side === 'before' ? messages[0] : messages.at(-1)
+    if (!historyApi || !anchor || loading) return
+    const epoch = pageEpoch.current
     setLoading(true)
     try {
-      const page = await desk['chat-messages'](chat.id, { before: messages[0].id })
-      prependHeight.current = scroller.current?.scrollHeight ?? null
+      const page = await historyApi['chat-messages'](chat.id, { [side]: anchor.id })
+      if (epoch !== pageEpoch.current) return
+      if (side === 'before') {
+        prependHeight.current = scroller.current?.scrollHeight ?? null
+        loadedOlder.current = true
+        setOlder(page.older)
+      } else {
+        follow.current = false
+        hasNewer.current = Boolean(page.newer)
+        setNewer(hasNewer.current)
+      }
       setMessages((current) => mergeMessages(page.messages, current))
-      loadedOlder.current = true
-      setOlder(page.older)
-    } catch { setError('无法加载更早消息。') }
-    finally { setLoading(false) }
+    } catch {
+      if (epoch === pageEpoch.current) setError('\u65e0\u6cd5\u52a0\u8f7d\u66f4\u591a\u6d88\u606f\u3002')
+    } finally { if (epoch === pageEpoch.current) setLoading(false) }
+  }
+
+  function goLatest() {
+    if (!target) return
+    pageEpoch.current++
+    follow.current = true
+    loadedOlder.current = false
+    hasNewer.current = false
+    setOlder(false)
+    setNewer(false)
+    setError('')
+    setMessages([])
+    setLatestAfterJump(target.sequence)
   }
 
   return <div ref={scroller} className="chat-scroll" onScroll={(event) => {
     const node = event.currentTarget
     follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60
-    if (follow.current && chat.unread && !loading && !error) void desk?.read(chat.id).catch(() => {})
+    if (follow.current && !newer && chat.unread && !loading && !error) void desk?.read(chat.id).catch(() => {})
   }}><div className="reading-column">
-    {older && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadOlder()}>加载更早消息</Button>}
+    {older && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('before')}>加载更早消息</Button>}
     {error && <p role="alert">{error} <Button size="sm" variant="ghost" onClick={() => { setError(''); setLoading(true); setReload((value) => value + 1) }}>重试</Button></p>}
     {loading && !messages.length && <p role="status">正在加载消息…</p>}
     {!loading && !error && !messages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
-    {messages.map((message) => <MessageRow key={message.id} chatId={chat.id} projectId={chat.projectId} message={message} onWorkflowProposal={chat.disbandedAt ? undefined : onWorkflowProposal} role={roles.find((role) => role.id === message.roleId)} />)}
+    {messages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message} onWorkflowProposal={chat.disbandedAt ? undefined : onWorkflowProposal} role={roles.find((role) => role.id === message.roleId)} />)}
+    {newer && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('after')}>
+      加载更新消息</Button>}
+    {target && <Button className="history-more" variant="ghost" disabled={loading} onClick={goLatest}>回到最新</Button>}
   </div></div>
 }

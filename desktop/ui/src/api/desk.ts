@@ -22,13 +22,22 @@ export interface Project {
 }
 export interface Role { id: string; name: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
 export interface Attachment { id: string; name?: string; path: string; thumbnail?: string }
+export interface ChatRoleSettings {
+  model: string; effort: string; codexSpeed?: string; promptCacheTtl?: string
+  nativeCompactTokens?: number | ''; persona?: string; examples?: string; roleDuty?: string | null
+}
 export interface Chat {
   id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number; defaultReplyRoleIds?: string[]
   draft?: string; draftAttachments?: Attachment[]; lastMessage?: { text?: string }; unread?: boolean
   workflow?: WorkflowRun; workflowDefinitions?: WorkflowDefinition[]; workflowRuns?: WorkflowRun[]; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
   inputQueue?: { id: string; state?: string; value: { text?: string } }[]
   contextMeters?: Record<string, { percent: number; fill: number; limit: number; basis: string }>
-  roleSettings?: Record<string, { model?: string; effort?: string }>
+  roleSettings?: Record<string, Partial<ChatRoleSettings>>
+  rolePersonas?: Record<string, { persona?: string; examples?: string }>
+  roleDuties?: Record<string, string>
+  nativeSessions?: Record<string, { id?: string; status?: string; disableRequestCompression?: boolean }>
+  geminiWebChats?: Record<string, string>
+  moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy
 }
 export interface Message {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
@@ -106,7 +115,11 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'project-delete'(id: string): Promise<boolean>
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
   'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[] }>
-  'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<void>
+  'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<void>
+  'chat-branch'(id: string, name: string): Promise<{ id: string; projectId: string }>
+  'chat-handoff'(sourceId: string, targetId: string, ids: string[], prompt: string): Promise<{ id: string; projectId: string }>
+  'chat-disband'(id: string): Promise<void>
+  'chat-delete'(id: string): Promise<void>
   'chat-runs'(id: string): Promise<Message[]>
   'account-usage'(roleId: string): Promise<WorkspaceSnapshot>
   'role-usage-stats'(query: { range: string; roleId: string; from: string; to: string }): Promise<unknown>
@@ -128,14 +141,16 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'clipboard-text'(): Promise<string>
   files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read'): Promise<FileResult>
   'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
-  'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<Chat>
+  'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
   'message-images'(chatId: string, id: string): Promise<{ path: string; name: string; thumbnail?: string }[]>
   'chat-flow'(chatId: string, relay: boolean): Promise<Chat>
   'chat-order'(chatId: string, ids: string[]): Promise<Chat>
-  'chat-role-settings'(chatId: string, roleId: string, input: { model: string; effort: string }): Promise<Chat>
+  'chat-role-settings'(chatId: string, roleId: string, input: ChatRoleSettings): Promise<Chat>
+  'chat-session-reset'(chatId: string, roleId: string, expectedId?: string): Promise<WorkspaceSnapshot>
+  'gemini-web-link'(chatId: string, roleId: string, url: string): Promise<string>
   'voice-dictation'(action: 'start'): Promise<{ ok: boolean }>
   'queue-resume'(chatId: string, confirmed?: string): Promise<unknown>
   'queue-pause'(chatId: string): Promise<unknown>
@@ -152,7 +167,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   open(value: string, projectId: string, context: { chatId: string; messageId: string }): Promise<unknown>
   copy(text: string): Promise<void>
   send(input: { chatId: string; text: string; attachmentIds: string[]; rounds: number; autoStop: boolean;
-    mode: 'queue' | 'interrupt'; resolveMentions: true }): Promise<{ accepted?: boolean }>
+    mode: 'queue' | 'interrupt'; resolveMentions?: true; summary?: boolean; roleIds?: string[] }): Promise<{ accepted?: boolean }>
   on(name: 'state', callback: (snapshot: WorkspaceSnapshot) => void): () => void
   on(name: 'ui-full-screen', callback: (fullScreen: boolean) => void): () => void
   on(name: 'terminal' | 'agent-terminal', callback: (event: TerminalEvent) => void): () => void

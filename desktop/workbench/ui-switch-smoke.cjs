@@ -140,6 +140,145 @@ async function verifyRolePersona(page, save) {
   }
 }
 
+async function fieldValue(page, selector, value) {
+  await page('(() => { const input = document.querySelector(' + JSON.stringify(selector) + '); ' +
+    'const proto = Object.getPrototypeOf(input); Object.getOwnPropertyDescriptor(proto, "value").set.call(input, ' +
+    JSON.stringify(value) + '); input.dispatchEvent(new Event("input", {bubbles:true})); input.dispatchEvent(new Event("change", {bubbles:true})); })()')
+}
+
+async function verifyProjectParity(page, appRoot) {
+  const picker = '.title-project-picker .project-picker select'
+  const original = await page('document.querySelector(' + JSON.stringify(picker) + ').value')
+  await page('document.querySelector(".title-project-picker button[aria-label=新建项目]").click()')
+  await untilPage(page, '!!document.querySelector("dialog[aria-label=新建项目][open]")')
+  await fieldValue(page, 'dialog[open] .project-settings-pane label input', '手动新建项目 · 验证')
+  await fieldValue(page, 'dialog[open] input[aria-label=项目目录路径]', appRoot)
+  await page('document.querySelector("dialog[open] .project-settings footer button[type=submit]").click()')
+  await untilPage(page, '!document.querySelector("dialog[aria-label=新建项目]")')
+  await untilPage(page, 'document.querySelector(".title-project-picker select")?.selectedOptions[0]?.textContent === "手动新建项目 · 验证"')
+  await fieldValue(page, '.project-order-controls select', 'name')
+  await untilPage(page, 'window.desk.snapshot().then(state => state.settings.projectOrder === "name")')
+  await page('document.querySelector(".project-order-controls button").click()')
+  await untilPage(page, 'window.desk.snapshot().then(state => state.settings.projectOrderDirections?.name === "desc")')
+  await fieldValue(page, picker, original)
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"')
+
+  await fieldValue(page, '.chat-filter input', '一起讨论这个项目的下一步')
+  await untilPage(page, 'document.querySelector(".chat-list")?.textContent.includes("项目讨论组")')
+  await fieldValue(page, '.chat-filter input', '')
+
+  await page('document.querySelector(".titlebar button[aria-label=搜索消息]").click()')
+  await untilPage(page, '!!document.querySelector(".message-search-panel")')
+  await page('[...document.querySelectorAll(".message-search-actions button")].find(button => button.textContent.includes("其他会话和项目")).click()')
+  await fieldValue(page, '.message-search-input input', 'Cross-project archived result')
+  await untilPage(page, 'document.querySelector(".message-search-results")?.textContent.includes("Cross-project archived result")')
+  await page('document.querySelector(".message-search-results button").click()')
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "跨项目检索对话"')
+  await untilPage(page, 'document.querySelector(".message-search-match")?.textContent.includes("Cross-project archived result")')
+  return original
+}
+
+async function verifySendParity(page, store, chatId) {
+  const selector = '.composer textarea'
+  const chat = store.state.chats.find(item => item.id === chatId)
+  await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Keep this draft"')
+  await page('document.querySelector(".composer .queue summary").click()')
+  const row = 'document.querySelector("article[data-queue-id=parity-fixture-queue]")'
+  await untilPage(page, row + '?.textContent.includes("Restore this pending message")')
+  await page('[...' + row + '.querySelectorAll("button")].find(button => button.textContent === "编辑").click()')
+  await untilPage(page, 'document.querySelector(".composer [role=alert]") != null')
+  assert.equal(chat.draft, 'Keep this draft')
+  assert.equal(chat.inputQueue.length, 1)
+  await fieldValue(page, selector, '')
+  await page('[...' + row + '.querySelectorAll("button")].find(button => button.textContent === "编辑").click()')
+  await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Restore this pending message"')
+  assert.equal(chat.inputQueue.length, 0)
+  await page('document.querySelector("button[aria-label=设置定时发送]").click()')
+  await untilPage(page, '!!document.querySelector("dialog.message-schedule-dialog[open]")')
+  const future = new Date(Date.now() + 3*86400000)
+  const day = [future.getFullYear(), future.getMonth()+1, future.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  await fieldValue(page, '[data-schedule-date]', day)
+  await fieldValue(page, '[data-schedule-time]', '14:00')
+  await page('document.querySelector("dialog.message-schedule-dialog button[type=submit]").click()')
+  await untilPage(page, 'document.querySelector(".composer-send")?.textContent.includes("定时发送")')
+  await page('document.querySelector(".composer form.composer-card").requestSubmit()')
+  await untilPage(page, 'document.querySelector("article[data-schedule-id]")?.textContent.includes("Restore this pending message")')
+  assert.equal(chat.scheduledTasks.length, 1)
+  assert.equal(chat.scheduledTasks[0].value.text, 'Restore this pending message')
+  assert.equal(chat.draft, '')
+}
+
+async function verifyChatSettingsParity(page, store, chatId) {
+  const chat = store.state.chats.find(item => item.id === chatId)
+  const [first, second, third] = chat.roleIds
+  await page('document.querySelector(".titlebar button[aria-label=对话设置]").click()')
+  await untilPage(page, '!!document.querySelector(".chat-speaking-order li")')
+  const nameOf = id => store.state.roles.find(role => role.id === id).name
+  const move = '.chat-speaking-order button[aria-label=' + JSON.stringify('上移 ' + nameOf(third)) + ']'
+  await page('document.querySelector(' + JSON.stringify(move) + ').click()')
+  const order = await page('[...document.querySelectorAll(".chat-speaking-order li > span")].map(item => item.textContent.trim())')
+  assert.deepEqual(order, [first, third, second].map((id, index) => (index + 1) + ". " + nameOf(id)))
+  await fieldValue(page, 'select[aria-label=群聊主持人]', second)
+  await page('[...document.querySelectorAll("dialog[open] label")].find(label => label.textContent.includes("长历史自动压缩")).querySelector("[role=checkbox]").click()')
+  await page('document.querySelector("dialog[open] form footer button[type=submit]").click()')
+  await untilPage(page, '!document.querySelector("dialog[aria-label=对话设置]")')
+  assert.deepEqual(chat.roleIds, [first, third, second])
+  assert.equal(chat.moderatorRoleId, second)
+  assert.equal(chat.moderatorCompression, false)
+}
+
+async function verifyChatActions(page, store, original, target) {
+  const settings = 'document.querySelector(".titlebar button[aria-label=对话设置]")'
+  const dialog = 'document.querySelector("dialog[aria-label=对话设置]")'
+  const clickAction = label => page('[...' + dialog + '.querySelectorAll("button")].find(button => button.textContent === ' + JSON.stringify(label) + ').click()')
+  await page(settings + '.click()')
+  await untilPage(page, dialog + '?.open === true')
+  await clickAction('新建会话分支')
+  await untilPage(page, dialog + '?.querySelector("h2")?.textContent === "新建会话分支"')
+  await fieldValue(page, 'dialog[open] .chat-settings-form input', '审查用分支 · 验证')
+  await clickAction('创建分支')
+  await untilPage(page, '!' + dialog)
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "审查用分支 · 验证"')
+  assert(store.state.chats.some(chat => chat.name === '审查用分支 · 验证'))
+  await page('[...document.querySelectorAll(".chat-list button")].find(button => button.querySelector("strong")?.textContent === "项目讨论组").click()')
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"')
+  const messageCount = target.messages.length
+  await page(settings + '.click()')
+  await untilPage(page, dialog + '?.open === true')
+  await clickAction('转交任务')
+  await untilPage(page, dialog + '?.querySelector("h2")?.textContent === "转交到其他会话"')
+  await fieldValue(page, 'dialog[open] .chat-settings-form select', target.id)
+  await fieldValue(page, 'dialog[open] .chat-settings-form textarea', 'Handoff stays a draft')
+  await clickAction('带入草稿')
+  await untilPage(page, '!' + dialog)
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "跨项目检索对话"')
+  await untilPage(page, 'document.querySelector(".composer textarea")?.value.includes("Handoff stays a draft")')
+  assert.equal(target.messages.length, messageCount)
+  assert.match(target.draft, /Handoff stays a draft/)
+  await fieldValue(page, '.title-project-picker select', original.projectId)
+  await untilPage(page, 'document.querySelector(".title-project-picker select")?.value === ' + JSON.stringify(original.projectId))
+  await page('[...document.querySelectorAll(".chat-list button")].find(button => button.querySelector("strong")?.textContent === "项目讨论组").click()')
+  await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"')
+}
+
+async function verifyConversationRole(page, store, chatId, roleId) {
+  await page('[...document.querySelectorAll(".chat-role-trigger")][0].click()')
+  const modal = 'document.querySelector("dialog[aria-label=本对话角色设置][open]")'
+  await untilPage(page, modal + '?.querySelector("h2")?.textContent.includes("本对话设置")')
+  assert(await page(modal + '.querySelector(".role-persona").open === false'))
+  await fieldValue(page, '.chat-role-settings select[aria-label=压缩设置快捷值]', '150')
+  await page(modal + '.querySelector("footer button[type=submit]").click()')
+  await untilPage(page, '!document.querySelector("dialog[aria-label=本对话角色设置]")')
+  assert.equal(store.state.chats.find(item => item.id === chatId).roleSettings[roleId].nativeCompactTokens, 150000)
+  assert.equal(store.state.roles.find(item => item.id === roleId).nativeCompactTokens, 200000)
+  await page('[...document.querySelectorAll(".chat-role-trigger")][0].click()')
+  await untilPage(page, modal + '?.querySelector("h2")?.textContent.includes("本对话设置")')
+  await page('[...' + modal + '.querySelectorAll("button")].find(button => button.textContent === "查看任务输出").click()')
+  await untilPage(page, 'document.querySelector(".tools-drawer h2")?.textContent === "任务输出"')
+  assert.equal(await page('document.querySelector(".tools-drawer select[aria-label=任务角色]").value'), roleId)
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
+}
+
 async function verifyPhone(bridge) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -184,6 +323,17 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     store.saveDraft(chat, 'Shared draft fixture');
     store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, text: 'Measured fixture', status:'complete',
       cacheUsage: { inputTokens: 111, cachedInputTokens: 0, outputTokens: 22 } });
+    const project = store.saveProject({ name: '跨项目检索验证', directories: [{ locationId:'local', path:path.resolve(__dirname, '../..') }],
+      roleIds: [roles[0].id] });
+    const searchChat = store.createChat({ projectId: project.id, name:'跨项目检索对话', roleIds:[roles[0].id] });
+    store.message(searchChat.id, { kind:'user', text:'Cross-project archived result', status:'accepted' });
+    store.saveDraft(searchChat, 'Keep this draft');
+    searchChat.queuePaused = true;
+    searchChat.queueReason = 'manual';
+    searchChat.inputQueue = [{id:'parity-fixture-queue', at:Date.now(), state:'pending', value:{
+      text:'Restore this pending message', roleIds:[roles[0].id], rounds:1, autoStop:true, files:[],
+    }}];
+    store.state.settings.lastProjectId = chat.projectId;
     store.save();
     emit();
   }
@@ -194,6 +344,18 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   assert.equal(snapshot.interfaceMode.mode, mode);
   assert.equal(snapshot.interfaceMode.v2Available, true);
   assert.equal(snapshot.chats.find(row => row.id === chat.id).draft, 'Shared draft fixture');
+  if (stage === '3') {
+    assert.equal(snapshot.chats.find(row => row.id === chat.id).roleSettings[chat.roleIds[0]].nativeCompactTokens, 150000);
+    assert(snapshot.projects.some(project => project.name === '手动新建项目 · 验证'));
+    await until('Boolean(document.querySelector("#chat-settings"))');
+    await evaluate('document.querySelector(' + JSON.stringify('[data-chat="' + chat.id + '"]') + ')?.click()');
+    await evaluate('document.querySelector("#chat-settings").click()');
+    await until('document.querySelector("#c-moderator-compression")?.checked === false');
+    assert.equal(await evaluate('document.querySelector("#c-moderator").value'), chat.moderatorRoleId);
+    assert.equal((await evaluate('Array.from(document.querySelectorAll("#chat-speaking-list .group-order-row")).length')), 3);
+    await evaluate('document.querySelector("#dialog").close()');
+    assert.equal(snapshot.chats.find(row => row.name === '跨项目检索对话').scheduledTasks[0].title, 'Restore this pending message');
+  }
   if (stage === '1') {
     await until('Boolean(document.querySelector("[data-page=settings]"))');
     await evaluate('document.querySelector("[data-page=settings]").click()');
@@ -211,6 +373,13 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyProjectSettings(evaluate, false);
     modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
+    const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'));
+    const crossChat = store.state.chats.find(item => item.name === '跨项目检索对话');
+    await verifySendParity(evaluate, store, crossChat.id);
+    await fieldValue(evaluate, '.title-project-picker select', projectId);
+    await until('document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
+    await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
+    await verifyChatSettingsParity(evaluate, store, chat.id);
     await verifyPhone(phoneBridge);
     const { dialog } = require('electron');
     const showMessageBox = dialog.showMessageBox;
@@ -292,6 +461,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输出 22")'));
     await evaluate('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
     await until('!document.querySelector("dialog[aria-label=帐号用量]")');
+    await verifyChatActions(evaluate, store, chat, crossChat);
   }
   store.close();
   console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');
