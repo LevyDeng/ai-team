@@ -75,7 +75,7 @@ if (process.argv.findLast(arg => arg.startsWith('--ui=')) !== '--ui=legacy') {
     const stamp = fs.statSync(index, { throwIfNoEntry: false })?.mtimeMs || 0;
     const lock = path.join(ui, 'package-lock.json');
     const sourceFiles = fs.existsSync(lock)
-      ? ['index.html', 'vite.config.ts', 'package.json', 'package-lock.json', '../workbench/graph-workflow-ui.js', '../workbench/icons/app-mark.png', '../workbench/quota-view.js', '../terminal-ui.js',
+      ? ['index.html', 'vite.config.ts', 'package.json', 'package-lock.json', '../workbench/graph-workflow-ui.js', '../workbench/icons/app-mark.png', '../workbench/quota-view.js', '../workbench/chat-settings.js', '../workbench/model-picker.js', '../workbench/usage-center.js', '../terminal-ui.js',
         ...fs.readdirSync(path.join(ui, 'src'), { recursive: true, withFileTypes: true })
           .filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name))]
       : [];

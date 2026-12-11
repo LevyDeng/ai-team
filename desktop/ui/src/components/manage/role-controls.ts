@@ -1,0 +1,33 @@
+// @ts-expect-error The shared UMD module is untyped; RoleControls describes the consumed API.
+import chatSettings from '../../../../workbench/chat-settings.js'
+import '../../../../workbench/model-picker.js'
+import type { Location, ModelOffering, RoleSettings } from '@/api/management'
+
+export type RoleConnection = Pick<RoleSettings, 'engine' | 'provider' | 'model' | 'baseUrl'>
+
+interface RoleControls {
+  deskChatSettings: {
+    nativeCompactionRange(role: RoleConnection): [number, number] | null
+    supportsCodexSpeed(role: RoleConnection): boolean
+    cacheTtlValues(role: RoleConnection): string[]
+    openAiCacheFamily(role: RoleConnection): string
+    supportsNativeFingerprint(engine: string, location?: Location): boolean
+    probesModelEffort(engine: string): boolean
+    supportsEffort(engine: string): boolean
+    effortNeedsCatalog(engine: string, provider: string): boolean
+    modelOffering(models: ModelOffering[], model: string): ModelOffering | undefined
+  }
+  createModelPicker(host: HTMLElement, options: {
+    value: string
+    load: (force: boolean, model: string) => Promise<{ models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string }>
+    loadOnOpen?: boolean
+    reloadOnModelChange?: () => boolean
+    cursor?: { active: () => boolean; effort: HTMLSelectElement }
+    onCatalog?: (catalog: ModelOffering[]) => void
+  }): { update(force?: boolean): Promise<void>; value(): string; reset(): void; destroy(): void }
+}
+
+const shared = window as Window & typeof globalThis & RoleControls
+export const roleRules: RoleControls['deskChatSettings'] = chatSettings
+shared.deskChatSettings = roleRules
+export const createModelPicker = shared.createModelPicker

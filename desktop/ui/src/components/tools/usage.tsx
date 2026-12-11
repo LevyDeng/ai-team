@@ -1,13 +1,27 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { actionError, desk, type QuotaSession, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
+import { UsageStats } from './usage-stats'
 const QuotaReportView = lazy(() => import('./quota-report').then(module => ({ default: module.QuotaReportView })))
 
 
-export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; close: () => void }) {
+const usageTabs = [['quota', '账户额度'], ['stats', '用量统计']] as const
+type UsageTab = typeof usageTabs[number][0]
+const usageTabKey = 'ai-team.usage-tab'
+
+export function UsageDialog({ snapshot, close, focusRole }: { snapshot: WorkspaceSnapshot; close: () => void; focusRole?: string }) {
+  const [tab, setTab] = useState<UsageTab>(() => {
+    if (focusRole) return 'quota'
+    try { return localStorage.getItem(usageTabKey) === 'usage-tab-stats' ? 'stats' : 'quota' }
+    catch { return 'quota' }
+  })
+  function chooseTab(next: UsageTab) {
+    setTab(next)
+    try { localStorage.setItem(usageTabKey, 'usage-tab-' + next) } catch {}
+  }
   const [refreshed, setRefreshed] = useState<WorkspaceSnapshot['accountUsage']>()
   const [busy, setBusy] = useState('')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(focusRole ?? '')
   const [error, setError] = useState('')
   const [quota, setQuota] = useState<QuotaSession>()
   const alive = useRef(false)
@@ -32,6 +46,21 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
   if (quota) return <Suspense fallback={<p role="status">正在加载额度面板…</p>}><QuotaReportView value={quota} back={() => setQuota(undefined)} /></Suspense>
   return <>
     <h2>帐号用量</h2>
+    <div className="v2-usage-tabs" role="tablist" aria-label="用量">
+      {usageTabs.map(([id, label], index) => <Button key={id} type="button" role="tab"
+        id={'v2-usage-tab-' + id} aria-controls={'v2-usage-panel-' + id}
+        aria-selected={tab === id} tabIndex={tab === id ? 0 : -1}
+        variant={tab === id ? 'secondary' : 'ghost'} onClick={() => chooseTab(id)}
+        onKeyDown={event => {
+          const next = ({ ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 } as Record<string, number>)[event.key]
+          if (next === undefined) return
+          event.preventDefault()
+          const selected = usageTabs[next][0]
+          chooseTab(selected)
+          document.getElementById('v2-usage-tab-' + selected)?.focus()
+        }}>{label}</Button>)}
+    </div>
+    <section id="v2-usage-panel-quota" role="tabpanel" aria-labelledby="v2-usage-tab-quota" hidden={tab !== 'quota'}>
     <p className="tool-empty">绿色是剩余可用额度，灰色是已用额度。</p>
     <input className="usage-search" type="search" placeholder="按角色筛选" aria-label="筛选用量角色"
       value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -69,6 +98,10 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
       </section>)}
     </div>
     {error && <p role="alert">{error}</p>}
+    </section>
+    <section id="v2-usage-panel-stats" role="tabpanel" aria-labelledby="v2-usage-tab-stats" hidden={tab !== 'stats'}>
+      <UsageStats active={tab === 'stats'} />
+    </section>
     <footer><Button variant="secondary" onClick={close}>关闭</Button></footer>
   </>
 }

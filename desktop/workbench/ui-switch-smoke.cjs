@@ -18,7 +18,11 @@ async function verifyTools(page) {
   await page('document.querySelector(".tools-buttons button[title=任务输出]").click()');
   await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
   assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-right") !== null'), true);
-  assert.equal(await page(drawer + '.querySelector("header button") === null'), true);
+  assert(await page(drawer + '.querySelector("header .tools-wide-toggle")?.textContent === "展开"'));
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  await untilPage(page, 'document.querySelector(".tools-wrapper[data-wide=true]") !== null');
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  await untilPage(page, drawer + '.querySelector(".tools-wide-toggle")?.textContent === "展开"');
   await page(toggle + '.click()');
   await untilPage(page, '!' + drawer);
   assert.equal(await page(toggle + '.querySelector("svg.lucide-chevrons-left") !== null'), true);
@@ -30,16 +34,20 @@ async function verifyTools(page) {
 
 async function verifyWorkflowEntry(page) {
   const entry = 'document.querySelector(".tools-buttons button[aria-label=工作流]")';
-  const dialog = 'document.querySelector("dialog[aria-label=工作流]")';
-  const modal = 'document.querySelector("dialog[aria-label=工作流][open]")';
+  const drawer = 'document.querySelector(".tools-drawer")';
   await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
   assert.equal(await page('!!document.querySelector(".titlebar button[aria-label=工作流与目标]")'), false);
   await page(entry + '.click()');
-  await untilPage(page, modal + '?.querySelector("h2")?.textContent === "工作流"');
-  await page('[...'+ modal + '.querySelectorAll("button")].find(button => button.textContent === "目标模式（实验）").click()');
-  await untilPage(page, modal + '?.querySelector("textarea[name=criteria]") !== null && ' + modal + '?.textContent.includes("目标模式为实验功能")');
-  await page('[...'+ modal + '.querySelectorAll("header button")].find(button => button.textContent === "关闭").click()');
-  await untilPage(page, '!' + dialog);
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "工作流"');
+  assert.equal(await page('!!document.querySelector("dialog[open]")'), false);
+  await page('[...'+ drawer + '.querySelectorAll("button")].find(button => button.textContent === "目标模式（实验）").click()');
+  await untilPage(page, drawer + '?.querySelector("textarea[name=criteria]") !== null && ' + drawer + '?.textContent.includes("目标模式为实验功能")');
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  await untilPage(page, 'document.querySelector(".tools-wrapper[data-wide=true]") !== null');
+  assert(await page(drawer + '.getBoundingClientRect().right <= innerWidth'));
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  await page(entry + '.click()');
+  await untilPage(page, '!' + drawer);
 }
 
 async function verifyProjectSettings(page, mobile) {
@@ -77,7 +85,7 @@ async function verifyProjectSettings(page, mobile) {
     await untilPage(page, modal + '?.querySelector("h2")?.textContent === "项目设置"');
     await saveName(original);
   } else {
-    await page(modal + '.close()');
+    await page(modal + '.querySelector("[aria-label=关闭弹窗]").click()');
     await untilPage(page, '!' + dialog);
     await page('document.querySelector(".mobile-chat-toggle").click()');
   }
@@ -95,11 +103,21 @@ async function verifyRolePersona(page, save) {
   await page(section + '.querySelector("summary").click()');
   await untilPage(page, section + '?.open === true');
   assert(await page(section + '.querySelector("[name=defaultDuty]").getClientRects().length > 0'));
+  assert.match(await page(section + '.querySelector("[name=examples]").placeholder'), /方案靠谱吗/);
+  assert.match(await page(section + '.querySelector("[name=persona]").placeholder'), /你希望 TA 是谁/);
+  assert.match(await page(section + '.querySelector("[name=description]").placeholder'), /简短描述/);
+  assert.match(await page(section + '.querySelector("[name=defaultDuty]").placeholder'), /复现问题/);
   if (save) {
+    await page('document.querySelector("#role-form .model-picker-toggle").click()');
+    await untilPage(page, '!!document.querySelector("#role-form [data-model-id=fixture-model]")');
+    await page('document.querySelector("#role-form .model-picker-toggle").click()');
+    assert(await page('!!document.querySelector("#role-form input[name=nativeCompactTokens]")'));
     const roleId = await page('window.desk.snapshot().then(snapshot => snapshot.roles[0].id)');
     const original = await page(section + '.querySelector("[name=defaultDuty]").value');
     const fixture = 'Role duty smoke fixture';
-    const setDuty = value => page(section + '.querySelector("[name=defaultDuty]").value = ' + JSON.stringify(value));
+    const setDuty = value => page('(() => { const input = ' + section + '.querySelector("[name=defaultDuty]"); ' +
+      'Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(input, ' + JSON.stringify(value) +
+      '); input.dispatchEvent(new Event("input", {bubbles:true})); })()');
     const saved = value => untilPage(page, 'window.desk.snapshot().then(snapshot => (snapshot.roles.find(role => role.id === ' +
       JSON.stringify(roleId) + ')?.defaultDuty || "") === ' + JSON.stringify(value) + ')');
     await setDuty(fixture);
@@ -154,7 +172,7 @@ async function verifyPhone(bridge) {
   }
 }
 
-async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage }) {
+async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression);
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
@@ -164,6 +182,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     roles[0].nativeCompactTokens = 200000;
     chat.nativeSessions = { [roles[0].id]: { id: 'context-fixture', engine: 'codex', lastContextTokens: 80000 } };
     store.saveDraft(chat, 'Shared draft fixture');
+    store.message(chat.id, { kind: 'assistant', roleId: roles[0].id, roleName: roles[0].name, text: 'Measured fixture', status:'complete',
+      cacheUsage: { inputTokens: 111, cachedInputTokens: 0, outputTokens: 22 } });
     store.save();
     emit();
   }
@@ -189,6 +209,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyTools(evaluate);
     await verifyWorkflowEntry(evaluate);
     await verifyProjectSettings(evaluate, false);
+    modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
     await verifyPhone(phoneBridge);
     const { dialog } = require('electron');
@@ -265,6 +286,12 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     assert(await evaluate('[...document.querySelectorAll(".usage-result progress")].every(bar => bar.getAttribute("aria-label")?.includes("剩余可用额度"))'));
     assert(await evaluate('document.querySelector(".usage-results").textContent.includes("待更新")'));
     assert(await evaluate('[...document.querySelectorAll(".usage-result button")].some(b=>b.textContent.includes("原生面板"))'));
+    await evaluate('document.getElementById("v2-usage-tab-stats").click()');
+    await until('document.querySelector(".role-usage-total")?.textContent.includes("133")');
+    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输入 111")'));
+    assert(await evaluate('document.querySelector(".role-usage-total")?.textContent.includes("输出 22")'));
+    await evaluate('document.querySelector("dialog[open] button[aria-label=关闭弹窗]").click()');
+    await until('!document.querySelector("dialog[aria-label=帐号用量]")');
   }
   store.close();
   console.log('Workbench UI switch smoke: stage ' + stage + ' passed (' + mode + ')');

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, File, Folder, FolderOpen, FolderUp, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ const modes = [
   { id: 'terminal', label: '项目终端', Icon: TerminalSquare },
   { id: 'activity', label: '任务输出', Icon: Activity },
   { id: 'files', label: '项目文件', Icon: Folder },
+  { id: 'workflow', label: '工作流', Icon: Workflow },
 ] as const
 type Mode = typeof modes[number]['id']
 
@@ -209,33 +210,46 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, loginTerminalId, openWorkflow }: {
-  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; openWorkflow?: () => void
+export function ToolsDrawer({ project, chat, roles, loginTerminalId, workflow, workflowRequest }: {
+  project?: Project; chat?: Chat; roles: Role[]; loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number
 }) {
   const storageKey = 'ai-team.ui-v2.tools'
   const initial = (() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean } }
+    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') as { mode?: Mode; expanded?: boolean; wide?: boolean } }
     catch { return {} }
   })()
   const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial?.mode) ? initial.mode! : 'terminal')
   const [expanded, setExpanded] = useState(() => !!loginTerminalId || initial?.expanded === true)
-  const mode = expanded ? last : undefined
+  const [wide, setWide] = useState(() => initial?.wide === true)
+  const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
+  const mode = expanded ? lastAvailable : undefined
+  const isWide = !!mode && wide
+  const handledWorkflowRequest = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (workflowRequest !== undefined && workflowRequest !== handledWorkflowRequest.current) {
+      handledWorkflowRequest.current = workflowRequest
+      setLast('workflow')
+      setExpanded(true)
+    }
+  }, [workflowRequest])
   function setMode(next?: Mode) {
     setExpanded(!!next)
     if (next) setLast(next)
   }
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded })) } catch {}
-  }, [last, expanded])
+    try { localStorage.setItem(storageKey, JSON.stringify({ mode: last, expanded, wide })) } catch {}
+  }, [last, expanded, wide])
   const [directory, setDirectory] = useState(0)
   const [width, setWidth] = useState(380)
   const drag = useRef<{ x: number; width: number } | null>(null)
   const selection = Math.min(directory, Math.max(0, (project?.directories?.length || 0) - 1))
   const resize = (target: number) => setWidth(Math.min(640, Math.max(300, target)))
 
-  return <div className="tools-wrapper">
-    {mode && project && <aside className="tools-drawer" aria-label="项目工具" style={{ width }}>
-      <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"
+  return <div className="tools-wrapper" data-wide={isWide && !!project} onKeyDown={(event) => {
+    if (event.key === 'Escape' && isWide && !event.defaultPrevented) setWide(false)
+  }}>
+    {mode && project && <aside className="tools-drawer" aria-label="项目工具" style={isWide ? undefined : { width }}>
+      {!isWide && <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"
         aria-valuemin={300} aria-valuemax={640} aria-valuenow={width} tabIndex={0}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -243,9 +257,13 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, openWorkflo
         }}
         onPointerDown={(event) => { drag.current = { x: event.clientX, width }; event.currentTarget.setPointerCapture(event.pointerId) }}
         onPointerMove={(event) => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX) }}
-        onLostPointerCapture={() => { drag.current = null }} />
-      <header><h2>{modes.find((item) => item.id === mode)?.label}</h2></header>
-      {mode !== 'activity' && <select aria-label="工具项目目录" value={selection}
+        onLostPointerCapture={() => { drag.current = null }} />}
+      <header>
+        <h2>{modes.find((item) => item.id === mode)?.label}</h2>
+        <Button className="tools-wide-toggle" type="button" variant="outline" size="sm" aria-pressed={isWide}
+          onClick={() => setWide(current => !current)}>{isWide ? '还原' : '展开'}</Button>
+      </header>
+      {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
         disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
         {project.directories?.map((item, index) => <option key={index} value={index}>{item.path}</option>)}
@@ -253,14 +271,13 @@ export function ToolsDrawer({ project, chat, roles, loginTerminalId, openWorkflo
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id} chat={chat} roles={roles} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
+      {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}
     </aside>}
     <nav className="tools-buttons" aria-label="项目工具快捷入口">
       <Button size="icon-sm" variant="ghost" disabled={!project} aria-expanded={expanded} aria-label={expanded ? '收起工具面板' : '展开工具面板'}
-        title={expanded ? '收起工具面板' : '展开工具面板'} onClick={() => setMode(expanded ? undefined : last)}>{expanded ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
-      {modes.map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
+        title={expanded ? '收起工具面板' : '展开工具面板'} onClick={() => setMode(expanded ? undefined : lastAvailable)}>{expanded ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
+      {modes.filter(({ id }) => id !== 'workflow' || workflow).map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
         aria-label={label} title={label} aria-pressed={mode === id} onClick={() => setMode(mode === id ? undefined : id)}><Icon /></Button>)}
-      {openWorkflow && <Button size="icon-sm" variant="ghost" aria-label="工作流" title="工作流" aria-haspopup="dialog"
-        onClick={openWorkflow}><Workflow aria-hidden="true" /></Button>}
     </nav>
   </div>
 }

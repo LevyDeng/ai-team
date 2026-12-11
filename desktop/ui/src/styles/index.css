@@ -445,6 +445,18 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .role-persona summary small { color: var(--text-muted); font-weight: 400; }
 .role-persona-content { display: grid; gap: 12px; margin-top: 12px; }
 .role-persona:not([open]) > .role-persona-content { display: none; }
+.management-section .model-picker-input, .management-section .model-picker-meta { display: flex; align-items: center; gap: 6px; }
+.management-section .model-picker-input input { min-width: 0; }
+.management-section .model-picker-toggle, .management-section .model-picker-refresh { padding: 4px 8px; white-space: nowrap; border: 1px solid var(--border-default); border-radius: 6px; }
+.management-section .model-picker-meta { justify-content: space-between; margin-top: 4px; }
+.management-section .model-picker-status, .management-section .model-picker .hint { color: var(--text-muted); }
+.management-section .model-picker-menu { max-height: 185px; overflow: auto; border: 1px solid var(--border-subtle); border-radius: 6px; }
+.management-section .model-picker-option { display: grid; width: 100%; text-align: start; padding: 4px 8px; overflow-wrap: anywhere; }
+.management-section .model-picker-option[aria-selected=true], .management-section .model-picker-option:hover { background: var(--accent-soft); }
+.role-executable { display: flex; gap: 6px; }
+.role-executable input { min-width: 0; }
+.role-duty-footer { display: flex; align-items: center; gap: 8px; }
+.role-duty-footer > small { margin-inline-start: auto; white-space: nowrap; }
 .role-example { display: flex; gap: 8px; background: var(--bg-elevated); border-radius: 8px; padding: 8px; }
 .role-example p { white-space: pre-wrap; }
 .management-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }

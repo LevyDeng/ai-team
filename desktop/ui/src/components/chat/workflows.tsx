@@ -23,8 +23,8 @@ function requestId() {
   return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-')
 }
 
-export function WorkflowPanel({ chat, roles, chats, proposalMessage, close }: {
-  chat: Chat; roles: Role[]; chats: Chat[]; proposalMessage?: Message; close: () => void
+export function WorkflowPanel({ chat, roles, chats, proposalMessage }: {
+  chat: Chat; roles: Role[]; chats: Chat[]; proposalMessage?: Message
 }) {
   const proposal = proposalMessage?.workflowProposal
   const definitions = chat.workflowDefinitions || []
@@ -39,7 +39,6 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, close }: {
   const working = runs.some(active)
 
   return <div className="workflow-panel">
-    <header><h2>工作流</h2><Button variant="ghost" size="sm" onClick={close}>关闭</Button></header>
     {!chat.workflow && <div className="workflow-tabs" role="group" aria-label="工作流视图">
       <Button variant={tab === 'saved' ? 'secondary' : 'ghost'} aria-pressed={tab === 'saved'} onClick={() => setTab('saved')}>流程配置</Button>
       <Button variant={tab === 'goal' ? 'secondary' : 'ghost'} aria-pressed={tab === 'goal'} onClick={() => setTab('goal')}>目标模式（实验）</Button>

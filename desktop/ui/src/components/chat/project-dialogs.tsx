@@ -3,10 +3,10 @@ import { actionError, desk, type Chat, type ImportProject, type Project, type Ro
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
-export function NewChat({ project, roles, onCreated, close, chat }: {
-  project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void; chat?: Chat
+export function NewChat({ project, roles, onCreated, close, chat, initialRoleId }: {
+  project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void; chat?: Chat; initialRoleId?: string
 }) {
-  const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? [])
+  const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? (initialRoleId ? [initialRoleId] : []))
   const [defaults, setDefaults] = useState<string[]>(chat?.defaultReplyRoleIds ?? [])
   const [name, setName] = useState(chat?.name ?? '')
   const [pending, setPending] = useState(false)
@@ -29,7 +29,7 @@ export function NewChat({ project, roles, onCreated, close, chat }: {
       <Checkbox checked={selected.includes(role.id)} onCheckedChange={(checked) => setSelected((before) =>
         checked ? [...before, role.id] : before.filter((id) => id !== role.id))} />{role.name}
     </label>)}
-      {!roles.some((role) => role.enabled !== false) && <p>请先在旧版工作台添加或启用角色。</p>}
+      {!roles.some((role) => role.enabled !== false) && <p>请先添加或启用角色。</p>}
     </fieldset>
     {selected.length > 1 && <fieldset className="default-replies">
       <legend>默认发言角色</legend>

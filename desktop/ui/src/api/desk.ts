@@ -109,6 +109,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[] }): Promise<void>
   'chat-runs'(id: string): Promise<Message[]>
   'account-usage'(roleId: string): Promise<WorkspaceSnapshot>
+  'role-usage-stats'(query: { range: string; roleId: string; from: string; to: string }): Promise<unknown>
   'usage-guide'(roleId: string): Promise<QuotaSession | void>
   'workbench-restart'(): Promise<void>
   'workbench-quit'(): Promise<void>

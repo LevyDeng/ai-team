@@ -124,7 +124,7 @@
     rate.title = '命中 '+number.format(usage.cachedInputTokens)+' / 有缓存记录的输入 '+number.format(usage.cacheInputTokens)+' token';
     return rate;
   }
-  function createStats(panel, api) {
+  function createStats(panel, api, { showBreakdown = false } = {}) {
     panel.innerHTML = `
       <div class="usage-center-controls">
         <label>时间范围<select class="role-usage-range">
@@ -180,6 +180,7 @@
         ? '共 '+number.format(totalTokens(data.total))+' token · '+data.total.recorded+' / '+data.total.replies+' 条有用量记录'
           +(data.total.partial?' · '+data.total.partial+' 条仅有部分用量':'')
         : '这段时间的回复或任务暂无用量记录。';
+      if (showBreakdown && data.total.recorded) summary.append(' · 输入 '+number.format(data.total.inputTokens)+' · 输出 '+number.format(data.total.outputTokens));
       if (data.total.cacheInputTokens) summary.append(' · 缓存命中 ',cacheRate(data.total));
       const byRole=view==='role', periods=[...data.periods].reverse();
       const {wrapper,body}=usageTable(byRole?'角色用量 · token':'每日用量 · token',byRole?'角色 / 日期':'日期 / 角色');
@@ -295,5 +296,5 @@
       destroy(){stats.cancel();quota.destroy();},
     };
   }
-  window.deskUsage={create,summary};
+  window.deskUsage={create,createStats,summary};
 })();

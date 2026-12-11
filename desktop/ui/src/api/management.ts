@@ -6,6 +6,7 @@ export interface RoleSettings extends Role {
   provider?: string; locationId?: string; permission?: string; proxyMode?: string
   executable?: string; baseUrl?: string; hasKey?: boolean; hasSlackKey?: boolean; avatarId?: string; avatar?: number
   codexLoginSource?: string; codexDesktopTools?: boolean; allowLocationTools?: boolean
+  nativeCompactTokens?: number; promptCacheTtl?: string; codexSpeed?: string
   slackChannel?: string; acpArgs?: string[]; acpEnv?: Record<string, string>
 }
 export interface LoginResult {
@@ -47,8 +48,30 @@ export interface PhoneState {
   devices: { id: string; name: string; online: boolean; expiresAt: number }[]
 }
 
+export interface ModelOffering {
+  id: string; label?: string; efforts?: string[]; defaultEffort?: string; isDefault?: boolean; resolvedModel?: string
+  parameters?: { id: string; category?: string; values: string[]; defaultValue?: string }[]
+}
+export interface RoleCatalogDraft {
+  id?: string; engine: string; provider: string; locationId: string; executable: string
+  apiKey: string; clearApiKey: boolean; baseUrl: string; proxyMode: string; codexLoginSource: string
+  acpArgs?: string[]; acpEnv?: Record<string, string>
+}
+
 export interface ManagementDesk {
-  'role-save'(value: Omit<RoleSettings, 'id'> & { id?: string; apiKey?: string; slackToken?: string }): Promise<RoleSettings>
+  models(input: RoleCatalogDraft, options: { force?: boolean; model?: string }): Promise<{
+    models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string
+  }>
+  'agent-info'(role: Pick<RoleCatalogDraft, 'engine' | 'locationId' | 'executable' | 'acpArgs' | 'acpEnv'>): Promise<{
+    available?: boolean; executable?: string; version?: string; installed?: boolean; managed?: boolean
+  }>
+  'agent-guide'(engine: string, preset?: string): Promise<void>
+  'agent-install'(engine: string): Promise<{ executable?: string; version?: string }>
+  'model-fingerprint'(roleId: string): Promise<{
+    verdict: string; closest?: string; family?: string; referenceAvailable?: boolean; requestedModel: string
+    valid: number; total: number; bankSize: number; failure?: string
+  }>
+  'role-save'(value: Omit<RoleSettings, 'id'> & { id?: string; apiKey?: string; slackToken?: string; clearApiKey?: boolean }): Promise<RoleSettings>
   'role-enabled'(id: string, enabled: boolean): Promise<RoleSettings>
   'role-clone'(id: string): Promise<RoleSettings>
   'role-delete'(id: string): Promise<void>
