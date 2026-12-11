@@ -112,12 +112,7 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin }: 
           </div>}
           <div className="management-fields">
             <label>昵称<input name="name" required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <label>列表简介<input name="description" defaultValue={role?.description} maxLength={200} /></label>
           </div>
-          <label>默认职责<textarea name="defaultDuty" rows={2} defaultValue={role?.defaultDuty} /></label>
-          <label>角色设定<textarea name="persona" rows={4} defaultValue={role?.persona} /></label>
-          <label>发言风格示例<textarea rows={3} value={examples} onChange={(event) => setExamples(event.target.value)} /></label>
-          <div className="role-example"><Avatar role={preview} /><div><strong>{preview.name}</strong><p>{examples || '填写发言风格示例后可在这里预览。'}</p></div></div>
         </Section>
         <Section title="连接与权限">
           <div className="management-fields">
@@ -175,6 +170,16 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin }: 
             {engine === 'slack-chat' ? '保存并验证 Slack 授权' : '保存并登录原生账号'}
           </Button>}
         </Section>
+        <details className="management-section role-persona">
+          <summary>人设与发言风格 <small>可选设置</small></summary>
+          <div className="role-persona-content">
+            <label>默认职责<textarea name="defaultDuty" rows={2} defaultValue={role?.defaultDuty} /></label>
+            <label>角色设定<textarea name="persona" rows={4} defaultValue={role?.persona} /></label>
+            <label>发言风格示例<textarea name="examples" rows={3} value={examples} onChange={(event) => setExamples(event.target.value)} /></label>
+            <label>列表简介<input name="description" defaultValue={role?.description} maxLength={200} /></label>
+            <div className="role-example"><Avatar role={preview} /><div><strong>{preview.name}</strong><p>{examples || '填写发言风格示例后可在这里预览。'}</p></div></div>
+          </div>
+        </details>
         {role && <div className="management-actions">
           <Button type="button" variant="secondary" onClick={() => void action.run(async () => {
             const next = await desk!['role-enabled'](role.id, role.enabled === false)

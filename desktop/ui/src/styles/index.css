@@ -440,6 +440,11 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .management-error { color: var(--danger); }
 .portrait-options { display: flex; gap: 6px; }
 .portrait-options button[aria-pressed=true] { border-color: var(--focus-ring); background: var(--accent-soft); }
+.management-section.role-persona { display: block; }
+.role-persona summary { cursor: pointer; font-weight: 650; }
+.role-persona summary small { color: var(--text-muted); font-weight: 400; }
+.role-persona-content { display: grid; gap: 12px; margin-top: 12px; }
+.role-persona:not([open]) > .role-persona-content { display: none; }
 .role-example { display: flex; gap: 8px; background: var(--bg-elevated); border-radius: 8px; padding: 8px; }
 .role-example p { white-space: pre-wrap; }
 .management-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }

@@ -83,6 +83,45 @@ async function verifyProjectSettings(page, mobile) {
   }
 }
 
+async function verifyRolePersona(page, save) {
+  const picker = 'document.querySelector(".rail button[title=角色]")';
+  const section = 'document.querySelector("#role-form .role-persona")';
+  await page(picker + '.click()');
+  await untilPage(page, section + '?.open === false');
+  assert(await page('Boolean(' + section + '.previousElementSibling?.textContent.includes("连接与权限"))'));
+  for (const field of ['defaultDuty', 'persona', 'examples', 'description']) {
+    assert(await page(section + '.querySelector("[name=' + field + ']")?.getClientRects().length === 0'));
+  }
+  await page(section + '.querySelector("summary").click()');
+  await untilPage(page, section + '?.open === true');
+  assert(await page(section + '.querySelector("[name=defaultDuty]").getClientRects().length > 0'));
+  if (save) {
+    const roleId = await page('window.desk.snapshot().then(snapshot => snapshot.roles[0].id)');
+    const original = await page(section + '.querySelector("[name=defaultDuty]").value');
+    const fixture = 'Role duty smoke fixture';
+    const setDuty = value => page(section + '.querySelector("[name=defaultDuty]").value = ' + JSON.stringify(value));
+    const saved = value => untilPage(page, 'window.desk.snapshot().then(snapshot => (snapshot.roles.find(role => role.id === ' +
+      JSON.stringify(roleId) + ')?.defaultDuty || "") === ' + JSON.stringify(value) + ')');
+    await setDuty(fixture);
+    await page(section + '.querySelector("summary").click()');
+    await page('document.querySelector("#role-form").requestSubmit()');
+    await saved(fixture);
+    await untilPage(page, 'document.querySelector("#role-form header button[type=submit]")?.disabled === false');
+    assert(await page(section + '.open === false'));
+    await setDuty(original);
+    await page('document.querySelector("#role-form").requestSubmit()');
+    await saved(original);
+  } else {
+    await page(section + '.querySelector("summary").click()');
+    await untilPage(page, section + '?.open === false');
+  }
+  await page('document.querySelector(".rail button[title=项目]").click()');
+  await untilPage(page, '!document.querySelector(".project-workspace").hidden');
+  if (await page('document.querySelector(".mobile-chat-toggle")?.getClientRects().length > 0')) {
+    await page('document.querySelector(".mobile-chat-toggle[aria-expanded=true]")?.click()');
+  }
+}
+
 async function verifyPhone(bridge) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -102,6 +141,7 @@ async function verifyPhone(bridge) {
     await verifyTools(page);
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
+    await verifyRolePersona(page, false);
     await page('document.querySelector(".app-menu-trigger").click()');
     await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
     await page('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
@@ -149,6 +189,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyTools(evaluate);
     await verifyWorkflowEntry(evaluate);
     await verifyProjectSettings(evaluate, false);
+    await verifyRolePersona(evaluate, true);
     await verifyPhone(phoneBridge);
     const { dialog } = require('electron');
     const showMessageBox = dialog.showMessageBox;
