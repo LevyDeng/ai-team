@@ -213,9 +213,10 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .message-user { justify-content: flex-end; }
 .message-user .message-body { max-width: 78%; }
 .plain-message { white-space: pre-wrap; }
-.message-user .plain-message { background: var(--accent-soft); border-radius: var(--radius-lg); padding: 8px 12px; }
+.message-user .plain-message { width: fit-content; max-width: 100%; margin-inline-start: auto; background: var(--accent-soft); border-radius: var(--radius-lg); padding: 8px 12px; }
 .message-body footer { display: flex; align-items: center; gap: 6px; height: 28px; font-size: 11.5px; color: var(--text-muted); }
-.message-user footer { justify-content: flex-end; }
+.message-user > .message-body > footer { justify-content: flex-end; flex-wrap: wrap; height: auto; min-height: 28px; }
+.message-user > .message-body > footer > time { order: 1; flex: none; }
 .message-diagnostics { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: start; margin-top: 4px; }
 .message-cache-usage, .native-session-label, .workflow-cache-usage { color: var(--text-secondary); font-size: 12px; }
 .message-cache-usage summary { cursor: pointer; }
@@ -498,8 +499,6 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .composer .composer-group .round-limit { gap: 2px; }
 .composer .composer-group .round-limit input[type=number] { width: 30px; padding-inline: 2px; text-align: center; appearance: textfield; }
 .round-limit input::-webkit-inner-spin-button, .round-limit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.message-user footer { position: relative; }
-.message-user footer button { position: absolute; inset-inline-end: calc(100% + 4px); }
 .activity-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .activity-heading ul { min-width: 0; padding-block: 4px; }
 .activity-content pre { background: var(--bg-rail); border-radius: 6px; padding: 6px 8px; }

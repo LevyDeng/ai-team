@@ -412,6 +412,22 @@ async function verifyMessageCache(page) {
   assert.equal(await page(selector + '.querySelector(".message-reasoning").open'), false);
 }
 
+async function verifyUserMessageActions(page, selector) {
+  const footer = 'document.querySelector(' + JSON.stringify(selector) + ')?.querySelector("footer")';
+  await untilPage(page, footer + '?.querySelectorAll("button").length === 2');
+  const labels = await page('Array.from(' + footer + '.querySelectorAll("button"), button => button.textContent.trim())');
+  assert.deepEqual(labels, ['恢复输入', '复制全文']);
+  await page(footer + '.querySelector("button").focus({preventScroll:true})');
+  await untilPage(page, '[...' + footer + '.querySelectorAll("button")].every(button => getComputedStyle(button).opacity === "1")');
+  const { bounds, right, left } = await page('(() => { const f = ' + footer + '; const scroll = f.closest(".chat-scroll").getBoundingClientRect(); ' +
+    'return {left:scroll.left,right:scroll.right,bounds:[...f.querySelectorAll("button,time")].map(item => item.getBoundingClientRect().toJSON())}; })()');
+  for (const item of bounds) assert(item.left >= left && item.right <= right + 1, 'Message action should fit inside chat');
+  for (let i = 0; i < bounds.length; i++) for (let j = i + 1; j < bounds.length; j++) {
+    const a = bounds[i], b = bounds[j];
+    assert(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, 'Message actions and timestamp must not overlap');
+  }
+}
+
 async function verifyRemainingParity(page, store, chat, target) {
   await untilPage(page, 'document.querySelector(".moderator-message > summary")?.textContent.includes("已压缩 4 条")');
   await page('document.querySelector(".moderator-message > summary").click()');
@@ -459,7 +475,9 @@ async function verifyRemainingParity(page, store, chat, target) {
   const draftInput = '.composer textarea';
   await fieldValue(page, draftInput, '');
   await untilPage(page, 'document.querySelector(".composer textarea")?.value === ""');
-  const restoreRow = 'document.querySelector(' + JSON.stringify('[data-message-id="' + restore.id + '"]') + ')';
+  const restoreSelector = '[data-message-id="' + restore.id + '"]';
+  await verifyUserMessageActions(page, restoreSelector);
+  const restoreRow = 'document.querySelector(' + JSON.stringify(restoreSelector) + ')';
   await page('[...' + restoreRow + '.querySelectorAll("button")].find(button => button.textContent === "恢复输入").click()');
   await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Restore original fixture"');
   await fieldValue(page, draftInput, 'Shared draft fixture');
@@ -523,6 +541,7 @@ async function verifyPhonePresentation(phone, page) {
   await untilPage(page, 'innerWidth === 320');
   assert(await page(main + '.scrollWidth <= 320'));
   assert(await page('document.querySelector(".composer-send").getBoundingClientRect().right <= 320'));
+  await verifyUserMessageActions(page, '.reading-column .message-user:has(footer > button + button)');
   const keyboardMock = '(() => { document.querySelector(".composer textarea").focus(); ' +
     'Object.defineProperty(window.visualViewport, "height", { configurable: true, value: 430 }); ' +
     'window.visualViewport.dispatchEvent(new Event("resize")); })()';
