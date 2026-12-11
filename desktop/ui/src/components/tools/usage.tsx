@@ -32,6 +32,7 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
   if (quota) return <Suspense fallback={<p role="status">正在加载额度面板…</p>}><QuotaReportView value={quota} back={() => setQuota(undefined)} /></Suspense>
   return <>
     <h2>帐号用量</h2>
+    <p className="tool-empty">绿色是剩余可用额度，灰色是已用额度。</p>
     <input className="usage-search" type="search" placeholder="按角色筛选" aria-label="筛选用量角色"
       value={query} onChange={(event) => setQuery(event.target.value)} />
     {!results.length && <p className="tool-empty">没有匹配的用量记录。</p>}
@@ -45,11 +46,12 @@ export function UsageDialog({ snapshot, close }: { snapshot: WorkspaceSnapshot; 
         {entry.reason === 'usage_unavailable' && entry.nativeConsole && <p>本次未返回额度，可用原生面板查看。</p>}
         {entry.windows.map((window, index) => {
           const expired = window.resetsAt && window.resetsAt * 1000 <= Date.now()
+          const remainingPercent = window.usedPercent === null ? null : 100 - window.usedPercent
           return <div key={index} className="usage-window">
-            <span>{window.label}</span><span>{expired ? '待更新' : window.usedPercent === null
+            <span>{window.label}</span><span>{expired ? '待更新' : remainingPercent === null
               ? window.remainingCount === undefined ? '未知' : '剩余 ' + window.remainingCount.toLocaleString('zh-CN')
-              : '剩余 ' + (100 - window.usedPercent).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'}</span>
-            {window.usedPercent !== null && <progress max={100} value={window.usedPercent} aria-label={window.label + ' 已用额度'} />}
+              : '剩余 ' + remainingPercent.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%'}</span>
+            {!expired && remainingPercent !== null && <progress max={100} value={remainingPercent} aria-label={window.label + ' 剩余可用额度'} />}
             {window.resetsAt ? <small>{new Date(window.resetsAt * 1000).toLocaleString('zh-CN')} 重置</small> : null}
           </div>
         })}

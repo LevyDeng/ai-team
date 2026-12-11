@@ -206,7 +206,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     store.saveRole({ name:'AGY fixture', engine:'antigravity', provider:'native', locationId:'local' });
     accountUsage.agyUsage = async()=>require('./antigravity-usage.cjs').parseUsage(JSON.stringify({
       status:'SUCCESS', command:{data:{groups:[{name:'Quota Fixture', buckets:[
-        {name:'Weekly Limit Remaining',window:'weekly'}, {name:'Five Hour Limit Remaining',window:'5h',remaining_fraction:0}
+        {name:'Unknown',window:'weekly'}, {name:'Exhausted',window:'5h',remaining_fraction:0},
+        {name:'Low quota',remaining_fraction:0.05}, {name:'Full quota',remaining_fraction:1},
+        {name:'Expired',remaining_fraction:0.5,reset_time:new Date(Date.now()-1000).toISOString()}
       ]}]}}
     }));
     emit();
@@ -218,7 +220,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await evaluate('[...document.querySelectorAll(".usage-result")].find(b=>b.textContent.includes("AGY fixture")).querySelector("button").click()');
     await until('document.querySelector(".usage-results").textContent.includes("剩余 0%")');
     assert(await evaluate('document.querySelector(".usage-results").textContent.includes("未知")'));
-    assert.equal(await evaluate('document.querySelectorAll(".usage-result progress").length'),1);
+    assert.deepEqual(await evaluate('[...document.querySelectorAll(".usage-result progress")].map(bar => bar.value).sort((a,b) => a-b)'),[0, 5, 100]);
+    assert(await evaluate('[...document.querySelectorAll(".usage-result progress")].every(bar => bar.getAttribute("aria-label")?.includes("剩余可用额度"))'));
+    assert(await evaluate('document.querySelector(".usage-results").textContent.includes("待更新")'));
     assert(await evaluate('[...document.querySelectorAll(".usage-result button")].some(b=>b.textContent.includes("原生面板"))'));
   }
   store.close();

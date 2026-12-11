@@ -14,7 +14,7 @@
   }
   function createQuota(container,{refresh,guide,error,api,roleIds=[],focusRole}){
     let snapshot,busy=false,disposed=false,request=0,opening=false,nativeView;const currentRoles=new Set(roleIds);
-    container.innerHTML='<div class="usage-center-controls"><label>显示<select class="usage-filter"><option value="all">全部启用的角色</option><option value="current">当前对话的启用角色</option></select></label><input class="usage-search" placeholder="搜索角色或 Agent" aria-label="搜索额度条目"><button type="button" class="usage-refresh-all">刷新显示项</button></div><p class="hint">按登录配置汇总，同一账号的额度共享。浅色为已用，深色为剩余。</p><div class="usage-cards"></div>';
+    container.innerHTML='<div class="usage-center-controls"><label>显示<select class="usage-filter"><option value="all">全部启用的角色</option><option value="current">当前对话的启用角色</option></select></label><input class="usage-search" placeholder="搜索角色或 Agent" aria-label="搜索额度条目"><button type="button" class="usage-refresh-all">刷新显示项</button></div><p class="hint">按登录配置汇总，同一账号的额度共享。绿色是剩余可用额度，灰色是已用额度。</p><div class="usage-cards"></div>';
     const filter=container.querySelector('.usage-filter'),search=container.querySelector('.usage-search'),list=container.querySelector('.usage-cards'),button=container.querySelector('.usage-refresh-all');
     const overview=document.createElement('div');overview.className='usage-overview';overview.append(...container.childNodes);container.append(overview);
     const nativeHost=document.createElement('section');nativeHost.className='native-quota-host';nativeHost.hidden=true;container.append(nativeHost);
@@ -44,11 +44,12 @@
           const expired=w.resetsAt&&w.resetsAt*1000<=Date.now(),row=node('div','','account-usage-window'),heading=node('div','','account-usage-heading');
           const duration=w.windowMinutes===300?'5 小时':w.windowMinutes===10080?'7 天':w.windowMinutes?w.windowMinutes+' 分钟':'';
           const label=(w.label==='5h'||w.label==='7d')?duration:w.label.replace(' · Primary',' · 主要窗口').replace(' · Secondary',' · 次要窗口')+(duration?'（'+duration+'）':'');
-          const remaining=w.usedPercent===null?(w.remainingCount===undefined?'未知':'剩余 '+w.remainingCount.toLocaleString('zh-CN')):'剩余 '+(100-w.usedPercent).toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
+          const remainingPercent=w.usedPercent===null?null:100-w.usedPercent;
+          const remaining=remainingPercent===null?(w.remainingCount===undefined?'未知':'剩余 '+w.remainingCount.toLocaleString('zh-CN')):'剩余 '+remainingPercent.toLocaleString('zh-CN',{maximumFractionDigits:1})+'%';
           heading.append(node('span',label),node('strong',expired?'待更新':remaining));
           row.append(heading);
-          if(w.usedPercent!==null){
-            const progress=document.createElement('progress');progress.max=100;progress.value=w.usedPercent;progress.setAttribute('aria-label',label+' 已用 '+w.usedPercent+'%');progress.title='已用 '+w.usedPercent+'%；深色为剩余';
+          if(!expired&&remainingPercent!==null){
+            const progress=document.createElement('progress');progress.max=100;progress.value=remainingPercent;progress.setAttribute('aria-label',label+' 剩余可用额度');progress.title=remaining;
             row.append(progress);
           }
           row.append(node('small',expired?'已到重置时间，请刷新':w.resetsAt?time(w.resetsAt*1000)+' 重置':'未提供重置时间'));card.append(row);

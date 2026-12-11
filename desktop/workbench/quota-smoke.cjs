@@ -87,7 +87,7 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.equal(await js("document.querySelector('.usage-filter').value"), 'all');
   assert.equal(await js("document.querySelector('.usage-search').value"), '');
   const claudeCard = "[...document.querySelectorAll('.usage-card')].find(card => card.textContent.includes('Managed Claude Fixture'))";
-  assert.equal(await js(`(${claudeCard}).querySelector('progress').value`), 3);
+  assert.equal(await js(`(${claudeCard}).querySelector('progress').value`), 97);
   assert.equal(await js(`(${claudeCard}).querySelector('.usage-status').textContent`), '\u4e0a\u6b21\u540c\u6b65\u7684\u6570\u636e');
   assert.match(await js(`(${claudeCard}).lastElementChild.textContent`), /^\u4e0a\u6b21\u540c\u6b65 · .+ · \u672c\u673a\u65f6\u95f4$/);
   assert.match(await js(`(${claudeCard}).querySelector('.account-usage-window small').textContent`), /\u91cd\u7f6e$/);
@@ -114,6 +114,7 @@ async function run({window,store,app,directory,services,js,errors}){
   await until(()=>js('document.querySelector("#usage-center").textContent.includes("剩余 0%")'));
   assert(await js('document.querySelector("#usage-center").textContent.includes("未知")'));
   assert.equal(await js('document.querySelectorAll(".account-usage-window progress").length'),1);
+  assert.equal(await js('document.querySelector(".account-usage-window progress").value'),0);
   assert.equal(processes.length,0);
   await js('document.querySelector("[data-native-quota]").click()');
   await until(()=>js('Boolean(document.querySelector(".native-quota-terminal .xterm-rows")?.textContent.includes("Remaining 75%"))'));
