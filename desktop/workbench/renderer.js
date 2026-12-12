@@ -2452,6 +2452,11 @@ function editRole(r) {
     }).catch(()=>{});
   } });
   $('r-model').addEventListener('change',()=>syncEditorEfforts($('r-effort').value,true));
+  if (r) {
+    const hint = $('role-model-picker').nextElementSibling;
+    hint.textContent = '普通保存会保留各对话单独指定的模型。';
+    hint.insertAdjacentHTML('afterend', '<button type="submit" value="sync-model">保存并同步模型到所有项目</button>');
+  }
   const syncRoleCacheTtl = () => updateCacheTtlField('r-cache-ttl',{...catalogDraft(),model:roleModelPicker.value()});
   for (const id of ['r-engine','r-provider','r-model']) $(id).addEventListener('change',syncRoleCacheTtl);
   $('r-url').addEventListener('input',syncRoleCacheTtl);
@@ -2529,13 +2534,13 @@ function editRole(r) {
     const portrait = {...value, ...chosen};
     $('avatar-picker').querySelector('.avatar').outerHTML = avatar(portrait, 'large'); $('preview-avatar').innerHTML = avatar(portrait);
   }));
-  const save = async () => {
+  const save = async (syncModel = false) => {
     const effort = useSlack() || isCursor() ? '' : $('r-effort').value;
     assertEffort(editorOffering(),effort);
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
     const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
       ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}),
-      ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:readNativeCompactionField('r-native-compact')}) });
+      ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:readNativeCompactionField('r-native-compact')}) }, { syncModel });
     $('r-slack-token').value='';
     savedRoleId = next.id;
     roleId = next.id;
@@ -2576,7 +2581,18 @@ function editRole(r) {
     finally { fingerprintButton.disabled = false; }
   };
   $('role-connection').open=true;
-  $('role-form').onsubmit = e => { e.preventDefault(); action(async () => { const next = await save();toast('角色已保存，下次发言生效'); editRole({...role(next.id),...next}); }); };
+  $('role-form').onsubmit = e => {
+    e.preventDefault();
+    const syncModel = e.submitter?.value === 'sync-model';
+    if (syncModel && !confirm(window.deskChatSettings.modelSyncPrompt(state.chats, {
+      id: r.id, name: $('r-name').value, model: picker.value(), engine: $('r-engine').value
+    }))) return;
+    action(async () => {
+      const next = await save(syncModel);
+      toast(syncModel ? '角色已保存，模型已同步到所有项目。' : '角色已保存，下次发言生效');
+      editRole({...role(next.id),...next});
+    });
+  };
   $('exe-pick').onclick = () => action(async () => { const files = await api.pick('file'); if (files[0]) { $('r-executable').value = files[0]; $('r-executable').dispatchEvent(new Event('change')); } });
   $('role-login').onclick = () => action(async () => {
     if ($('r-engine').value === geminiWebEngine) return api['gemini-web-open']();

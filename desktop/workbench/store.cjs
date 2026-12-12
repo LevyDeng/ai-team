@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { settings: proxySettings } = require('./proxy.cjs');
 const conversations = require('./conversations.cjs');
-const {resolveCacheTtl,supportsCodexSpeed,validNativeCompaction,nativeCompactionTokens} = require('./chat-settings.js');
+const {resolveCacheTtl,supportsCodexSpeed,validNativeCompaction,nativeCompactionTokens,modelOverrides} = require('./chat-settings.js');
 const {workflowTotals} = require('./prompt-cache.cjs');
 const {isVendor,supportsRemote,customSettings}=require('./vendor-agents.cjs');
 const {engine:geminiWebEngine}=require('./gemini-web.cjs');
@@ -37,6 +37,20 @@ function normalizeMcpTunnel(value, os, previous) {
   };
 }
 function text(value, limit = 200) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
+function modelSyncTargets(chats, role) {
+  const targets = modelOverrides(chats, role.id, role.model);
+  // Queued and scheduled messages capture the effective model, including for guest roles.
+  function addMessage(value) {
+    const settings = value?.roleSettings?.[role.id];
+    if (settings && settings.model !== role.model) targets.push(settings);
+  }
+  for (const chat of chats) {
+    if (chat.disbandedAt) continue;
+    for (const entry of chat.inputQueue || []) if (entry.state === 'pending') addMessage(entry.value);
+    for (const task of chat.scheduledTasks || []) if (task.kind === 'message') addMessage(task.value);
+  }
+  return targets;
+}
 function cloneRoleName(roles, name, limit) {
   for (let index = 1; ; index++) {
     const suffix = index === 1 ? '（副本）' : '（副本 ' + index + '）';
@@ -256,7 +270,7 @@ class Store {
     if (!item) throw new Error('The selected item no longer exists.');
     return item;
   }
-  saveRole(value) {
+  saveRole(value, { syncModel = false } = {}) {
     const previous = value.id ? this.get('roles', value.id) : { id: id() };
     const isGeminiWeb = value.engine === geminiWebEngine;
     const isSlackChat = value.engine === slackChatEngine;
@@ -328,8 +342,24 @@ class Store {
     if (cacheTtl) next.promptCacheTtl = cacheTtl;
     else delete next.promptCacheTtl;
     const index = this.state.roles.findIndex(r => r.id === next.id);
+    if (syncModel && (index < 0 || isGeminiWeb || isSlackChat || next.engine === 'zcode')) {
+      throw new Error('请选择已保存且支持指定模型的角色。');
+    }
+    if (syncModel && (typeof value.model !== 'string' || value.model.trim().length > 200 ||
+        /[\0\r\n]/.test(value.model) || (!next.model && next.provider !== 'native'))) {
+      throw new Error('请填写有效的模型 ID 后再同步。');
+    }
+    const targets = syncModel ? modelSyncTargets(this.state.chats, next) : [];
+    const previousModels = targets.map(settings => settings.model);
     if (index < 0) this.state.roles.push(next); else this.state.roles[index] = next;
-    this.save(); return next;
+    for (const settings of targets) settings.model = next.model;
+    try { this.save(); }
+    catch (error) {
+      if (index < 0) this.state.roles.pop(); else this.state.roles[index] = previous;
+      targets.forEach((settings, i) => { settings.model = previousModels[i]; });
+      throw error;
+    }
+    return next;
   }
   cloneRole(roleId) {
     const source = this.state.roles.find(role => role.id === roleId);

@@ -208,6 +208,28 @@ async function verifyProjectSettings(page, mobile) {
   }
 }
 
+async function verifyModelSync(page, store, model) {
+  const role = store.state.roles[0];
+  const button = 'document.querySelector("#role-form button[value=sync-model]")';
+  await untilPage(page, button + '?.getClientRects().length > 0 && !' + button + '.disabled');
+  await fieldValue(page, '#role-form #r-model', model);
+  const click = accepted => page(`(() => {
+    const original = window.confirm;
+    let warning;
+    window.confirm = text => { warning = text; return ${accepted}; };
+    try { ${button}.click(); } finally { window.confirm = original; }
+    return warning;
+  })()`);
+  const warning = await click(false);
+  assert.ok(warning.includes(model) && warning.includes(role.name));
+  assert.match(warning, /2 个对话/);
+  assert.equal(await page('window.desk.snapshot().then(snapshot => snapshot.roles[0].model)'), role.model);
+  assert.equal(await click(true), warning);
+  await untilPage(page, 'window.desk.snapshot().then(snapshot => snapshot.roles[0].model === ' + JSON.stringify(model) + ')');
+  const overrides = store.persisted().chats.map(chat => chat.roleSettings[role.id]?.model).filter(Boolean);
+  assert.deepEqual(overrides, [model, model]);
+}
+
 async function verifyRolePersona(page, save) {
   const picker = 'document.querySelector(".rail button[title=角色]")';
   const section = 'document.querySelector("#role-form .role-persona")';
@@ -382,6 +404,7 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('[...document.querySelectorAll(".chat-role-trigger")][0].click()')
   const modal = 'document.querySelector("dialog[aria-label=本对话角色设置][open]")'
   await untilPage(page, modal + '?.querySelector("h2")?.textContent.includes("本对话设置")')
+  await untilPage(page, modal + '?.querySelector("#r-model")?.value === "v2-sync-model"')
   assert(await page(modal + '.querySelector(".role-persona").open === false'))
   await fieldValue(page, '.chat-role-settings select[aria-label=压缩设置快捷值]', '150')
   await page(modal + '.querySelector("footer button[type=submit]").click()')
@@ -743,6 +766,8 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     const project = store.saveProject({ name: '跨项目检索验证', directories: [{ locationId:'local', path:path.resolve(__dirname, '../..') }],
       roleIds: [roles[0].id] });
     const searchChat = store.createChat({ projectId: project.id, name:'跨项目检索对话', roleIds:[roles[0].id] });
+    chat.roleSettings[roles[0].id].model = 'group-model';
+    searchChat.roleSettings[roles[0].id].model = 'direct-model';
     store.message(searchChat.id, { kind:'user', text:'Cross-project archived result', status:'accepted' });
     store.saveDraft(searchChat, 'Keep this draft');
     store.message(chat.id, { kind: 'user', status: 'accepted', text: 'Restore original fixture' });
@@ -774,6 +799,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   await verifyMessageCache(evaluate);
   if (stage === '3') {
     await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');
+    assert.equal(chat.roleSettings[chat.roleIds[0]].model, 'v2-sync-model');
     assert.equal(snapshot.chats.find(row => row.id === chat.id).roleSettings[chat.roleIds[0]].nativeCompactTokens, 150000);
     assert(snapshot.projects.some(project => project.name === '手动新建项目 · 验证'));
     await until('Boolean(document.querySelector("#chat-settings"))');
@@ -787,6 +813,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   }
   if (stage === '1') {
     await until('Boolean(document.querySelector("[data-page=settings]"))');
+    modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
+    await evaluate('document.querySelector("[data-page=roles]").click()');
+    await verifyModelSync(evaluate, store, 'legacy-sync-model');
     if (process.argv.includes('--mac-source-update-smoke')) {
       await until('window.desk.snapshot().then(value => value.sourceAppUpdate?.status === "available")');
       await until('document.querySelector("[data-page=settings]")?.getAttribute("aria-label")?.includes("有应用更新")');
@@ -839,6 +868,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
     await evaluate('document.querySelector(".rail button[title=角色]").click()');
+    await verifyModelSync(evaluate, store, 'v2-sync-model');
     await until('[...document.querySelectorAll(".management-list button")].some(button => button.textContent === "角色优先级")');
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "角色优先级").click()');
     await until('!!document.querySelector("#priority-new")');

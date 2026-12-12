@@ -53,11 +53,12 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
     }))}><Button variant="ghost" size="sm" onClick={() => setPriorities(true)}>角色优先级</Button>
     <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button></ManagementList>
     {priorities ? <RolePriorities snapshot={snapshot} close={() => setPriorities(false)} /> :
-      <RoleEditor key={editorVersion} role={role} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
+      <RoleEditor key={editorVersion} role={role} chats={snapshot.chats} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
   </>
 }
 
-function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, openUsage, startTrial }: {
+function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLogin, openUsage, startTrial }: {
+  chats: WorkspaceSnapshot['chats']
   role?: RoleSettings; locations: WorkspaceSnapshot['locations']; select: (id?: string) => void; saved: (id: string) => void; openLogin: (result: LoginResult) => void; openUsage?: (roleName: string) => void;
   startTrial?: (roleId: string) => Promise<void>
 }) {
@@ -166,6 +167,12 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
     const field = (key: string) => String(data.get(key) || '')
     const submitAction = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
     const login = submitAction === 'login'
+    const syncModel = submitAction === 'sync-model'
+    const selectedModel = picker.current?.value() || ''
+    if (syncModel) {
+      if (!role || !showModel) return
+      if (!confirm(roleRules.modelSyncPrompt(chats, { id: role.id, name, model: selectedModel, engine }))) return
+    }
     await action.run(async () => {
       if (login && engine === 'gemini-web') { await desk!['gemini-web-open'](); return }
       const connection = connectionDraft(form)
@@ -173,17 +180,18 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
         ...connection, name, examples,
         avatar: role?.avatar, avatarId: portrait?.id || role?.avatarId || '',
         description: field('description'), persona: field('persona'), defaultDuty: field('defaultDuty'),
-        model: picker.current?.value() || '', effort: roleRules.supportsEffort(engine) ? field('effort') : '', permission: field('permission'),
+        model: selectedModel, effort: roleRules.supportsEffort(engine) ? field('effort') : '', permission: field('permission'),
         slackChannel: field('slackChannel'), slackToken: field('slackToken'),
         promptCacheTtl: field('promptCacheTtl'), codexSpeed: field('codexSpeed'),
         ...(range && { nativeCompactTokens: compact ? Math.round(Number(compact) * 1000) : 0 }),
         codexDesktopTools: codexDesktop && codexLoginSource === 'desktop' ? data.has('codexDesktopTools') : role?.codexDesktopTools,
         allowLocationTools: !virtual && engine !== 'zcode' ? data.has('allowLocationTools') : role?.allowLocationTools,
-      })
+      }, { syncModel })
       for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
       setApiKey('')
       setClearApiKey(false)
       selectSaved(saved.id)
+      if (syncModel) { action.setNotice('角色已保存，模型已同步到所有项目。'); return }
       if (submitAction === 'trial' && startTrial) { await startTrial(saved.id); return }
       if (!login) { action.setNotice('角色已保存，下次发言时生效。'); return }
       const result = await desk!['role-login'](saved.id)
@@ -261,7 +269,12 @@ function RoleEditor({ role, locations, select, saved: selectSaved, openLogin, op
           </div>
           {!virtual && <div className="management-fields" key={engine}>
             {showModel && <div><div>角色默认模型</div><div ref={modelHost} />
-              <small className="tool-empty">对话未指定模型时使用此值。</small></div>}
+              {role ? <>
+                <small className="tool-empty">普通保存会保留各对话单独指定的模型。</small>
+                <div className="management-actions mt-2">
+                  <Button type="submit" size="sm" variant="outline" value="sync-model">保存并同步模型到所有项目</Button>
+                </div>
+              </> : <small className="tool-empty">对话未指定模型时使用此值。</small>}</div>}
             {(roleRules.supportsEffort(engine) || engine === 'cursor') && <label>推理强度
               {engine === 'cursor' ? <select ref={effortInput} name="effort" /> :
                 <select name="effort" value={effort} onChange={event => setEffort(event.target.value)}>

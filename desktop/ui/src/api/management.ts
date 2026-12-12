@@ -73,7 +73,8 @@ export interface ManagementDesk {
     verdict: string; closest?: string; family?: string; referenceAvailable?: boolean; requestedModel: string
     valid: number; total: number; bankSize: number; failure?: string
   }>
-  'role-save'(value: Omit<RoleSettings, 'id'> & { id?: string; apiKey?: string; slackToken?: string; clearApiKey?: boolean }): Promise<RoleSettings>
+  'role-save'(value: Omit<RoleSettings, 'id'> & { id?: string; apiKey?: string; slackToken?: string; clearApiKey?: boolean },
+    options?: { syncModel?: boolean }): Promise<RoleSettings>
   'role-enabled'(id: string, enabled: boolean): Promise<RoleSettings>
   'role-clone'(id: string): Promise<RoleSettings>
   'role-delete'(id: string): Promise<void>

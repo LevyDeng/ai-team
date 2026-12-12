@@ -81,6 +81,21 @@
       ...(cacheTtlValues(role).length && {promptCacheTtl:resolveCacheTtl(role,settings.promptCacheTtl) || resolveCacheTtl(role,role.promptCacheTtl)}),
     };
   }
+  function modelOverrides(chats, roleId, model) {
+    // Blank selections already follow the role. Keep that choice on subsequent saves.
+    return chats.filter(chat => !chat.disbandedAt)
+      .map(chat => chat.roleSettings?.[roleId])
+      .filter(settings => text(settings?.model) && text(settings.model) !== text(model));
+  }
+  function modelSyncPrompt(chats, { id, name, model, engine }) {
+    const count = modelOverrides(chats, id, model).length;
+    const target = text(model) ? '改用「' + text(model) + '」' : '清除指定模型，改用智能体默认模型';
+    const settings = engine === 'cursor' ? 'Cursor 模型 ID 中的推理强度等参数也会同步。' : '各对话单独设置的推理强度会保留。';
+    return '保存角色「' + text(name) + '」并在所有项目中' + target + '？\n\n' +
+      (count ? '将覆盖 ' + count + ' 个对话中单独指定的模型。' : '') +
+      '单聊、群聊、工作流、排队和定时消息都会使用新设置。' + settings + '\n\n' +
+      '正在执行的任务不会中断，已打开的交互终端需重连。';
+  }
   function modelOffering(models, model) {
     return model ? models.find(entry=>entry.id===model)||models.find(entry=>entry.resolvedModel===model) : models.find(entry=>entry.isDefault);
   }
@@ -94,7 +109,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsNativeFingerprint, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOverrides, modelSyncPrompt, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsNativeFingerprint, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

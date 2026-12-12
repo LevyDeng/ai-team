@@ -532,11 +532,11 @@ handle('agent-install', async engine => {
   return result;
 });
 const { saveProviderCredential } = require('./api/endpoint.cjs');
-handle('role-save', value => {
+handle('role-save', (value, options) => {
   if (value.avatarId && !avatars.get(value.avatarId)) throw new Error('The selected avatar no longer exists. Choose it again.');
   const slackToken = value.engine === slackChatEngine && value.slackToken ? slackUserToken(value.slackToken) : '';
   const previous = value.id ? store.get('roles', value.id) : null;
-  const role = store.saveRole(value);
+  const role = store.saveRole(value, { syncModel: options?.syncModel === true });
   if (slackToken) vault.set(slackTokenKey(role.id), slackToken);
   if (role.engine !== slackChatEngine && vault.has(slackTokenKey(role.id))) vault.remove(slackTokenKey(role.id));
   saveProviderCredential(vault, previous, role, value);

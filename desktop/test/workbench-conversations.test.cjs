@@ -30,6 +30,80 @@ test('Model and effort are frozen per chat, persist, and do not mutate role defa
   assert.throws(() => store.saveChatRole(a.id, roles[1].id, { model:'other', effort:'' }), /participant/);
 });
 
+test('Explicit model sync updates overrides across projects once without replacing other settings or history', t => {
+  const {store, project, directory, roles} = fixture(t);
+  const role = store.saveRole({...roles[0], model:'old-model', effort:'medium'});
+  const peer = store.saveRole({...roles[2], name:role.name, model:'old-model'});
+  const other = store.saveProject({name:'Other project', directories:project.directories, roleIds:[role.id]});
+  const direct = store.createChat({projectId:project.id, roleIds:[role.id]});
+  const group = store.createChat({projectId:other.id, roleIds:[role.id, peer.id], moderatorRoleId:role.id});
+  const flow = store.createChat({projectId:other.id, roleIds:[role.id]}, {workflow:{status:'paused'}});
+  const inherited = store.createChat({projectId:project.id, roleIds:[role.id]});
+  const archived = store.createChat({projectId:project.id, roleIds:[role.id, peer.id]}, {disbandedAt:1});
+  store.saveChatRole(inherited.id, role.id, {model:'', effort:''});
+  store.saveChatRole(group.id, role.id, {model:'custom', effort:'high', codexSpeed:'fast',
+    nativeCompactTokens:150000, persona:'Chat persona', roleDuty:'Reviewer'});
+  group.nativeSessions = {[role.id]:{id:'session', settings:{model:'custom'}}};
+  store.message(group.id, {kind:'assistant', roleId:role.id, status:'complete', text:'Earlier answer', model:'custom'});
+  const before = structuredClone(group);
+  const saved = store.saveRole({...role, model:'new-model'});
+  assert.equal(direct.roleSettings[role.id].model, 'old-model');
+  store.saveRole(saved, {syncModel:true});
+  before.roleSettings[role.id].model = 'new-model';
+  assert.deepEqual(group, before);
+  assert.equal(effectiveRole(flow, saved).model, 'new-model');
+  assert.equal(archived.roleSettings[role.id].model, 'old-model');
+  assert.equal(inherited.roleSettings[role.id].model, '');
+  assert.equal(effectiveRole(inherited, saved).model, 'new-model');
+  store.close();
+  const reopened = new Store(directory, directory);
+  const later = reopened.saveRole({...reopened.get('roles', role.id), model:'later-model'});
+  assert.equal(effectiveRole(reopened.get('chats', direct.id), later).model, 'new-model');
+  assert.equal(effectiveRole(reopened.get('chats', group.id), later).model, 'new-model');
+  assert.equal(effectiveRole(reopened.get('chats', inherited.id), later).model, 'later-model');
+  reopened.close();
+});
+
+test('Model sync updates pending messages and scheduled guest mentions but skips dispatch in progress', t => {
+  const {store, project, roles} = fixture(t);
+  const [role, peer] = roles;
+  const chat = store.createChat({projectId:project.id, roleIds:[peer.id]});
+  const value = () => ({roleIds:[role.id,peer.id], files:[], text:'Pending input', roleSettings:{
+    [role.id]:{model:'', effort:'high', persona:'Guest'}, [peer.id]:{model:'peer-model'},
+  }});
+  chat.inputQueue = [{id:'waiting', state:'pending', value:value()}, {id:'busy', state:'dispatching', value:value()}];
+  chat.scheduledTasks = [{id:'later', kind:'message', at:Date.now()+60000, value:value()}];
+  store.saveRole({...role, model:'next-model'});
+  assert.deepEqual(chat.inputQueue[0].value, value());
+  assert.deepEqual(chat.scheduledTasks[0].value, value());
+  store.saveRole({...role, model:'next-model'}, {syncModel:true});
+  const expected = value();
+  expected.roleSettings[role.id].model = 'next-model';
+  const persisted = store.persisted().chats.find(row => row.id === chat.id);
+  assert.deepEqual(persisted.inputQueue[0].value, expected);
+  assert.deepEqual(persisted.inputQueue[1].value, value());
+  assert.deepEqual(persisted.scheduledTasks[0].value, expected);
+  assert.equal(persisted.roleSettings[role.id], undefined);
+});
+
+test('Model sync validates the target and restores the whole workspace if persistence fails', t => {
+  const {store, project, roles} = fixture(t);
+  const role = store.saveRole({...roles[0], model:'old-model'});
+  const chat = store.createChat({projectId:project.id, roleIds:[role.id]});
+  chat.inputQueue = [{id:'waiting', state:'pending', value:{roleSettings:{[role.id]:{model:'queue-model'}}}}];
+  store.save();
+  const before = store.snapshot();
+  for (const changes of [{engine:'zcode'}, {id:undefined}, {model:'x'.repeat(201)}, {provider:'openai',model:''}]) {
+    assert.throws(() => store.saveRole({...role,...changes}, {syncModel:true}));
+  }
+  t.mock.method(store, 'save', () => { throw new Error('Disk full'); }, {times:1});
+  assert.throws(() => store.saveRole({...role,model:'replacement'}, {syncModel:true}), /Disk full/);
+  assert.deepEqual(store.snapshot(), before);
+  store.saveRole({...role,model:''}, {syncModel:true});
+  assert.equal(chat.roleSettings[role.id].model, '');
+  assert.equal(chat.inputQueue[0].value.roleSettings[role.id].model, '');
+});
+
 test('Blank chat selections inherit role defaults while explicit selections remain independent', t=>{
   const {store,project,roles,directory}=fixture(t);
   const chat=store.createChat({projectId:project.id,roleIds:[roles[0].id]});

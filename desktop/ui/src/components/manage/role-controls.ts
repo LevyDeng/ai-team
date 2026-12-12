@@ -1,12 +1,14 @@
 // @ts-expect-error The shared UMD module is untyped; RoleControls describes the consumed API.
 import chatSettings from '../../../../workbench/chat-settings.js'
 import '../../../../workbench/model-picker.js'
+import type { Chat, Role } from '@/api/desk'
 import type { Location, ModelOffering, RoleSettings } from '@/api/management'
 
 export type RoleConnection = Pick<RoleSettings, 'engine' | 'provider' | 'model' | 'baseUrl'>
 
 interface RoleControls {
   deskChatSettings: {
+    modelSyncPrompt(chats: Chat[], role: Role): string
     workflowSessionMode(workflow: Record<string, unknown> | undefined, embedded: boolean): 'chat' | 'run' | 'step'
     parseCursorModel(value?: string): { id: string; parameters: Map<string, string> }
     nativeCompactionRange(role: RoleConnection): [number, number] | null
