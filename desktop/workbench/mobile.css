@@ -251,13 +251,8 @@ body.mobile-web .rail > .nav-item {
 }
 .imp-engines label,
 .imp-merge-global label {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
   margin: 0;
   font-size: 13px;
-  cursor: pointer;
 }
 .imp-advanced {
   margin-top: 10px;

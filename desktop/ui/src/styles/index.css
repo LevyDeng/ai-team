@@ -473,13 +473,28 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .management-section p { overflow-wrap: anywhere; }
 .management-section button { justify-self: start; }
 .management-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
-.management-section label:not(.management-check) { display: grid; gap: 4px; min-width: 0; }
+.management-section label:not(.management-check, .check-detail) { display: grid; gap: 4px; min-width: 0; }
+.management-section .check-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-inline-start: 24px; }
+.management-section .check-detail input { max-width: min(100%, 96px); }
+.management-section .check-detail:has(input:disabled) { color: var(--text-muted); }
 .management-section :is(input:not([type=checkbox]), select, textarea) {
   width: 100%; min-height: 34px; border: 1px solid var(--border-default); background: var(--bg-elevated);
   padding: 5px 8px; border-radius: 8px; color: var(--text-primary);
 }
 .management-section :is(input, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.management-section input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; }
+/* Native options use their own first column. Radix switches retain their component layout. */
+label:where(.management-check, .check-row, .workflow-check, .graph-checkbox):has(> input[type=checkbox]:first-child) {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 8px;
+  width: fit-content; max-width: 100%; min-width: 0; padding-block: 4px; line-height: 1.5;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+:is(.management-check, .check-row, .workflow-check, .graph-checkbox) > input[type=checkbox]:first-child {
+  accent-color: var(--brand); width: 16px; height: 16px; margin: calc(.75em - 8px) 0 0; cursor: inherit;
+}
+label:has(> input[type=checkbox]:first-child:disabled) { color: var(--text-muted); cursor: default; }
+.management-section .management-check:has(> input[type=checkbox]:first-child) + p {
+  padding-inline-start: 24px; color: var(--text-muted); font-size: 12px;
+}
 .management-section textarea { resize: vertical; }
 .management-actions, .portrait-options { flex-wrap: wrap; }
 .management-row { flex-wrap: wrap; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
@@ -541,10 +556,9 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .workflow-panel h2 { margin: 0; }
 .workflow-panel h3 { font-weight: 650; }
 .workflow-section { padding: 13px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-surface); }
-.workflow-panel label:not(.workflow-check) { display: grid; gap: 4px; }
+.workflow-panel label:not(.workflow-check, .graph-checkbox) { display: grid; gap: 4px; }
 .workflow-panel textarea { padding: 7px 9px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); resize: vertical; }
-.workflow-panel :is(input, textarea, select) { width: 100%; min-width: 0; }
-.workflow-panel .workflow-check input { width: 16px; margin-inline-end: 6px; accent-color: var(--brand); }
+.workflow-panel :is(input:not([type=checkbox]), textarea, select) { width: 100%; min-width: 0; }
 .workflow-panel [role=alert] { color: var(--danger); }
 .workflow-section > button { justify-self: start; }
 .workflow-records { display: grid; gap: 8px; overflow-wrap: anywhere; }

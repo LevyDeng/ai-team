@@ -1,5 +1,20 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function verifyChoiceRows(page, selector, expected) {
+  const rows = await page(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(input => {
+    const label = input.closest('label');
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    range.setStartAfter(input);
+    const box = input.getBoundingClientRect();
+    const first = range.getClientRects()[0];
+    return first && box.width >= 14 && box.right < first.left &&
+      Math.abs(box.top + box.height / 2 - first.top - first.height / 2) <= 3 &&
+      label.scrollWidth <= label.clientWidth + 1;
+  })`);
+  assert.deepEqual(rows, Array(expected).fill(true), 'Align each choice with its first line: ' + selector);
+}
+
 async function assertPinnedSave(js) {
   const position = await js(`(() => {
     const modal=$('dialog'), button=$('dialog-submit'), close=$('dialog-close');
@@ -36,14 +51,15 @@ async function assertEditorSave(js, id) {
       pinned:Math.abs(start.top-end.top)<1 && Math.abs(start.left-end.left)<1,
       header:button.parentElement===form.querySelector(':scope > header'),
       fits:button.getBoundingClientRect().right<=form.getBoundingClientRect().right,
-      submitCount:buttons.length,
+      submitActions:Array.from(buttons, item=>item.value),
     };
     form.style.height='';
     form.style.flex='';
     form.scrollTop=0;
     return result;
   })()`);
-  assert.deepEqual(position,{scrolled:true,pinned:true,header:true,fits:true,submitCount:1},id);
+  const submitActions = id === 'role-form' ? ['', 'sync-model'] : [''];
+  assert.deepEqual(position,{scrolled:true,pinned:true,header:true,fits:true,submitActions},id);
 }
 async function run({window,store,app,directory,services,js,errors}){
   const other=store.saveProject({name:'Unread Project Fixture',directories:[{locationId:'local',path:directory}]});
@@ -66,6 +82,8 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.equal(await js('document.querySelector("#dialog").open'),true);assert.equal(await js('Boolean(document.querySelector("#chat-role-picker"))'),true);
   const title=await js('document.querySelector("#dialog-title").textContent');assert(title.includes('对话设置'));
   await assertPinnedSave(js);
+  await verifyChoiceRows(js, '#chat-default-reply-list input', store.get('chats',id).roleIds.length);
+  await verifyChoiceRows(js, '#c-moderator-compression', 1);
   await js('document.querySelector("#c-name").value="Unsaved fixture name";');
   fs.writeFileSync(path.join(directory,'dialog-close-settings.png'),(await window.webContents.capturePage()).toPNG());
   assert.equal(await js('document.querySelector("#dialog-close").textContent.trim()'),'×');
@@ -156,6 +174,7 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.deepEqual(new Set(archive.chats.map(chat=>chat.id)),new Set([otherChat.id,lateChat.id]));
   await js(`showPage('roles');editRole(state.roles[0]);`);
   await assertEditorSave(js,'role-form');
+  await verifyChoiceRows(js, '#r-location-tools', 1);
   assert.equal(await js(`$('role-delete').closest('.destructive-settings')!==null`),true);
   await js(`showPage('locations');editLocation(state.locations.find(location=>location.id==='local'));`);
   await assertEditorSave(js,'location-form');
@@ -165,4 +184,4 @@ async function run({window,store,app,directory,services,js,errors}){
   await assertEditorSave(js,'skill-editor');
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(directory,'dialog-close-checks.json'),JSON.stringify({passed:true,checks:['single chat settings entry','participant selection retained','shared top-right close button','close discards unsaved form','project and role and order and usage dialogs','close remains accessible when scrolled','save still works'],consoleErrors:errors},null,2));app.exit(0);
 }
-module.exports={run};
+module.exports={run,verifyChoiceRows};

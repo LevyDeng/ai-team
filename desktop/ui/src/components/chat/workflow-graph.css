@@ -5,7 +5,6 @@
 .graph-canvas { height:300px;background-image:radial-gradient(var(--border-default) 1px,transparent 1px);background-size:18px 18px; }
 .graph-inspector { max-height:350px;overflow:auto;padding:12px;background:var(--bg-elevated);border-left:1px solid var(--border-default); }
 .graph-inspector label { margin:9px 0; }
-.graph-inspector .graph-checkbox { flex-direction:row;align-items:center; }
 .graph-inspector-actions strong { margin-right:auto; }
 .graph-inspector-actions button,.graph-exit button { font-size:12px; }
 .graph-exit { min-width:0;border:1px solid var(--border-default);border-radius:8px;margin:10px 0;padding:0 9px 9px; }

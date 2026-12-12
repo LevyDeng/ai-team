@@ -220,7 +220,7 @@ function NotificationSettings({ snapshot }: { snapshot: WorkspaceSnapshot }) {
       </Section>
       <Section title="连接密钥到期">
         <label className="management-check"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />在电脑和手机端显示到期提醒</label>
-        <label>提前提醒天数<input name="days" type="number" required min={1} value={days} onChange={event => setDays(event.target.value)} disabled={!enabled} /></label>
+        <label className="check-detail"><span>提前提醒天数</span><input name="days" type="number" required min={1} value={days} onChange={event => setDays(event.target.value)} disabled={!enabled} /></label>
       </Section>
       <Section title="更新消息">
         <label className="management-check"><input type="checkbox" name="badges" checked={badges}

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { verifyChoiceRows } = require('./dialogs-smoke.cjs');
 const { setTimeout: wait } = require('node:timers/promises');
 
 async function untilPage(evaluate, expression) {
@@ -131,6 +132,7 @@ async function verifyWorkflowLifecycle(page, store, emit, agents, sourceChat) {
     await fieldValue(page, titleInput, newTitle);
     const instruction = '.workflow-panel textarea[data-field=instruction]';
     await untilPage(page, '!!document.querySelector(' + JSON.stringify(instruction) + ')');
+    await verifyChoiceRows(page, '.workflow-panel .graph-checkbox input[data-field=localOnly]', 1);
     await fieldValue(page, instruction, 'Run the revised local check and attach evidence.');
     await page('window.fixtureWorkflowConfirm = window.confirm; window.confirm = message => { window.fixtureWarning = message; return false; }; void 0;');
     await click('保存流程');
@@ -834,6 +836,14 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     }
     await until('Boolean(document.querySelector("[data-settings-section=general]"))');
     await evaluate('document.querySelector("[data-settings-section=general]").click()');
+    await verifyChoiceRows(evaluate, '#s-awake', 1);
+    await evaluate('document.querySelector("[data-settings-section=messages]").click()');
+    await verifyChoiceRows(evaluate, '#message-settings-form input[type=checkbox]', 3);
+    await evaluate('document.querySelector("#s-phone-expiry-enabled").closest("label").style.maxWidth = "125px"');
+    await verifyChoiceRows(evaluate, '#s-phone-expiry-enabled', 1);
+    await evaluate('document.querySelector("#s-phone-expiry-enabled").closest("label").click()');
+    assert(await evaluate('document.querySelector("#s-phone-expiry-days").disabled'));
+    await evaluate('document.querySelector("[data-settings-section=general]").click()');
     await until('Boolean(document.querySelector("#s-ui-v2"))');
     await evaluate('document.querySelector("#s-ui-v2").click()');
     assert.equal(require('./ui-mode.cjs').select({ directory: store.directory, available: true }), 'v2');
@@ -891,6 +901,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "通知设置").click()');
     await until('document.querySelector(".management-main h2")?.textContent === "通知设置"');
     assert.equal(await evaluate('document.querySelector(".management-editor input[name=reply]").checked'), false);
+    await verifyChoiceRows(evaluate, '.management-editor input[type=checkbox]', 3);
     await fieldValue(evaluate, '.management-editor input[name=days]', '3');
     await evaluate('document.querySelector(".management-editor button[type=submit]").click()');
     await until('window.desk.snapshot().then(state => state.phoneBridge?.expiryPreferences.days === 3)');

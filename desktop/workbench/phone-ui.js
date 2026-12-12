@@ -517,7 +517,7 @@
 
       <section class="phone-section">
         <h3>安全设置</h3>
-        <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0 4px;">
+        <label class="check-option">
           <input type="checkbox" id="phone-allow-sensitive" ${status.allowSensitiveRemote ? 'checked' : ''}>
           <span>允许手机端执行「重启 / 退出工作台」</span>
         </label>
