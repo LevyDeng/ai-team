@@ -163,6 +163,42 @@ test('The managed npm installer preserves the old version on failed verification
 });
 
 
+for (const becomesBusy of [false, true]) {
+  test('A temporary package lock restores the old CLI before ' + (becomesBusy ? 'deferring activation' : 'retrying activation'), async t => {
+    const f = fixture(t);
+    const target = path.join(f.dir, 'runtime');
+    const executable = path.join(target, 'cli.exe');
+    fs.mkdirSync(target);
+    fs.writeFileSync(executable, 'Previous version');
+    const rename = fs.renameSync;
+    let attempts = 0, checks = 0, installs = 0, publications = 0;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (to === target && from.startsWith(target + '-staging-') && ++attempts === 1) {
+        throw Object.assign(new Error('Temporary lock'), { code: 'EPERM', syscall: 'rename' });
+      }
+      return rename(from, to);
+    });
+    const updating = replacePackage({
+      target, packageFile: path.join(f.dir, 'verified.tgz'),
+      verify: staging => path.join(staging, 'cli.exe'),
+      canActivate() {
+        assert.equal(fs.readFileSync(executable, 'utf8'), 'Previous version');
+        return ++checks === 1 || !becomesBusy;
+      },
+      publish() { publications++; },
+    }, async ({ directory }) => {
+      installs++;
+      fs.writeFileSync(path.join(directory, 'cli.exe'), 'New version');
+    });
+    if (becomesBusy) await assert.rejects(updating, { code: 'CLI_ACTIVATION_DEFERRED' });
+    else assert.equal(await updating, executable);
+    assert.equal(checks, 2);
+    assert.equal(installs, 1);
+    assert.equal(publications, becomesBusy ? 0 : 1);
+    assert.equal(fs.readFileSync(executable, 'utf8'), becomesBusy ? 'Previous version' : 'New version');
+  });
+}
+
 test('Disabled-only runtimes sort last, are not checked in bulk, and still allow individual check', async t => {
   const f = fixture(t);
   f.add('kimi', { enabled: false });

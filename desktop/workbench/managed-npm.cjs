@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 
 function npmLaunch(minimum) {
   let node = 'node';
@@ -63,20 +64,34 @@ async function replacePackage({ target, cache, name, version, minimum, env, veri
       throw new Error('Installed CLI executable is outside the package directory.');
     }
     const executable = path.join(target, relative);
-    if (canActivate && !canActivate()) {
-      throw Object.assign(new Error('CLI activation is waiting for running sessions.'), { code: 'CLI_ACTIVATION_DEFERRED' });
-    }
-    const hadTarget = fs.existsSync(target);
-    if (hadTarget) fs.renameSync(target, backup);
-    let replaced = false;
-    try {
-      fs.renameSync(staging, target);
-      replaced = true;
-      publish?.(executable);
-    } catch (error) {
-      if (replaced) fs.renameSync(target, staging);
-      if (hadTarget) fs.renameSync(backup, target);
-      throw error;
+    const retryDelays = [100, 250, 500, 1000, 2000, 4000];
+    let hadTarget;
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      if (canActivate && !canActivate()) {
+        throw Object.assign(new Error('CLI activation is waiting for running sessions.'), { code: 'CLI_ACTIVATION_DEFERRED' });
+      }
+      hadTarget = fs.existsSync(target);
+      let movedOld = false;
+      let movedNew = false;
+      try {
+        if (hadTarget) {
+          fs.renameSync(target, backup);
+          movedOld = true;
+        }
+        fs.renameSync(staging, target);
+        movedNew = true;
+        publish?.(executable);
+        break;
+      } catch (error) {
+        if (movedNew) fs.renameSync(target, staging);
+        if (movedOld) fs.renameSync(backup, target);
+        // On Windows the freshly verified executable can still hold a short-lived
+        // directory lock. Restore the previous install before yielding to retry.
+        if (movedNew || !packageFile || error.syscall !== 'rename' ||
+            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= retryDelays.length) throw error;
+        await delay(retryDelays[attempt], undefined, { signal });
+      }
     }
     if (hadTarget) await remove(backup);
     return executable;
