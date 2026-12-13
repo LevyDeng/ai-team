@@ -423,7 +423,14 @@ async function run(window,store,app,directory,services) {
       assert.equal(await js(expression), value);
     };
     await expect('document.querySelector("#cli-nav-badge").textContent', '1');
-    await js('document.querySelector("[data-page=settings]").click();document.querySelector("[data-settings-section=updates]").click()');
+    await js('document.querySelector("[data-page=settings]").click()');
+    const settingsIconPositions = '[...document.querySelectorAll("[data-settings-section]")].map(tab => tab.querySelector("img").getBoundingClientRect().left)';
+    await expect('document.querySelector("#cli-settings-badge").hidden', false);
+    const positionsWithBadge = await js(settingsIconPositions);
+    assert.equal(positionsWithBadge.length, 4);
+    assert.ok(positionsWithBadge.every(left => left === positionsWithBadge[0]), 'Settings icons share the same left edge with the badge visible');
+    assert.ok(await js('(() => { const badge = document.querySelector("#cli-settings-badge"); const rightInset = badge.parentElement.getBoundingClientRect().right - badge.getBoundingClientRect().right; return rightInset >= 0 && rightInset < 20; })()'), 'Update badge remains at the right edge');
+    await js('document.querySelector("[data-settings-section=updates]").click()');
     await expect('document.querySelector(".cli-update-notice").textContent', '1 个 CLI 有可用更新。');
     assert.equal(await js("$('cli-managed-title').textContent"), '本机');
     assert.equal(await js("document.querySelector('.claude-location-name').textContent"), managed.name);
@@ -442,6 +449,7 @@ async function run(window,store,app,directory,services) {
     await expect('window.desk.snapshot().then(value => value.cliUpdates.reminders)', false);
     await expect('document.querySelector("#cli-nav-badge").hidden', true);
     await expect('document.querySelector("#cli-settings-badge").hidden', true);
+    assert.deepEqual(await js(settingsIconPositions), positionsWithBadge, 'Hiding the badge does not move the settings icons');
     await js('document.querySelector("[data-settings-section=updates]").click()');
     await expect('document.querySelector(".cli-update-notice").hidden', true);
     await js('document.querySelector("[data-cli-preference=autoCheck]").click()');
