@@ -223,6 +223,7 @@ const cliUpdates = new CliUpdates({
   fetchLocal: () => network.fetchFor(updateNetworkRole),
   npmEnvironment: () => network.environmentFor(updateNetworkRole, process.env),
   remote: claudeUpdater, changed: emit,
+  mayActivate: () => !quitting && !confirmingQuit && !installingSourceUpdate,
 });
 const cliLocationScan = new CliLocationScan({ store, locations, resolveLocal: localExecutable,
   fetchLocal: () => network.fetchFor(updateNetworkRole), changed: emit });
@@ -406,7 +407,7 @@ handle('claude-cli', async action => {
     throw new Error('服务器 Claude Code 操作未完成，请检查 SSH 连接后重试。');
   }
 });
-handle('cli-update-preference', (key, value) => cliUpdates.savePreference(key, value));
+handle('cli-update-preference', (key, value, engine) => cliUpdates.savePreference(key, value, engine));
 handle('app-update-check', () => {
   if (installingSourceUpdate) throw new Error('应用正在更新，请稍候。');
   return appReleaseUpdate.check();
@@ -449,9 +450,9 @@ handle('app-update-ready', () => {
 handle('cli-update-check', engine => engine === 'local' ? Promise.all([
   cliUpdates.runBatch('check', { localOnly: true }), cliLocationScan.check('local'),
 ]) : engine === undefined ? cliUpdates.runBatch('check') : cliUpdates.check(engine));
-handle('cli-location-scan', id => {
+handle('cli-location-scan', (id, engine) => {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
-  return cliLocationScan.check(id);
+  return cliLocationScan.check(id, engine);
 });
 handle('cli-update-install', engine => {
   if (quitting || confirmingQuit) throw new Error('工作台正在退出，请稍后重试。');
@@ -2490,15 +2491,19 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     setImmediate(pumpScheduledTasks);
     setImmediate(pumpWorkflows);
     if (!smoke) {
-      const timer = setTimeout(() => { if (!quitting) void cliUpdates.startup(); }, 3500);
-      timer.unref();
+      const tickCliUpdates = (checkOnStartup = false) => {
+        const allowStart = () => !quitting && !confirmingQuit && !installingSourceUpdate;
+        void cliUpdates.backgroundTick({ allowStart, checkOnStartup }).catch(error => console.warn('Background CLI update failed:', error.message));
+      };
+      setTimeout(() => tickCliUpdates(true), 3500).unref();
+      setInterval(tickCliUpdates, 15000).unref();
       if (process.platform === 'win32') void mcpTunnels.startupAutoStart();
       void phoneBridge.startupAutoStart();
     }
     if (!smoke || mockMacSourceUpdate) appReleaseUpdate.scheduleSourceCheck(mockMacSourceUpdate ? 0 : undefined);
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSwitchSmoke) {
-      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs });
+      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

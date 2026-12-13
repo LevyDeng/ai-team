@@ -498,6 +498,8 @@ label:has(> input[type=checkbox]:first-child:disabled) { color: var(--text-muted
 .management-section textarea { resize: vertical; }
 .management-actions, .portrait-options { flex-wrap: wrap; }
 .management-row { flex-wrap: wrap; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.management-row.cli-agent-disabled > div:first-child { color: var(--text-secondary); }
+.cli-agent-auto { white-space: nowrap; }
 .management-error { color: var(--danger); }
 .portrait-options { display: flex; gap: 6px; }
 .portrait-options button[aria-pressed=true] { border-color: var(--focus-ring); background: var(--accent-soft); }

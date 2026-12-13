@@ -738,7 +738,59 @@ async function verifyV2ParityRegressions(page, store, emit, chat) {
   await untilPage(page, '!document.querySelector(".project-workspace").hidden');
 }
 
-async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs }) {
+async function verifyAgentUpdates(page, store, emit, cliUpdates, cliLocationScan) {
+  const fs = require('node:fs');
+  const managedCodex = path.join(store.directory, 'update-center-test-codex.exe');
+  const managedKimi = path.join(store.directory, 'update-center-test-kimi.exe');
+  fs.writeFileSync(managedCodex, '');
+  fs.writeFileSync(managedKimi, '');
+  const { roles, settings } = store.state;
+  const beforeRoles = roles.slice();
+  const beforeSettings = settings.cliUpdates;
+  const beforeServices = { local: cliUpdates.local, fetchLocal: cliUpdates.fetchLocal };
+  const oldScan = cliLocationScan.scan;
+  const calls = [];
+  try {
+    store.state.roles = [
+      ...beforeRoles.filter(role => !['codex', 'kimi'].includes(role.engine) || role.locationId !== 'local'),
+      { id: 'codex-update-fixture', name: 'Codex fixture', engine: 'codex', locationId: 'local', executable: managedCodex, enabled: true },
+      { id: 'kimi-update-fixture', name: 'Kimi fixture', engine: 'kimi', locationId: 'local', executable: managedKimi, enabled: false },
+    ];
+    settings.cliUpdates = { autoCheck: false };
+    cliUpdates.fetchLocal = async () => () => { throw new Error('Unexpected network'); };
+    cliUpdates.local = Object.fromEntries(Object.entries({ codex: managedCodex, kimi: managedKimi }).map(([id, file]) => [
+      id, { managed: () => file, installed: () => '1.0.0', latest: async () => { calls.push(id); return '1.1.0'; } },
+    ]));
+    cliLocationScan.scan = async () => ({ rows: [] });
+    emit();
+    await page('document.querySelector(".rail button[title=设置]").click()');
+    await untilPage(page, '[...document.querySelectorAll(".management-list button")].some(button => button.textContent === "更新中心")');
+    await page('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "更新中心").click()');
+    await untilPage(page, 'document.querySelector(".cli-agent-disabled")?.textContent.includes("Kimi Code")');
+    const check = JSON.stringify('button[aria-label="检查 Kimi Code 更新"]');
+    assert.equal(await page('document.querySelector(' + check + ').disabled'), false);
+    const auto = JSON.stringify('[aria-label="Codex CLI 自动更新"]');
+    await untilPage(page, 'document.querySelector(' + auto + ')?.getAttribute("aria-checked") === "false"');
+    await page('document.querySelector(' + auto + ').click()');
+    await untilPage(page, 'window.desk.snapshot().then(s => s.cliUpdates.rows.find(r => r.engine === "codex").autoInstall)');
+    await page('[...document.querySelectorAll(".management-main button")].find(button => button.textContent === "检查更新").click()');
+    await untilPage(page, 'document.querySelector(".management-main").textContent.includes("1 项已检查")');
+    assert.deepEqual(calls, ['codex']);
+    await page('document.querySelector(' + check + ').click()');
+    await untilPage(page, 'document.querySelector(".cli-agent-disabled").textContent.includes("1.1.0")');
+    assert.deepEqual(calls, ['codex', 'kimi']);
+  } finally {
+    store.state.roles = beforeRoles;
+    if (beforeSettings) settings.cliUpdates = beforeSettings;
+    else delete settings.cliUpdates;
+    store.save();
+    Object.assign(cliUpdates, beforeServices);
+    cliLocationScan.scan = oldScan;
+    emit();
+  }
+}
+
+async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression).catch(error => {
     throw new Error('Renderer evaluation failed: ' + expression, { cause: error });
   });
@@ -870,6 +922,11 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       await until('document.querySelector("[data-source-app-update]")?.textContent.includes("v99.1.0")');
       await evaluate('document.querySelector(".rail button[title=项目]").click()');
       await until('!document.querySelector(".project-workspace").hidden');
+    }
+    if (process.argv.includes('--cli-update-ui-smoke')) {
+      await verifyAgentUpdates(evaluate, store, emit, cliUpdates, cliLocationScan);
+      console.log('V2 CLI update center smoke checks passed.');
+      return;
     }
     assert.equal(await evaluate('Boolean(document.querySelector("button[aria-label=阅读模式],button[aria-label=切换为横屏视图]"))'), false);
     await verifyTools(evaluate);

@@ -33,7 +33,7 @@ const inviteLimits = [1, 2, 3, 4, 5]
 let cachedPackagedUpdate: AppUpdate = {}
 
 type FullCliRow = CliRow & { managed?: string }
-type BatchResult = { operation?: string; checked?: number; installed?: number; started?: number; skipped?: number; failed?: number }
+type BatchResult = { operation?: string; checked?: number; installed?: number; started?: number; waiting?: number; skipped?: number; failed?: number }
 type FullClaudeUpdate = NonNullable<WorkspaceSnapshot['claudeUpdate']> & {
   busy?: boolean; enabled?: boolean; preparedVersion?: string; target?: string
 }
@@ -45,6 +45,7 @@ const engineNames: Record<string, string> = {
   dsh: 'DeepSeek Harness', mcode: 'MiniMax Code', zcode: 'ZCode',
 }
 const cliStatusText: Record<string, string> = {
+  download_interrupted: '下载中断，已保留进度，下次更新可继续。',
   check_failed: '检查失败，请确认网络、代理和托管目录后重试。',
   install_failed: '更新失败，请检查网络、Node.js 和目录权限后重新检查。',
   installed: '已安装，之后启动的任务将使用此版本。',
@@ -86,7 +87,7 @@ function formatBatchSummary(batch?: string, batchResult?: unknown) {
   const counts: [number | undefined, string][] = result.operation === 'check'
     ? [[result.checked, '项已检查']]
     : [[result.installed, '项已更新']]
-  counts.push([result.started, '项服务器更新已启动'], [result.skipped, '项已跳过'], [result.failed, '项失败'])
+  counts.push([result.started, '项服务器更新已启动'], [result.waiting, '项等待 Agent 空闲'], [result.skipped, '项已跳过'], [result.failed, '项失败'])
   return counts.filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join('，') ||
     (result.operation === 'check' ? '没有符合条件的 CLI 可检查。' : '没有符合条件的 CLI 可更新。')
 }
@@ -275,17 +276,17 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const cli = snapshot.cliUpdates
   const localRows = (cli?.rows ?? []) as FullCliRow[]
   const managedPaths = new Map(localRows.map(row => [row.engine, row.managed]))
-  const localAvailable = localRows.filter(row => row.available && row.usingManaged)
-  const localInstallable = localAvailable.filter(row => !row.pending && !row.blockers?.length)
+  const localAvailable = localRows.filter(row => !row.disabled && row.available && row.usingManaged)
+  const localInstallable = localAvailable.filter(row => !row.pending && (row.backgroundDownload || !row.blockers?.length))
   const batchSummary = formatBatchSummary(cli?.batch, cli?.batchResult)
   const claude = snapshot.claudeUpdate as FullClaudeUpdate | undefined
 
-  function runClaudeAction(verb: 'check' | 'update' | 'rollback', managedLocationId: string) {
+  function runClaudeAction(verb: 'check' | 'update' | 'rollback', managedLocationId: string, scanLocation = false) {
     setClaudePending(true)
     void action.run(async () => {
       try {
         if (verb === 'check') {
-          await Promise.all([desk!['claude-cli']('check'), desk!['cli-location-scan'](managedLocationId)])
+          await Promise.all([desk!['claude-cli']('check'), scanLocation && desk!['cli-location-scan'](managedLocationId)])
         } else {
           await desk!['claude-cli'](verb)
         }
@@ -366,24 +367,10 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             : claude.state === 'running'
               ? (claudePhases[claude.phase || ''] || '正在更新…')
               : (claudeReasons[claude.reason || ''] || (claude.available ? '有新版本可用。' : claude.latest ? '当前没有可用更新。' : '点击检查更新读取服务器版本。'))
-      return <Section key={location.id} title={location.name}>
-        <div className="management-actions">
-          <Button disabled={!supported || action.busy || scan?.status === 'checking' || (local && Boolean(cli?.batch)) || (managed && claudeBusy)}
-            onClick={() => {
-              if (managed) { runClaudeAction('check', location.id); return }
-              void action.run(async () => {
-                if (local) await Promise.all([desk!['cli-location-scan']('local'), desk!['cli-update-check']('local')])
-                else await desk!['cli-location-scan'](location.id)
-              }, '无法检查此位置。')
-            }}>检查更新</Button>
-          {local && localAvailable.length > 0 && <Button disabled={action.busy || Boolean(cli?.batch) || !localInstallable.length} onClick={() => {
-            if (confirm('更新由工作台管理的本机可用 CLI？')) void action.run(async () => { await desk!['cli-update-install']('local') }, '无法更新 CLI。')
-          }}>更新全部可用 CLI</Button>}
-        </div>
-        {local && batchSummary && <p className="tool-empty" role="status">{batchSummary}</p>}
-        {managed && claude && <div className="management-row">
+      const renderClaude = () => claude && <div className={"management-row" + (claude.disabled ? " cli-agent-disabled" : "")}>
           <div>
             <strong>Claude Code（Relay 托管容器）</strong>
+            {claude.disabled && <p>角色均已禁用 · 不参与批量检查</p>}
             <p>当前版本 {claude.installed || '待检查'} · 最新正式版 {claude.latest || '待检查'}</p>
             <p className="tool-empty" role="status">{claudeMessage}</p>
             <small className="tool-empty">更新只影响新任务，保留上一版可回退。</small>
@@ -391,46 +378,57 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
           <div className="management-actions">
             <Button disabled={action.busy || claude.enabled === false || claudeBusy || claude.state === 'running' || (Boolean(claude.latest) && !claude.available && !claude.preparedVersion)}
               onClick={() => runClaudeAction('update', location.id)}>一键更新</Button>
+            <Button variant="outline" disabled={action.busy || claude.enabled === false || claudeBusy} onClick={() => runClaudeAction('check', location.id)}>检查 Claude Code</Button>
             <Button variant="outline" disabled={action.busy || claude.enabled === false || claudeBusy || claude.state === 'running' || !claude.canRollback}
               onClick={() => runClaudeAction('rollback', location.id)}>回退上一版</Button>
           </div>
-        </div>}
-        {local && localRows.map(row => {
-          const blockers = row.blockers || []
-          const canInstallOrUpdate = row.managed ? row.available : Boolean(row.latest)
-          const rowStatus = row.pending === 'checking' ? '正在检查…'
-            : row.pending === 'installing' ? '正在安装…'
-              : blockers.length ? '占用中 · ' + blockers.join('、')
-                : cliStatusText[row.status || ''] || (row.available ? '有新版本可用。'
-                  : row.latest && !row.managed ? '可以安装托管版本。'
-                    : row.installed && row.latest ? (row.installed === row.latest ? '已是最新版。' : '当前版本无需更新。') : '')
-          const sourceSummary = (row.roleCount ? `${row.usingManaged} / ${row.roleCount} 个启用角色使用托管版本` : '暂无启用角色') +
-            (row.external ? ` · ${row.external} 个角色关联外部路径` : '')
-          const verb = row.managed ? '更新' : '安装'
-          return <div className="management-row" key={row.engine}>
-            <div>
-              <strong>{engineNames[row.engine] ?? row.engine}</strong>
-              <p title={row.managed || undefined}>托管版本 {row.installed || (row.managed ? '待检查' : '未安装')} · 最新版 {row.latest || '待检查'}</p>
-              <small className="tool-empty">{sourceSummary}</small>
-              {rowStatus && <p className="tool-empty" role="status">{rowStatus}</p>}
-            </div>
-            <Button variant="outline" size="sm"
-              disabled={action.busy || Boolean(cli?.batch) || Boolean(row.pending) || Boolean(blockers.length) || !canInstallOrUpdate}
-              onClick={() => {
-                if (confirm(row.managed ? '更新此 CLI？' : '安装此托管 CLI？')) {
-                  void action.run(async () => { await desk!['cli-update-install'](row.engine) }, '无法更新 CLI。')
-                }
-              }}>{verb}</Button>
+        </div>
+      const renderLocal = (row: FullCliRow) => {
+        const blockers = row.blockers || []
+        const canInstallOrUpdate = row.managed ? row.available : Boolean(row.latest)
+        const name = engineNames[row.engine] ?? row.engine
+        const rowStatus = row.pending === 'checking' ? '正在检查…'
+          : row.pending === 'downloading' ? '正在后台下载，可继续使用。'
+          : row.pending === 'waiting' || row.status === 'waiting' ? '已下载，等待 Agent 空闲后安装。'
+          : row.pending === 'installing' ? '正在安装…'
+            : blockers.length ? '占用中 · ' + blockers.join('、')
+              : cliStatusText[row.status || ''] || (row.available ? '有新版本可用。'
+                : row.latest && !row.managed ? '可以安装托管版本。'
+                  : row.installed && row.latest ? (row.installed === row.latest ? '已是最新版。' : '当前版本无需更新。') : '')
+        const sourceSummary = (row.disabled ? '角色均已禁用 · 不参与批量检查' : row.roleCount ? `${row.usingManaged} / ${row.roleCount} 个启用角色使用托管版本` : '暂无启用角色') +
+          (row.external ? ` · ${row.external} 个角色关联外部路径` : '')
+        const verb = row.managed ? '更新' : '安装'
+        return <div className={"management-row" + (row.disabled ? " cli-agent-disabled" : "")} key={row.engine}>
+          <div>
+            <strong>{engineNames[row.engine] ?? row.engine}</strong>
+            <p title={row.managed || undefined}>托管版本 {row.installed || (row.managed ? '待检查' : '未安装')} · 最新版 {row.latest || '待检查'}</p>
+            <small className="tool-empty">{sourceSummary}</small>
+            {rowStatus && <p className="tool-empty" role="status">{rowStatus}</p>}
           </div>
-        })}
-        {managed && <p className="tool-empty">以下为 SSH 宿主机上的 CLI，不含 Relay 托管容器。</p>}
-        {scan?.status === 'failed' && <p role="status">无法扫描此位置，请到「位置」测试连接后重试。</p>}
-        {scan?.status === 'checking' && <p role="status">正在检查版本并查找已安装的 Agent…</p>}
-        {!supported && <p>此位置不支持 CLI 扫描。</p>}
-        {filteredScanRows?.map((row, index) => <div className="management-row" key={row.engine + ':' + index}>
+          <div className="management-actions">
+            {(row.canAutoInstall || row.autoInstall) && <label className="management-check cli-agent-auto">
+              <Switch checked={Boolean(row.autoInstall)} disabled={action.busy || (!row.canAutoInstall && !row.autoInstall)}
+                aria-label={name + ' 自动更新'}
+                onCheckedChange={enabled => void action.run(async () => { await desk!['cli-update-preference']('autoInstall', enabled, row.engine) }, '无法保存自动更新设置。')} />
+              自动更新
+            </label>}
+            <Button variant="outline" size="sm" aria-label={'检查 ' + name + ' 更新'} disabled={action.busy || Boolean(row.pending)}
+              onClick={() => void action.run(async () => { await desk!['cli-update-check'](row.engine) }, '无法检查此 Agent。')}>检查</Button>
+            <Button variant="outline" size="sm" aria-label={verb + ' ' + name}
+              disabled={action.busy || Boolean(cli?.batch) || Boolean(row.pending) || (!row.backgroundDownload && Boolean(blockers.length)) || !canInstallOrUpdate}
+            onClick={() => {
+              if (confirm(row.managed ? '更新此 CLI？' : '安装此托管 CLI？')) {
+                void action.run(async () => { await desk!['cli-update-install'](row.engine) }, '无法更新 CLI。')
+              }
+            }}>{verb}</Button>
+          </div>
+        </div>
+      }
+      const renderScan = (row: NonNullable<typeof filteredScanRows>[number], index: number) => <div className={"management-row" + (row.disabled ? " cli-agent-disabled" : "")} key={row.engine + ':' + index}>
           <div>
             <strong>{engineNames[row.engine] ?? row.engine}</strong>
             <p>{[
+              row.disabled && '角色均已禁用 · 不参与批量检查',
               row.unconfigured ? '已安装，未配置为角色' : row.roles.join('、'),
               row.installed ? '当前版本 ' + row.installed : row.file ? '未识别版本' : '未找到程序',
               row.latest && '官方最新公开版 ' + row.latest + (row.available ? '（有较新版本）' : ''),
@@ -438,7 +436,36 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             ].filter(Boolean).join(' · ')}</p>
             {row.file && <small className="tool-empty">{row.file}</small>}
           </div>
-        </div>)}
+          <Button variant="outline" size="sm" aria-label={'检查 ' + (engineNames[row.engine] ?? row.engine) + ' 更新'}
+            disabled={!supported || action.busy || scan?.status === 'checking' || Boolean(scan?.checkingEngine)}
+            onClick={() => void action.run(async () => { await desk!['cli-location-scan'](location.id, row.engine) }, '无法检查此 Agent。')}>检查</Button>
+        </div>
+      return <Section key={location.id} title={location.name}>
+        <div className="management-actions">
+          <Button disabled={!supported || action.busy || scan?.status === 'checking' || (local && Boolean(cli?.batch)) || (managed && !claude?.disabled && claudeBusy)}
+            onClick={() => {
+              if (managed && !claude?.disabled) { runClaudeAction('check', location.id, true); return }
+              void action.run(async () => {
+                if (local) await desk!['cli-update-check']('local')
+                else await desk!['cli-location-scan'](location.id)
+              }, '无法检查此位置。')
+            }}>检查更新</Button>
+          {local && localAvailable.length > 0 && <Button disabled={action.busy || Boolean(cli?.batch) || !localInstallable.length} onClick={() => {
+            if (confirm('更新由工作台管理的本机可用 CLI？')) void action.run(async () => { await desk!['cli-update-install']('local') }, '无法更新 CLI。')
+          }}>更新全部可用 CLI</Button>}
+        </div>
+        {local && <p className="tool-empty">开启后，工作台运行期间自动检查并安装该 Agent 的更新，不打断正在运行的任务。</p>}
+        {local && batchSummary && <p className="tool-empty" role="status">{batchSummary}</p>}
+        {managed && !claude?.disabled && renderClaude()}
+        {local && localRows.filter(row => !row.disabled).map(renderLocal)}
+        {managed && <p className="tool-empty">以下为 SSH 宿主机上的 CLI，不含 Relay 托管容器。</p>}
+        {scan?.status === 'failed' && <p role="status">无法扫描此位置，请到「位置」测试连接后重试。</p>}
+        {(scan?.status === 'checking' || scan?.checkingEngine) && <p role="status">正在检查版本并查找已安装的 Agent…</p>}
+        {!supported && <p>此位置不支持 CLI 扫描。</p>}
+        {filteredScanRows?.filter(row => !row.disabled).map(renderScan)}
+        {local && localRows.filter(row => row.disabled).map(renderLocal)}
+        {managed && claude?.disabled && renderClaude()}
+        {filteredScanRows?.filter(row => row.disabled).map(renderScan)}
         {scan?.status === 'complete' && !filteredScanRows?.some(row => row.unconfigured) && <p className="tool-empty">未发现其他已安装的 Agent。</p>}
       </Section>
     })}

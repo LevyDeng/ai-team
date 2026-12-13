@@ -135,3 +135,28 @@ test('the read-only SSH probe works through a shell with a space in the executab
   assert.deepEqual(scanResult.rows.map(r => [r.engine, r.installed, r.unconfigured]), [['claude', '2.1.10', true]]);
   assert.match(scanResult.rows[0].file, /\/Agent Tools\/claude$/);
 });
+
+
+test('a bulk scan skips disabled versions, discovers unconfigured CLIs and preserves rows on a manual Agent check', async () => {
+  const base = process.platform === 'win32' ? 'C:/fixture' : '/fixture';
+  const state = { locations: [{ id: 'local', type: 'local' }], roles: [
+    { id: 'k1', locationId: 'local', name: 'My Kimi', engine: 'kimi', enabled: false },
+  ] };
+  const probes = [];
+  const scan = new CliLocationScan({
+    store: { state }, changed: () => {},
+    resolveLocal: ({ engine }) => ['kimi', 'codex'].includes(engine) ? base + '/' + engine : '',
+    probeLocal: async file => { probes.push(file); return 'v1.1.0'; },
+    fetchLocal: async () => async () => ({ ok: false }),
+  });
+  await scan.check('local');
+  assert.deepEqual(probes, [base + '/codex']);
+  let { rows } = scan.snapshot().local;
+  assert.deepEqual(rows.map(r => [r.engine, r.disabled, r.unconfigured, r.installed]), [
+    ['codex', false, true, '1.1.0'], ['kimi', true, false, undefined],
+  ]);
+  await scan.check('local', 'kimi');
+  assert.deepEqual(probes, [base + '/codex', base + '/kimi']);
+  rows = scan.snapshot().local.rows;
+  assert.deepEqual(rows.map(r => [r.engine, r.installed]), [['codex', '1.1.0'], ['kimi', '1.1.0']]);
+});

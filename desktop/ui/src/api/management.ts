@@ -38,6 +38,7 @@ export interface SkillSource {
 export interface CliRow {
   engine: string; installed: string; latest: string; usingManaged: number; available: boolean
   pending?: string; status?: string; blockers?: string[]; roleCount?: number; external?: number; error?: string
+  disabled?: boolean; autoInstall?: boolean; canAutoInstall?: boolean; backgroundDownload?: boolean
 }
 export interface PhoneState {
   running: boolean; port: number; preferredPort: number; displayAddress: string; lanUrl: string; publicUrl?: string; connectedCount?: number
@@ -101,7 +102,7 @@ export interface ManagementDesk {
   'location-mcp-revoke-commands'(id: string): Promise<unknown>
   'cli-update-check'(engine?: string): Promise<unknown>
   'cli-update-install'(engine?: string): Promise<unknown>
-  'cli-update-preference'(key: 'reminders' | 'autoCheck', value: boolean): Promise<unknown>
+  'cli-update-preference'(key: 'reminders' | 'autoCheck' | 'autoInstall', value: boolean, engine?: string): Promise<unknown>
   'phone-status'(): Promise<PhoneState>
   'phone-start'(value: { displayAddress: string; port: number }): Promise<PhoneState>
   'phone-stop'(): Promise<PhoneState>

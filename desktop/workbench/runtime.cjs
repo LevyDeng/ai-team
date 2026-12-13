@@ -5,6 +5,7 @@ const { promisify } = require('node:util');
 const { atomic } = require('./store.cjs');
 const { npmLatest, versionFromOutput } = require('./cli-release.cjs');
 const { replacePackage } = require('./managed-npm.cjs');
+const { platformArtifact, downloadArtifact } = require('./codex-download.cjs');
 const run = promisify(execFile);
 const directory = path.resolve(__dirname, '../../.runtime/workbench/cli');
 const packageName = '@openai/codex';
@@ -33,11 +34,14 @@ function installed() {
   catch { return ''; }
 }
 let updating = false;
-async function install({ request, env: installEnv = process.env, expected } = {}) {
+async function install({ request, env: installEnv = process.env, expected, canActivate, signal, onProgress } = {}) {
   if (updating) throw new Error('CLI update is already in progress.'); updating=true;
   try {
-    const latest = await npmLatest(packageName, request);
-    if (expected && latest !== expected) throw new Error('The published version changed. Check for updates again.');
+    const latest = expected || await npmLatest(packageName, request);
+    signal?.throwIfAborted();
+    const artifact = await platformArtifact(latest, request, { signal });
+    const packageFile = await downloadArtifact(artifact, path.join(directory, 'downloads'), request, { signal, onProgress });
+    signal?.throwIfAborted();
     const binaryName = process.platform === 'win32' ? 'codex.exe' : 'codex';
     function search(folder, depth) {
       if (!depth) return '';
@@ -53,7 +57,11 @@ async function install({ request, env: installEnv = process.env, expected } = {}
     }
     const executable = await replacePackage({
       target: path.join(directory,'runtime'), cache: path.join(directory,'cache'),
-      name: packageName, version: latest, env: installEnv,
+      name: packageName, version: latest, env: installEnv, packageFile, signal,
+      canActivate: () => {
+        signal?.throwIfAborted();
+        return canActivate?.() ?? true;
+      },
       async verify(staging) {
         const file = search(path.join(staging,'node_modules/@openai'),8);
         if (!file) throw new Error('Installed CLI binary not found.');
@@ -63,6 +71,7 @@ async function install({ request, env: installEnv = process.env, expected } = {}
       },
       publish: file => atomic(path.join(directory,'ready.json'), { version:latest, executable:path.relative(directory,file) }),
     });
+    await fs.promises.unlink(packageFile).catch(error => console.warn('Could not remove downloaded Codex package:', error.message));
     return {version:latest,executable};
   } finally { updating=false; }
 }

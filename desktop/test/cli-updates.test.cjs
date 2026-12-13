@@ -25,10 +25,11 @@ function fixture(t) {
       managed: () => executable,
       installed: () => versions[engine],
       latest: async () => { calls.push('check:' + engine); return '1.10.0'; },
-      install: async ({ expected }) => {
+      install: async ({ expected, canActivate }) => {
         calls.push('install:' + engine);
         assert.equal(expected, '1.10.0');
         if (broken.has(engine)) throw new Error('Fixture install failure');
+        if (canActivate && !canActivate()) throw Object.assign(new Error('Deferred'), { code: 'CLI_ACTIVATION_DEFERRED' });
         versions[engine] = expected;
         return { executable, version: expected };
       },
@@ -91,18 +92,22 @@ test('Disabling startup or reminders is independent and still allows a manual ch
   assert.equal(f.store.save.mock.callCount(), 2);
 });
 
-test('Batch update skips busy engines, proceeds after failure, and reports server work as started', async t => {
+test('Batch queues busy Codex, skips other busy CLIs, and continues after failure', async t => {
   const f = fixture(t);
   for (const engine of ['codex', 'kimi', 'codebuddy']) f.add(engine);
   f.add('claude', { locationId: 'managed' });
   await f.updates.startup();
   f.calls.length = 0;
   f.blockers.codex = ['Busy Codex'];
+  f.add('antigravity');
+  await f.updates.check('antigravity');
+  f.calls.length = 0;
+  f.blockers.antigravity = ['Busy Antigravity'];
   f.broken.add('kimi');
   t.mock.method(console, 'warn', () => {});
   await f.updates.runBatch('install');
-  assert.deepEqual(f.calls, ['install:kimi', 'install:codebuddy', 'remote:update']);
-  assert.deepEqual(f.updates.snapshot().batchResult, { operation: 'install', checked: 0, installed: 1, started: 1, failed: 1, skipped: 1 });
+  assert.deepEqual(f.calls, ['install:codex', 'install:kimi', 'install:codebuddy', 'remote:update']);
+  assert.deepEqual(f.updates.snapshot().batchResult, { operation: 'install', checked: 0, installed: 1, started: 1, failed: 1, skipped: 1, waiting: 1 });
   assert.equal(f.versions.codebuddy, '1.10.0');
   assert.equal(f.updates.snapshot().rows.find(row => row.engine === 'kimi').status, 'install_failed');
 });
@@ -128,7 +133,7 @@ test('A newly enabled role and a manual install share version checks and install
   assert.deepEqual(await f.updates.install('codex'), { status: 'skipped' });
   assert.equal(await first, 'checked');
   const install = f.updates.install('codex');
-  assert.equal(f.updates.isInstalling(f.state.roles[0]), true);
+  assert.equal(f.updates.isInstalling(f.state.roles[0]), false);
   assert.equal(await f.updates.check('codex'), 'skipped');
   assert.equal((await install).status, 'installed');
   assert.equal(f.updates.snapshot().count, 0);
@@ -155,4 +160,81 @@ test('The managed npm installer preserves the old version on failed verification
   assert.equal(await replacePackage(options, install), executable);
   assert.equal(fs.readFileSync(executable, 'utf8'), 'New version');
   assert.deepEqual(fs.readdirSync(f.dir).filter(name => name.startsWith('runtime')), ['runtime']);
+});
+
+
+test('Disabled-only runtimes sort last, are not checked in bulk, and still allow individual check', async t => {
+  const f = fixture(t);
+  f.add('kimi', { enabled: false });
+  f.add('codex');
+  f.add('antigravity', { enabled: false });
+  f.add('antigravity');
+  await f.updates.runBatch('check', { localOnly: true });
+  assert.deepEqual(f.calls, ['check:codex', 'check:antigravity', 'check:codebuddy']);
+  assert.deepEqual(f.updates.snapshot().rows.map(row => [row.engine, row.disabled]),
+    [['codex', false], ['antigravity', false], ['codebuddy', false], ['kimi', true]]);
+  assert.equal(await f.updates.check('kimi'), 'checked');
+  assert.equal(f.calls.at(-1), 'check:kimi');
+  assert.equal(f.updates.snapshot().count, 2);
+});
+
+test('Background installation is per Agent, opt-in, and never installs disabled or external Agents', async t => {
+  const f = fixture(t);
+  f.add('codex'); f.add('kimi'); f.add('antigravity', { enabled: false });
+  f.add('codebuddy', { executable: path.join(f.dir, 'external') });
+  f.updates.savePreference('autoCheck', false);
+  for (const engine of ['codex', 'antigravity', 'codebuddy']) f.updates.savePreference('autoInstall', true, engine);
+  f.updates.savePreference('reminders', false);
+  const reopened = new CliUpdates(f.dependencies);
+  await reopened.backgroundTick();
+  assert.deepEqual(f.calls, ['check:codex', 'install:codex']);
+  assert.equal(reopened.row('kimi').autoInstall, false);
+  assert.equal(reopened.row('antigravity').canAutoInstall, false);
+  assert.equal(reopened.row('codebuddy').canAutoInstall, false);
+  assert.equal(reopened.row('codex').installed, '1.10.0');
+  assert.throws(() => reopened.savePreference('autoInstall', true, 'unknown'));
+});
+
+test('Codex remains usable during download and only locks immediately before activation', async t => {
+  const f = fixture(t);
+  f.add('codex');
+  const role = f.state.roles[0];
+  await f.updates.check('codex');
+  const original = f.dependencies.local.codex.install;
+  let attempts = 0;
+  f.dependencies.local.codex.install = async options => {
+    attempts++;
+    assert.equal(f.updates.isInstalling(role), false);
+    const canActivate = () => {
+      const result = options.canActivate();
+      if (result) assert.equal(f.updates.isInstalling(role), true);
+      return result;
+    };
+    return original({ ...options, canActivate });
+  };
+  f.blockers.codex = ['Running task'];
+  await f.updates.install('codex');
+  assert.equal(f.versions.codex, '1.9.0');
+  assert.equal(f.updates.row('codex').pending, 'waiting');
+  await f.updates.backgroundTick();
+  assert.equal(attempts, 1);
+  f.blockers.codex = [];
+  await f.updates.backgroundTick();
+  assert.equal(attempts, 2);
+  assert.equal(f.versions.codex, '1.10.0');
+  assert.equal(f.updates.isInstalling(role), false);
+});
+
+test('Turning off automatic updates during a download prevents activation', async t => {
+  const f = fixture(t);
+  f.add('codex');
+  f.updates.savePreference('autoInstall', true, 'codex');
+  const original = f.dependencies.local.codex.install;
+  f.dependencies.local.codex.install = async options => {
+    f.updates.savePreference('autoInstall', false, 'codex');
+    return original(options);
+  };
+  await f.updates.backgroundTick();
+  assert.equal(f.versions.codex, '1.9.0');
+  assert.equal(f.updates.row('codex').pending, '');
 });

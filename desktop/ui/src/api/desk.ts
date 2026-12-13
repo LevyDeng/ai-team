@@ -95,7 +95,7 @@ export interface UsageEntry {
 export interface FileResult {
   path: string; entries?: { name: string; directory: boolean }[]; text?: string; binary?: boolean; truncated?: boolean
 }
-export interface LocatedCli { engine: string; file?: string; installed?: string; latest?: string; supported: boolean; available?: boolean; unconfigured?: boolean; roles: string[] }
+export interface LocatedCli { engine: string; file?: string; installed?: string; latest?: string; supported: boolean; available?: boolean; unconfigured?: boolean; disabled?: boolean; roles: string[] }
 export interface AppUpdate { status?: string; version?: string; direct?: boolean; error?: string }
 export interface WorkspaceSnapshot {
   projects: Project[]
@@ -117,8 +117,8 @@ export interface WorkspaceSnapshot {
   interfaceMode?: { mode: 'legacy' | 'v2'; v2Available: boolean }
   appPackaged?: boolean
   sourceAppUpdate?: AppUpdate & { build: 'git' | 'zip' }
-  cliLocationScan?: Record<string, { status: string; rows?: LocatedCli[] }>
-  claudeUpdate?: { locationId?: string; state?: string; installed?: string; latest?: string; available?: boolean; reason?: string; phase?: string; error?: string; canRollback?: boolean; checkedAt?: number }
+  cliLocationScan?: Record<string, { status: string; rows?: LocatedCli[]; checkingEngine?: string }>
+  claudeUpdate?: { locationId?: string; state?: string; installed?: string; latest?: string; available?: boolean; reason?: string; phase?: string; error?: string; canRollback?: boolean; checkedAt?: number; disabled?: boolean }
   appVersion: string
 }
 interface Desk extends ManagementDesk, WorkflowDesk {
@@ -128,7 +128,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   settings(input: { keepAwake: boolean; maxJobs: number; theme?: ThemePreference; aiInvites?: InvitePolicy }): Promise<void>
   'theme-set'(theme: ThemePreference): Promise<void>
   'ui-switch'(mode: 'legacy' | 'v2'): Promise<boolean>
-  'cli-location-scan'(id: string): Promise<WorkspaceSnapshot>
+  'cli-location-scan'(id: string, engine?: string): Promise<WorkspaceSnapshot>
   'claude-cli'(action: 'check' | 'update' | 'rollback'): Promise<unknown>
   'app-update-check'(): Promise<AppUpdate>
   'app-update-release-page'(): Promise<void>

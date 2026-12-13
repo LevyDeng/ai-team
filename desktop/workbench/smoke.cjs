@@ -414,6 +414,14 @@ async function run(window,store,app,directory,services) {
         install: async ({ expected }) => { calls.push('install'); installed = expected; return { version: installed, executable }; },
       },
     };
+    const kimi = { ...role, id: 'disabled-kimi-fixture', engine: 'kimi', executable: executable + '-kimi', enabled: false };
+    store.state.roles.push(kimi);
+    const kimiChecks = [];
+    updates.local.kimi = {
+      managed: () => kimi.executable,
+      installed: () => '1.0.0',
+      latest: async () => { kimiChecks.push('check'); return '1.1.0'; },
+    };
     await updates.startup();
     const expect = async (expression, value) => {
       for (let i = 0; i < 40; i++) {
@@ -456,6 +464,19 @@ async function run(window,store,app,directory,services) {
     await expect('window.desk.snapshot().then(value => value.cliUpdates.autoCheck)', false);
     await js('document.querySelector("[data-cli-action=check]").click()');
     await expect('document.querySelector(".cli-update-batch-status").textContent', '1 项已检查');
+    assert.deepEqual(kimiChecks, []);
+    await expect('document.querySelector(".cli-update-rows-disabled .cli-update-row h4").textContent', 'Kimi Code');
+    const kimiCheck = `document.querySelector('.cli-update-rows-disabled button[aria-label="检查 Kimi Code 更新"]')`;
+    await expect(kimiCheck + '.disabled', false);
+    await js(kimiCheck + '.click()');
+    await expect('window.desk.snapshot().then(s => s.cliUpdates.rows.find(row => row.engine === "kimi").latest)', '1.1.0');
+    assert.deepEqual(kimiChecks, ['check']);
+    const autoToggle = `document.querySelector('.cli-update-rows input[aria-label="Codex CLI 自动更新"]')`;
+    await expect(autoToggle + '.checked', false);
+    await js(autoToggle + '.click()');
+    await expect('window.desk.snapshot().then(s => s.cliUpdates.rows.find(row => row.engine === "codex").autoInstall)', true);
+    await js(autoToggle + '.click()');
+    await expect('window.desk.snapshot().then(s => s.cliUpdates.rows.find(row => row.engine === "codex").autoInstall)', false);
     await js('document.querySelector("[data-cli-action=install]").click()');
     await expect('document.querySelector(".cli-update-batch-status").textContent', '1 项已更新');
     assert.deepEqual(calls, ['check', 'check', 'install']);

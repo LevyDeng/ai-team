@@ -97,29 +97,45 @@ class CliLocationScan {
 
   key(location) {
     return JSON.stringify([location.host, location.port, location.username, location.keyPath, location.os, location.control,
-      this.roles(location.id).map(r => [r.id, r.name, r.engine, r.executable, r.provider])]);
+      this.roles(location.id).map(r => [r.id, r.name, r.engine, r.executable, r.provider, r.enabled !== false])]);
   }
 
-  async check(id) {
+  async check(id, engine) {
+    if (engine !== undefined && !Object.hasOwn(entries, engine)) throw new Error('此 Agent 不支持版本检查。');
     const location = this.store.state.locations.find(item => item.id === id);
     if (!supportsScan(location)) throw new Error('此位置不支持 CLI 检查。');
     const key = this.key(location);
     if (this.results.get(id)?.status === 'checking') return;
-    this.results.set(id, { key, status: 'checking' });
+    const previous = this.results.get(id);
+    const previousRows = previous?.key === key ? previous.rows || [] : [];
+    this.results.set(id, { key, status: 'checking', rows: previousRows, checkingEngine: engine });
     this.changed();
     try {
-      const result = await this.scan(location, this.roles(id));
+      const result = await this.scan(location, this.roles(id), engine);
+      if (engine !== undefined) result.rows.push(...previousRows.filter(row => row.engine !== engine));
+      else {
+        const prior = new Map(previousRows.filter(row => row.disabled && row.file)
+          .map(row => [JSON.stringify([row.engine, row.file]), row]));
+        result.rows = result.rows.map(row => {
+          const old = row.disabled && prior.get(JSON.stringify([row.engine, row.file]));
+          return old ? { ...row, installed: old.installed, latest: old.latest, available: old.available, status: old.status } : row;
+        });
+      }
+      result.rows.sort((a, b) => Number(a.disabled) - Number(b.disabled));
       this.results.set(id, { ...result, key, status: 'complete' });
     } catch {
-      this.results.set(id, { key, status: 'failed' });
+      this.results.set(id, { key, status: 'failed', rows: previousRows });
     } finally { this.changed(); }
   }
 
-  async scan(location, roles) {
+  async scan(location, roles, onlyEngine) {
     const local = location.type === 'local';
     const specs = [];
+    const disabledEngines = new Set();
     for (const [engine, commands] of Object.entries(entries)) {
+      if (onlyEngine !== undefined && onlyEngine !== engine) continue;
       const group = roles.filter(role => (role.engine === 'custom-acp' ? 'mcode' : role.engine) === engine);
+      if (group.length && group.every(role => role.enabled === false)) disabledEngines.add(engine);
       for (const role of group) {
         // Legacy Relay containers are checked by their own updater, not the SSH host's PATH.
         if (location.managed && ['codex', 'claude'].includes(engine)) continue;
@@ -146,10 +162,12 @@ class CliLocationScan {
       if (!file && !role) return;
       const compare = local && process.platform === 'win32' ? file?.toLowerCase() : file;
       const key = JSON.stringify([engine, compare || '', file ? '' : command]);
-      const row = rows.get(key) || { engine, file: file || '', roles: [], standalone: false,
+      const row = rows.get(key) || { engine, file: file || '', roles: [], enabledRoles: 0, standalone: false,
         supported: local || (remoteRunnable.has(engine) && (engine !== 'antigravity' || location.control === 'ssh')) };
-      if (role) row.roles.push(role.name);
-      else row.standalone = true;
+      if (role) {
+        row.roles.push(role.name);
+        if (role.enabled !== false) row.enabledRoles++;
+      } else row.standalone = true;
       rows.set(key, row);
     });
 
@@ -171,7 +189,8 @@ class CliLocationScan {
       for (let index; (index = next++) < queue.length;) {
         const row = queue[index];
         row.status = row.file ? 'detected' : 'missing';
-        if (!row.file || !row.supported) continue;
+        row.disabled = disabledEngines.has(row.engine) || (row.roles.length > 0 && row.enabledRoles === 0);
+        if (!row.file || !row.supported || (row.disabled && onlyEngine === undefined)) continue;
         const vars = Object.entries(versionEnv).map(([key, value]) => key + '=' + shellQuote(value)).join(' ');
         try {
           const output = local ? await this.probeLocal(row.file) :
@@ -183,7 +202,7 @@ class CliLocationScan {
         row.available = hasUpdate(row.installed, row.latest);
       }
     }));
-    return { rows: queue.map(({ standalone, ...row }) => ({ ...row, unconfigured: standalone && !row.roles.length })) };
+    return { rows: queue.map(({ standalone, enabledRoles, ...row }) => ({ ...row, unconfigured: standalone && !row.roles.length })) };
   }
 }
 

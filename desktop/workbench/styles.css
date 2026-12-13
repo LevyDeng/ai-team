@@ -249,6 +249,8 @@ label:has(> input:is([type=checkbox],[type=radio]):enabled):hover { color:var(--
 .cli-update-rows { margin-top:14px; }
 .cli-update-row { display:flex;justify-content:space-between;align-items:flex-start;gap:12px 20px;flex-wrap:wrap;border-top:1px solid var(--border);padding:12px 0; }
 .cli-update-row:last-child { padding-bottom:0; }
+.cli-update-row.cli-agent-disabled > div:first-child { color:var(--muted); }
+.cli-agent-auto { display:inline-flex;align-items:center;gap:6px;white-space:nowrap; }
 .cli-update-row h4 { margin:0 0 4px;font-size:14px; }
 .cli-update-row p { margin:3px 0;overflow-wrap:anywhere; }
 .cli-update-notice,.cli-update-batch-status,.cli-update-row .cli-update-status { color:var(--accent-ink); }

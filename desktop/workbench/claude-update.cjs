@@ -17,7 +17,9 @@ class ClaudeUpdater {
   }
   snapshot() {
     const locationId = this.store.state.locations.find(location => location.managed)?.id;
-    return { ...this.state, busy: this.busy, enabled: Boolean(locationId), locationId };
+    const roles = (this.store.state.roles || []).filter(role => role.engine === 'claude' && role.locationId === locationId);
+    return { ...this.state, busy: this.busy, enabled: Boolean(locationId), locationId,
+      disabled: roles.length > 0 && roles.every(role => role.enabled === false) };
   }
   publish(value) { this.state = normalize(value); this.changed(); return this.snapshot(); }
   async upload() {
