@@ -477,6 +477,22 @@ async function run(window,store,app,directory,services) {
     await expect('window.desk.snapshot().then(s => s.cliUpdates.rows.find(row => row.engine === "codex").autoInstall)', true);
     await js(autoToggle + '.click()');
     await expect('window.desk.snapshot().then(s => s.cliUpdates.rows.find(row => row.engine === "codex").autoInstall)', false);
+    const realInstall = updates.local.codex.install;
+    const originalBusyRoles = updates.busyRoles;
+    updates.busyRoles = engine => engine === 'codex' ? ['测试角色'] : [];
+    updates.local.codex.install = async ({ canActivate }) => {
+      assert.equal(canActivate(), false);
+      throw Object.assign(new Error('Fixture role is busy'), { code: 'CLI_ACTIVATION_DEFERRED' });
+    };
+    await js("document.querySelector('.cli-update-rows .cli-install').click()");
+    await expect("document.querySelector('.cli-update-rows .cli-update-status').textContent", '已下载，等待以下角色空闲后自动安装：测试角色。');
+    updates.busyRoles = originalBusyRoles;
+    updates.local.codex.install = async () => {
+      throw Object.assign(new Error('Fixture directory lock'), { code: 'CLI_REPLACEMENT_BLOCKED' });
+    };
+    assert.equal((await updates.install('codex', { resume: true })).status, 'failed');
+    await expect("document.querySelector('.cli-update-rows .cli-update-status').textContent.includes('安装包已保留')", true);
+    updates.local.codex.install = realInstall;
     await js('document.querySelector("[data-cli-action=install]").click()');
     await expect('document.querySelector(".cli-update-batch-status").textContent', '1 项已更新');
     assert.deepEqual(calls, ['check', 'check', 'install']);

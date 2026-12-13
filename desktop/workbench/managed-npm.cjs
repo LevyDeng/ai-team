@@ -89,7 +89,10 @@ async function replacePackage({ target, cache, name, version, minimum, env, veri
         // On Windows the freshly verified executable can still hold a short-lived
         // directory lock. Restore the previous install before yielding to retry.
         if (movedNew || !packageFile || error.syscall !== 'rename' ||
-            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= retryDelays.length) throw error;
+            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        if (attempt >= retryDelays.length) {
+          throw Object.assign(new Error(error.message, { cause: error }), { code: 'CLI_REPLACEMENT_BLOCKED' });
+        }
         await delay(retryDelays[attempt], undefined, { signal });
       }
     }

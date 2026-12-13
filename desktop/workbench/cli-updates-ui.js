@@ -3,6 +3,7 @@
   const statuses = {
     download_interrupted: '下载中断，已保留进度，下次更新可继续。',
     check_failed: '检查失败，请确认网络、代理和托管目录后重试。',
+    replacement_blocked: '系统拒绝替换安装目录，可能是文件占用或权限限制。安装包已保留；请关闭其他正在使用该 Codex CLI 的终端，或检查目录权限后重试。',
     install_failed: '更新失败，请检查网络、Node.js 和目录权限后重新检查。',
     installed: '已安装，之后启动的任务将使用此版本。',
   };
@@ -122,7 +123,8 @@
         if (item.managed) row.versions.title = item.managed;
         else row.versions.removeAttribute('title');
         row.status.textContent = item.pending === 'checking' ? '正在检查…' : item.pending === 'downloading' ? '正在后台下载，可继续使用。' :
-          item.pending === 'waiting' || item.status === 'waiting' ? '已下载，等待 Agent 空闲后安装。' :
+          item.pending === 'waiting' || item.status === 'waiting' ? (item.blockers.length ?
+            '已下载，等待以下角色空闲后自动安装：' + item.blockers.join('、') + '。' : '已下载，等待工作台允许安装，将自动重试。') :
           item.pending === 'installing' ? '正在安装…' :
           item.blockers.length ? '占用中 · ' + item.blockers.join('、') :
           statuses[item.status] || (item.available ? '有新版本可用。' :

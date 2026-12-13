@@ -199,6 +199,23 @@ for (const becomesBusy of [false, true]) {
   });
 }
 
+test('A blocked package replacement is reported separately and remains retryable', async t => {
+  const f = fixture(t);
+  f.add('codex');
+  await f.updates.check('codex');
+  const install = f.dependencies.local.codex.install;
+  f.dependencies.local.codex.install = async () => {
+    throw Object.assign(new Error('Permission denied while renaming the new directory'), { code: 'CLI_REPLACEMENT_BLOCKED' });
+  };
+  assert.deepEqual(await f.updates.install('codex'), { status: 'failed' });
+  const row = f.updates.snapshot().rows.find(item => item.engine === 'codex');
+  assert.equal(row.status, 'replacement_blocked');
+  assert.equal(row.installed, '1.9.0');
+  assert.equal(row.available, true);
+  f.dependencies.local.codex.install = install;
+  assert.equal((await f.updates.install('codex')).status, 'installed');
+});
+
 test('Disabled-only runtimes sort last, are not checked in bulk, and still allow individual check', async t => {
   const f = fixture(t);
   f.add('kimi', { enabled: false });

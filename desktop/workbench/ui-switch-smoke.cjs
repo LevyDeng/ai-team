@@ -747,7 +747,7 @@ async function verifyAgentUpdates(page, store, emit, cliUpdates, cliLocationScan
   const { roles, settings } = store.state;
   const beforeRoles = roles.slice();
   const beforeSettings = settings.cliUpdates;
-  const beforeServices = { local: cliUpdates.local, fetchLocal: cliUpdates.fetchLocal };
+  const beforeServices = { local: cliUpdates.local, fetchLocal: cliUpdates.fetchLocal, busyRoles: cliUpdates.busyRoles };
   const oldScan = cliLocationScan.scan;
   const calls = [];
   try {
@@ -779,6 +779,22 @@ async function verifyAgentUpdates(page, store, emit, cliUpdates, cliLocationScan
     await page('document.querySelector(' + check + ').click()');
     await untilPage(page, 'document.querySelector(".cli-agent-disabled").textContent.includes("1.1.0")');
     assert.deepEqual(calls, ['codex', 'kimi']);
+    await page('document.querySelector(' + auto + ').click()');
+    await untilPage(page, 'window.desk.snapshot().then(s => !s.cliUpdates.rows.find(r => r.engine === "codex").autoInstall)');
+    cliUpdates.busyRoles = engine => engine === 'codex' ? ['测试角色'] : [];
+    cliUpdates.local.codex.install = async ({ canActivate }) => {
+      assert.equal(canActivate(), false);
+      throw Object.assign(new Error('Fixture role is busy'), { code: 'CLI_ACTIVATION_DEFERRED' });
+    };
+    const update = JSON.stringify('button[aria-label="更新 Codex CLI"]');
+    await page('(() => { const confirm = window.confirm; try { window.confirm = () => true; document.querySelector(' + update + ').click(); } finally { window.confirm = confirm; } })()');
+    await untilPage(page, 'document.querySelector(".management-main").textContent.includes("等待以下角色空闲后自动安装：测试角色")');
+    cliUpdates.local.codex.install = async () => {
+      throw Object.assign(new Error('Fixture directory lock'), { code: 'CLI_REPLACEMENT_BLOCKED' });
+    };
+    cliUpdates.busyRoles = beforeServices.busyRoles;
+    assert.equal((await cliUpdates.install('codex', { resume: true })).status, 'failed');
+    await untilPage(page, 'document.querySelector(".management-main").textContent.includes("安装包已保留")');
   } finally {
     store.state.roles = beforeRoles;
     if (beforeSettings) settings.cliUpdates = beforeSettings;

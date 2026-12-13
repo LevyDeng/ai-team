@@ -253,7 +253,8 @@ class CliUpdates {
         return { status: 'skipped' };
       }
       this.results.set(engine, { stamp: this.row(engine).stamp,
-        status: error.code === 'CLI_DOWNLOAD_INTERRUPTED' ? 'download_interrupted' : 'install_failed' });
+        status: error.code === 'CLI_DOWNLOAD_INTERRUPTED' ? 'download_interrupted' :
+          error.code === 'CLI_REPLACEMENT_BLOCKED' ? 'replacement_blocked' : 'install_failed' });
       console.warn('CLI installation failed for %s: %s', engine, error.message);
       return { status: 'failed' };
     } finally {

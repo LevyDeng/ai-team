@@ -47,6 +47,7 @@ const engineNames: Record<string, string> = {
 const cliStatusText: Record<string, string> = {
   download_interrupted: '下载中断，已保留进度，下次更新可继续。',
   check_failed: '检查失败，请确认网络、代理和托管目录后重试。',
+  replacement_blocked: '系统拒绝替换安装目录，可能是文件占用或权限限制。安装包已保留；请关闭其他正在使用该 Codex CLI 的终端，或检查目录权限后重试。',
   install_failed: '更新失败，请检查网络、Node.js 和目录权限后重新检查。',
   installed: '已安装，之后启动的任务将使用此版本。',
 }
@@ -389,7 +390,9 @@ function UpdateCenter({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         const name = engineNames[row.engine] ?? row.engine
         const rowStatus = row.pending === 'checking' ? '正在检查…'
           : row.pending === 'downloading' ? '正在后台下载，可继续使用。'
-          : row.pending === 'waiting' || row.status === 'waiting' ? '已下载，等待 Agent 空闲后安装。'
+          : row.pending === 'waiting' || row.status === 'waiting' ? (blockers.length
+            ? '已下载，等待以下角色空闲后自动安装：' + blockers.join('、') + '。'
+            : '已下载，等待工作台允许安装，将自动重试。')
           : row.pending === 'installing' ? '正在安装…'
             : blockers.length ? '占用中 · ' + blockers.join('、')
               : cliStatusText[row.status || ''] || (row.available ? '有新版本可用。'
