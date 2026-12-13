@@ -54,6 +54,8 @@ const composerApi = desk as ComposerApi | undefined
 const drafts = new Map<string, string>()
 export const readComposerDraft = (chat: Chat) => drafts.get(chat.id) ?? chat.draft ?? ''
 const draftWrites = new Map<string, Promise<unknown>>()
+// Keep the send lock and its eventual error available across chat switches.
+const mobileSends = new Map<string, Promise<string | undefined>>()
 const unsavedDrafts = new Set<string>()
 const draftOwners = new Map<string, symbol>()
 const draftSchedules = new Map<string, number>()
@@ -211,7 +213,10 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const [text, setText] = useState(() => drafts.get(chat.id) ?? chat.draft ?? '')
   const [rounds, setRounds] = useState(chat.maxRounds ?? 1)
   const [autoStop, setAutoStop] = useState(chat.autoStop ?? true)
-  const [busy, setBusy] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [mobileSend, setMobileSend] = useState(() => mobileSends.get(chat.id))
+  const sending = !!mobileSend
+  const busy = working || sending
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [dragging, setDragging] = useState(false)
@@ -372,7 +377,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     if (!desk) return
     if (desk.isMobileWeb) {
       setVoiceMode('web')
-      return
+      return discardWebListening
     }
     let active = true
     const unsubscribe = desk.on('voice-dictation', (state) => {
@@ -437,9 +442,18 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       if (!draftOwners.has(chat.id) && !unsavedDrafts.has(chat.id)) drafts.delete(chat.id)
     }
     const revision = draftRevision.current
-    // Saving a draft does not emit a workspace snapshot. On revisiting a chat,
-    // fetch its actual draft so cross-device or handoff edits are not masked.
-    if (desk && !dirty.current) void desk.snapshot().then(snapshot => {
+    if (mobileSend) {
+      // The user switched away and back before the phone received its acknowledgement.
+      void mobileSend.then(error => {
+        if (draftOwners.get(chat.id) !== owner) return
+        dirty.current = unsavedDrafts.has(chat.id)
+        setText(readComposerDraft(chat))
+        setScheduledAt(draftSchedules.get(chat.id))
+        if (error) setError(error)
+        setMobileSend(undefined)
+      })
+    } else if (desk && !dirty.current) void desk.snapshot().then(snapshot => {
+      // Saving a draft does not emit a snapshot. Fetch cross-device edits on return.
       if (draftOwners.get(chat.id) !== owner || dirty.current || draftRevision.current !== revision) return
       const current = snapshot.chats.find(item => item.id === chat.id)
       if (!current) return
@@ -451,6 +465,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       if (draftOwners.get(chat.id) !== owner) return
       draftOwners.delete(chat.id)
       if (timer.current !== null) clearTimeout(timer.current)
+      if (mobileSends.has(chat.id)) return
       if (dirty.current) {
         const value = drafts.get(chat.id) ?? ''
         void persistDraft(chat.id, value).then(() => {
@@ -464,6 +479,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   useEffect(() => {
     const target = window as Window & { saveDraftNow?: () => Promise<unknown> }
     const saveDraft = async () => {
+      if (mobileSends.has(chat.id)) return mobileSends.get(chat.id)
       if (!dirty.current) return draftWrites.get(chat.id)
       if (timer.current !== null) clearTimeout(timer.current)
       const value = drafts.get(chat.id) ?? ''
@@ -489,13 +505,17 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   }
 
   async function act(action: () => Promise<unknown>, fallback: string) {
-    if (request.current) return
+    if (request.current || mobileSends.has(chat.id)) return
     request.current = true
-    setBusy(true)
+    setWorking(true)
     setError('')
     try { await action() }
-    catch (reason) { setError(actionError(reason, fallback)) }
-    finally { request.current = false; setBusy(false) }
+    catch (reason) {
+      const message = actionError(reason, fallback)
+      setError(message)
+      return message
+    }
+    finally { request.current = false; setWorking(false) }
   }
 
   function insertQuotedPathText(targetPath: string) {
@@ -717,6 +737,15 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     }
   }
 
+  function discardWebListening() {
+    const rec = recognitionRef.current
+    if (!rec) return
+    // stop() can still deliver a final transcript after a manual send.
+    rec.onstart = rec.onresult = rec.onerror = rec.onend = null
+    recognitionRef.current = null
+    try { rec.stop() } catch {}
+  }
+
   function startWebListening() {
     const SpeechRec = getSpeechRecognitionCtor()
     if (!SpeechRec) {
@@ -814,14 +843,21 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
 
   function submit(mode: 'queue' | 'interrupt' | 'steer', overrideText?: string) {
     const bodyText = overrideText !== undefined ? overrideText : text
-    if (!desk || (!bodyText.trim() && !files.length)) return
+    if (!desk || request.current || mobileSends.has(chat.id) || (!bodyText.trim() && !files.length)) return
     if (mode === 'steer' && files.length) {
       setError('插话仅支持文字，请先移除附件。')
       return
     }
     stopWindowsDictationSilently()
     const api = desk
-    void act(async () => {
+    if (api.isMobileWeb && recognitionRef.current) {
+      discardWebListening()
+      setVoiceListening(false)
+      showVoiceStatus('')
+    }
+    const revision = ++draftRevision.current
+    const failure = '消息未发送，请检查角色、附件与项目目录。'
+    const submission = act(async () => {
       if (timer.current !== null) clearTimeout(timer.current)
       const at = mode === 'queue' ? scheduledAt : undefined
       let roleIds: string[] = []
@@ -851,17 +887,28 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       const result = at
         ? await composerApi!['schedule-message']({ ...value, roleIds }, at)
         : await api.send({ ...value, resolveMentions: true })
-      if (result.accepted) {
-        draftRevision.current++
+      if (!result.accepted) throw new Error(failure)
+      chooseTime()
+      if (draftRevision.current === revision && (drafts.get(chat.id) ?? bodyText) === bodyText) {
         drafts.set(chat.id, '')
         markDraftClean('')
         setText('')
-        chooseTime()
         setMentionRange(null)
         setSlashRange(null)
         setExpanded(false)
       }
-    }, '消息未发送，请检查角色、附件与项目目录。')
+    }, failure)
+    if (api.isMobileWeb) {
+      setMentionRange(null)
+      setSlashRange(null)
+      setMobileSend(submission)
+      mobileSends.set(chat.id, submission)
+      void submission.then(() => {
+        mobileSends.delete(chat.id)
+        if (!draftOwners.has(chat.id) && !unsavedDrafts.has(chat.id)) drafts.delete(chat.id)
+        setMobileSend(undefined)
+      })
+    }
   }
 
   function updateText(value: string, caret: number, selectionEnd = caret) {
@@ -1110,7 +1157,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
             onClick={() => insertMention(label)}>@{label}</Button>)}
         </div>}
         <textarea ref={input} aria-label="消息输入框" rows={expanded ? 7 : 3} maxLength={150000}
-          placeholder="发送消息，输入 @ 点名角色" value={text} readOnly={busy}
+          placeholder={sending ? '正在发送…' : '发送消息，输入 @ 点名角色'} value={sending ? '' : text} readOnly={busy}
           aria-autocomplete="list"
           aria-controls={matchingSkills.length ? 'v2-slash-skills' : matchingMentions.length ? 'v2-mentions' : undefined}
           aria-activedescendant={matchingSkills.length ? 'slash-skill-option-' + slashIndex : matchingMentions.length ? 'mention-option-' + mentionIndex : undefined}
@@ -1197,7 +1244,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           }} />
           <span>语音直发</span>
         </label>}
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" onClick={() => {
+        <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" disabled={sending} onClick={() => {
           const from = input.current?.selectionStart ?? text.length
           const to = input.current?.selectionEnd ?? from
           const insertion = from && !isMentionBoundary(text[from - 1]) ? ' @' : '@'
@@ -1210,7 +1257,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
         }}><AtSign /></Button>
         {invocableSkills.length > 0 && <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" className="composer-skills">
+          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={sending} className="composer-skills">
             <Sparkles />技能<ChevronDown />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="tool-popover" side="top" align="start" sideOffset={6}

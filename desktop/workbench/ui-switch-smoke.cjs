@@ -748,6 +748,79 @@ async function verifyPhoneSidebars(phone, page) {
   await untilPage(page, 'innerWidth === 390');
 }
 
+async function verifyPhoneSend(page, bridge, store, emit, chat, legacy = false) {
+  const input = legacy ? '#input' : '.composer textarea';
+  const submit = () => page(legacy ? 'document.querySelector("#send").click()' : 'document.querySelector(".composer-send").click()');
+  const field = 'document.querySelector("' + input + '")';
+  const previous = { inputQueue: chat.inputQueue, queuePaused: chat.queuePaused, draft: chat.draft };
+  const handler = bridge.handlers.get('send');
+  const send = handler.fn;
+  let release;
+  const response = new Promise(resolve => { release = resolve; });
+  // A paused, non-empty queue exercises real phone RPC and draft consumption without starting an agent.
+  chat.inputQueue = [{ id: 'hold', state: 'pending', value: { text: 'Hold queue', files: [], roleIds: chat.roleIds } }];
+  chat.queuePaused = true;
+  handler.fn = async value => {
+    if (value.text === 'Rejected fixture') throw new Error('The input queue is full (20 messages). Remove an entry before sending.');
+    assert(value.chatId === chat.id && chat.queuePaused && chat.inputQueue.length);
+    const result = send(value);
+    await response;
+    return result;
+  };
+  try {
+    emit();
+    await fieldValue(page, input, 'Rejected fixture');
+    await submit();
+    await untilPage(page, legacy ? 'document.querySelector("#toast").textContent.includes("待发送队列已满")' :
+      '!!document.querySelector(".composer [role=alert]")');
+    assert.equal(await page(field + '.value'), 'Rejected fixture');
+    await fieldValue(page, input, 'Phone send fixture');
+    await submit();
+    await untilPage(page, 'document.querySelector(".composer .queue, #input-queue")?.textContent.includes("Phone send fixture")');
+    assert.equal(chat.draft, '');
+    assert.equal(await page(field + '.value'), '', 'Accepted text remained visible while awaiting the phone response');
+    const selectChat = async index => {
+      if (legacy) return page('document.querySelectorAll("[data-chat]")[' + index + '].click()');
+      await page('document.querySelector(".mobile-sidebar-toggle").click()');
+      await page('document.querySelectorAll(".chat-list button")[' + index + '].click()');
+    };
+    await selectChat(1);
+    await untilPage(page, '!' + field + '.readOnly');
+    await selectChat(0);
+    await untilPage(page, field + '.readOnly && ' + field + '.value === ""');
+    await submit();
+    release();
+    await untilPage(page, '!' + field + '.readOnly');
+    assert.equal(await page(field + '.value'), '');
+    assert.equal(chat.inputQueue.length, 2);
+    if (legacy) return;
+
+    await page(`window.SpeechRecognition = class {
+      start() {
+        window.testRecognition = this;
+        this.onstart();
+        this.onresult({ results: [{ isFinal: true, 0: { transcript: 'Voice fixture' } }] });
+      }
+      stop() {}
+    }; document.querySelector(".voice-input-btn").click()`);
+    await untilPage(page, field + '.value === "Voice fixture"');
+    await submit();
+    await untilPage(page, '!' + field + '.readOnly && ' + field + '.value === ""');
+    await fieldValue(page, input, 'Next draft');
+    await page('window.testRecognition.onend?.()');
+    await page('window.saveDraftNow()');
+    assert.equal(await page(field + '.value'), 'Next draft');
+    assert.equal(chat.draft, 'Next draft');
+    assert.equal(chat.inputQueue.length, 3);
+  } finally {
+    release();
+    handler.fn = send;
+    Object.assign(chat, previous);
+    store.save();
+    emit();
+  }
+}
+
 async function verifyPhone(bridge, store, emit, chat, crossChat) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -774,12 +847,14 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await verifyPhoneSidebars(phone, page);
     assert.equal(await page('Boolean(document.querySelector(".rail .rail-phone"))'), false);
     await verifyRolePersona(page, false);
+    await verifyPhoneSend(page, bridge, store, emit, chat);
     await page('document.querySelector(".app-menu-trigger").click()');
     await untilPage(page, '[...document.querySelectorAll("button")].some(b => b.textContent.includes("切换到旧版界面"))');
     await page('[...document.querySelectorAll("button")].find(b => b.textContent.includes("切换到旧版界面")).click()');
     await untilPage(page, 'new URL(location.href).searchParams.get("ui") === "legacy" && Boolean(document.querySelector("[data-page=settings]"))');
     await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
     assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
+    await verifyPhoneSend(page, bridge, store, emit, chat, true);
   } finally {
     phone.destroy();
     await bridge.stop({ persist: false });

@@ -25,7 +25,8 @@ let fileView, fileRequest = 0;
 const terminalViews = new Map();
 const agentTerminalViews=new Map();let agentTerminals=[],activityMode='log';
 const terminalConnectPending=new Set();
-const attachmentTasks=new Map(),sendingChats=new Set();
+const attachmentTasks=new Map(),sendingChats=new Map();
+const mobileDraftWrites = new Map();
 const draftSchedules=new Map();
 const scheduleDateFormat=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const vendorKinds = { antigravity:'Antigravity（反重力）',workbuddy:'WorkBuddy（兼容测试）',kimi:'Kimi Code',cursor:'Cursor Agent',codebuddy:'WorkBuddy',zcode:'ZCode（智谱 GLM）',dsh:'DeepSeek Harness（DSH）','custom-acp':'自定义 ACP' };
@@ -383,7 +384,23 @@ function showPage(next) {
   else if (settingsSection === 'updates') renderUpdateCenter();
   else renderSettings();
 }
-function saveDraftNow() { if (chatId && state?.chats.some(c => c.id === chatId) && !$('composer').hidden) { clearTimeout(draftTimer); const text = $('input').value; const current = state.chats.find(c => c.id === chatId); current.draft = text; return api.draft(chatId, text).catch(e => toast(e.message)); } }
+function writeDraft(id, text) {
+  const write = () => api.draft(id, text).catch(e => toast(api.isMobileWeb ? '草稿保存失败，请检查手机连接。' : e.message));
+  if (!api.isMobileWeb) return write();
+  // A delayed autosave must not arrive after the send has consumed its draft.
+  const previous = mobileDraftWrites.get(id);
+  const pending = previous ? previous.then(write) : write();
+  mobileDraftWrites.set(id, pending);
+  void pending.then(() => { if (mobileDraftWrites.get(id) === pending) mobileDraftWrites.delete(id); });
+  return pending;
+}
+function saveDraftNow() {
+  const current = state?.chats.find(c => c.id === chatId);
+  if (!current || $('composer').hidden || sendingChats.get(chatId)) return;
+  clearTimeout(draftTimer);
+  current.draft = $('input').value;
+  return writeDraft(chatId, current.draft);
+}
 let historyView, messageRenderTimer;
 const visibleMessage = (id, messageId) => historyView?.id === id ? historyView.messages.find(message => message.id === messageId) : undefined;
 function renderHistoryControls() {
@@ -460,7 +477,7 @@ function activateChat({ targetMessageId } = {}) {
   $('chat-avatar').innerHTML = has ? (c.roleIds.length > 1 ? group() : roleButton(c.roleIds[0])) : group();
   $('chat-title').textContent = c?.name || project()?.name || '开始一段对话';
   $('chat-subtitle').textContent = has ? (c.disbandedAt?'群聊已解散':c.workflow?.nodes?c.workflow.nodes.length+' 个步骤':c.roleIds.length+' 名角色参与')+' · '+project().name : workflowFilter ? '从当前项目创建工作流' : '选择项目，邀请你的 AI 角色';
-  $('input').value = c?.draft || ''; renderAttachments();
+  $('input').value = sendingChats.get(c?.id) ? '' : c?.draft || ''; renderAttachments();
   mentions.close(); composerTargetKey = undefined;
   $('rounds').value=c?.maxRounds||1;$('auto-stop').checked=c?.autoStop!==false;
   $('group-flow').hidden = !has || c.roleIds.length < 2; if (has) $('reply-flow').value = c.relayReplies === false ? 'independent' : 'relay';
@@ -1438,24 +1455,38 @@ async function send(summary = false, mode = 'queue') {
   if (!targets.length) { toast('此对话没有已启用的角色，请先启用或邀请一位角色。'); return; }
   if(sendingChats.has(c.id))return;if(attachmentTasks.get(c.id)){toast('正在添加附件，请稍候再发送');return;}
   const files=summary?[]:[...(c.draftAttachments||[])];
-  if ((!text.trim()&&!files.length)||(!summary&&!recipients.content&&!files.length)) return; saveDraftNow();
-  sendingChats.add(c.id);renderAttachments();
+  if ((!text.trim()&&!files.length)||(!summary&&!recipients.content&&!files.length)) return;
+  const saving = saveDraftNow();
+  const clearOnSubmit = api.isMobileWeb && !summary;
+  sendingChats.set(c.id, clearOnSubmit);
   const maxRounds=summary?1:Number($('rounds').value),autoStop=$('auto-stop').checked;
   const selectedAt=!summary&&draftSchedules.get(c.id), at=mode==='queue'&&selectedAt;
   try {
-    if(mode!=='steer')await saveQuick();
+    // Read the selected role and its settings before clearing any mentions.
+    const quick = mode !== 'steer' ? saveQuick() : undefined;
+    if (clearOnSubmit) {
+      $('input').dispatchEvent(new Event('mobile-submit'));
+      $('input').value = '';
+      mentions.close();
+      skillCommands.update();
+    }
+    renderAttachments();
+    await quick;
+    if (clearOnSubmit) await saving;
     const value={chatId:c.id,text,attachmentIds:files.map(file=>file.id),roleIds:targets,rounds:maxRounds,autoStop,summary,mode};
     const result=at?await api['schedule-message'](value,at):await api.send(value);
+    if (clearOnSubmit && !result.accepted) throw new Error('消息未发送，请检查后重试。');
     if(result.accepted&&!summary){
       if(selectedAt&&draftSchedules.get(c.id)===selectedAt)draftSchedules.delete(c.id);
       if(at)toast('已安排定时发送');
       const current=state.chats.find(item=>item.id===c.id);
       if(current){const ids=new Set(files.map(file=>file.id));current.draftAttachments=(current.draftAttachments||[]).filter(file=>!ids.has(file.id));}
+      if (clearOnSubmit && current?.draft === draft) current.draft = '';
       if(chatId===c.id){
         renderScheduleSelection(current);
-        if ($('input').value === draft) {
+        if ($('input').value === (clearOnSubmit ? '' : draft)) {
           $('input').value = '';
-          if (current) current.draft = '';
+          if (current && !clearOnSubmit) current.draft = '';
           mentions.close();
           setInputExpanded(false);
           quickSettings();
@@ -1463,7 +1494,14 @@ async function send(summary = false, mode = 'queue') {
       }
     }
   }
-  catch (e) { toast(attachmentError(e)); }
+  catch (e) {
+    if (clearOnSubmit && chatId === c.id && !$('input').value) {
+      $('input').value = draft;
+      quickSettings();
+    }
+    const message = attachmentError(e);
+    toast(clearOnSubmit && !/[\u3400-\u9fff]/.test(message) ? '未确认发送成功，请检查消息记录和连接后再重试。' : message);
+  }
   finally { sendingChats.delete(c.id);renderAttachments(); }
 }
 function dialog(html, submit, label = '保存') {
@@ -4351,6 +4389,10 @@ function renderAttachments(){
   if(files.length||pending){const hint=document.createElement('small');hint.className='attachment-hint';hint.textContent=pending?'正在添加附件…':'仅发送文件路径，不上传原文件 · 最多 8 个，单个 16 MiB';$('attachments').append(hint);}
   const available = c?.roleIds.some(roleEnabled);
   $('input').placeholder = c && !available ? '此对话没有已启用的角色。可先撰写草稿。' : '发送消息，输入 @ 选择发言角色…';
+  if (api.isMobileWeb) {
+    $('input').readOnly = Boolean(sendingChats.get(c?.id));
+    if ($('input').readOnly) $('input').placeholder = '正在发送…';
+  }
   $('send').disabled=Boolean(pending||sendingChats.has(c?.id)||!available);
   $('interrupt-send').disabled=$('send').disabled;
   renderSteerButton();
@@ -4399,7 +4441,7 @@ $('rounds').oninput = renderDiscussion;
 $('rounds').onchange = () => action(saveDiscussionSettings);
 $('auto-stop').onchange = () => { renderDiscussion(); action(saveDiscussionSettings); };
 $('input').onkeydown = e => { if (skillCommands.keydown(e)||mentions.keydown(e)) { e.preventDefault(); return; } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey) { e.preventDefault(); send(); } };
-$('input').oninput = () => { const id = chatId, text = $('input').value;skillCommands.update(); mentions.update(true); const target = composerRecipients().roleIds.join(','); if (target !== composerTargetKey) { composerTargetKey = target; quickSettings(); } renderSpeakingOrder(); clearTimeout(draftTimer); if (chat()) chat().draft = text; draftTimer = setTimeout(() => api.draft(id,text).catch(e => toast(e.message)),350); };
+$('input').oninput = () => { const id = chatId, text = $('input').value;skillCommands.update(); mentions.update(true); const target = composerRecipients().roleIds.join(','); if (target !== composerTargetKey) { composerTargetKey = target; quickSettings(); } renderSpeakingOrder(); clearTimeout(draftTimer); if (chat()) chat().draft = text; draftTimer = setTimeout(() => writeDraft(id,text),350); };
 $('input').addEventListener('paste', e => { if ([...(e.clipboardData?.items || [])].some(x => x.type.startsWith('image/'))) { e.preventDefault(); action(pasteImage); } });
 $('quick-model').onchange = () => action(async () => {
   const r = quickRole(), chatId = chat()?.id, model = $('quick-model').value.trim();

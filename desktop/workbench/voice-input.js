@@ -390,6 +390,15 @@
     }
 
     sendBtn?.addEventListener('click', () => void stopWindowsDictationSilently());
+    document.getElementById('input')?.addEventListener('mobile-submit', () => {
+      if (!recognition) return;
+      recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+      stopWebListening();
+      recognition = null;
+      listening = false;
+      updateButtonUi();
+      setStatus('');
+    });
 
     if (hasDesktopBridge) {
       voiceBtn.disabled = true;
