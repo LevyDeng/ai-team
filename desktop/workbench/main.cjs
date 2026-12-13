@@ -1427,6 +1427,7 @@ handle('chat-session-reset', (chatId, roleId, expectedSessionId) => {
   return snapshot();
 });
 handle('chat-flow', (chatId, value) => { activeChat(chatId);const chat = store.saveChatFlow(chatId, value); emit(); return chat; });
+handle('chat-default-replies', (chatId, ids) => { activeChat(chatId); const chat = store.saveChatDefaultReplies(chatId, ids); emit(); return chat.defaultReplyRoleIds; });
 handle('chat-order', (chatId, ids) => { activeChat(chatId);const chat = store.saveChatOrder(chatId, ids); emit(); return chat; });
 handle('chat-delete', id => {
   if (inputQueue.dispatching.has(id)||running.has(id)||interactiveAgents.active(id)||[...skills.jobs.values()].some(j=>j.chatId===id)) throw new Error('请先结束此对话中的任务、技能和交互终端。');

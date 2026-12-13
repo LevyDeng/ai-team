@@ -668,6 +668,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
     await verifyMessageCache(page);
+    await verifyQuickDefaultReplies(page, store, emit, chat);
     await verifyPhonePresentation(phone, page);
     await verifyTools(page);
     await verifyWorkflowEntry(page);
@@ -684,6 +685,33 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
   } finally {
     phone.destroy();
     await bridge.stop({ persist: false });
+  }
+}
+
+async function verifyQuickDefaultReplies(page, store, emit, chat) {
+  const selector = 'select[aria-label="默认回复角色"]';
+  const node = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const initial = [...(chat.defaultReplyRoleIds || [])];
+  const beforeOrder = [...chat.roleIds];
+  const members = chat.roleIds.slice(0, 2);
+  assert.equal(members.length, 2);
+  try {
+    store.saveChatDefaultReplies(chat.id, members);
+    emit();
+    await untilPage(page, node + '?.value === "__multiple__" && ' + node + '.getBoundingClientRect().width > 0');
+    const draft = await page('document.querySelector(".composer textarea").value');
+    await fieldValue(page, selector, members[1]);
+    await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
+      JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.join(",") === ' + JSON.stringify(members[1]) + ')');
+    await untilPage(page, node + '?.value === ' + JSON.stringify(members[1]) + ' && !' + node + '.disabled');
+    assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
+    assert.deepEqual(chat.roleIds, beforeOrder);
+    await fieldValue(page, selector, '');
+    await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
+      JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.length === 0)');
+  } finally {
+    store.saveChatDefaultReplies(chat.id, initial);
+    emit();
   }
 }
 
@@ -882,6 +910,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     assert.equal(snapshot.chats.find(row => row.name === '跨项目检索对话').scheduledTasks[0].title, 'Restore this pending message');
   }
   if (stage === '1') {
+    await verifyQuickDefaultReplies(evaluate, store, emit, chat);
     await until('Boolean(document.querySelector("[data-page=settings]"))');
     modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
     await evaluate('document.querySelector("[data-page=roles]").click()');
@@ -939,6 +968,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       await evaluate('document.querySelector(".rail button[title=项目]").click()');
       await until('!document.querySelector(".project-workspace").hidden');
     }
+    await verifyQuickDefaultReplies(evaluate, store, emit, chat);
     if (process.argv.includes('--cli-update-ui-smoke')) {
       await verifyAgentUpdates(evaluate, store, emit, cliUpdates, cliLocationScan);
       console.log('V2 CLI update center smoke checks passed.');

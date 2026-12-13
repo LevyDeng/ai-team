@@ -438,7 +438,7 @@
     'location-setup-ssh-key', 'location-mcp-start', 'location-mcp-stop', 'location-mcp-revoke-directories',
     'location-mcp-revoke-commands', 'location-delete', 'project-save', 'project-move', 'project-delete',
     'project-import-scan', 'project-import-run',
-    'chat-add', 'chat-save', 'chat-role-settings', 'chat-flow', 'chat-discussion', 'chat-order', 'chat-delete',
+    'chat-add', 'chat-save', 'chat-role-settings', 'chat-flow', 'chat-discussion', 'chat-order', 'chat-default-replies', 'chat-delete',
     'draft', 'attachment-stage', 'attachment-remove', 'attachment-restore', 'read', 'send', 'pause', 'settings',
     'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals',
     'terminal-open', 'terminal-input', 'terminal-resize', 'terminal-close', 'models',

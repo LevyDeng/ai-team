@@ -1237,7 +1237,27 @@ function openChatRole(id) {
     }finally{reset.disabled=success||!native;}
   });
 }
+const savingDefaultReplies = new Set();
+function renderDefaultReplySelect() {
+  const c = chat(), picker = $('quick-default-reply');
+  const options = (c?.roleIds || []).filter(roleEnabled).map(id => ({ id, name: role(id).name }));
+  const defaults = options.filter(({ id }) => c.defaultReplyRoleIds?.includes(id));
+  const key = JSON.stringify([options, defaults.map(({ id }) => id)]);
+  if (picker._optionKey !== key) {
+    picker._optionKey = key;
+    picker.replaceChildren(new Option('默认回复：全员', ''));
+    if (defaults.length > 1) {
+      const multiple = new Option('默认回复：' + defaults.length + ' 个角色', '__multiple__');
+      multiple.disabled = true;
+      picker.add(multiple);
+    }
+    for (const { id, name } of options) picker.add(new Option('默认回复：' + name, id));
+  }
+  picker.value = defaults.length > 1 ? '__multiple__' : defaults[0]?.id || '';
+  picker.disabled = options.length === 0 || savingDefaultReplies.has(c?.id);
+}
 function renderSpeakingOrder() {
+  renderDefaultReplySelect();
   const ids = composerRecipients().roleIds, moderatorId = chat()?.moderatorRoleId;
   const text = ids.length ? '发言顺序：' + ids.map(id => role(id)?.name || id).join(' → ')+(chat()?.relayReplies!==false&&roleEnabled(moderatorId)?'；主持人：'+role(moderatorId).name:'') : '暂无可发言角色';
   $('speaking-order').textContent = text; $('speaking-order').title = text;
@@ -4394,6 +4414,20 @@ $('quick-model').onchange = () => action(async () => {
 $('quick-effort').onchange = () => action(saveQuick);
 $('reply-flow').onchange = () => action(async () => { await api['chat-flow'](chatId, $('reply-flow').value !== 'independent'); renderSpeakingOrder(); });
 $('group-order').onclick = openGroupOrder;
+$('quick-default-reply').onchange = () => action(async () => {
+  const c = chat(), id = $('quick-default-reply').value;
+  if (!c || savingDefaultReplies.has(c.id) || id === '__multiple__') return;
+  savingDefaultReplies.add(c.id);
+  renderDefaultReplySelect();
+  try {
+    const ids = await api['chat-default-replies'](c.id, id ? [id] : []);
+    const current = state.chats.find(item => item.id === c.id);
+    if (current) current.defaultReplyRoleIds = ids;
+  } finally {
+    savingDefaultReplies.delete(c.id);
+    if (chatId === c.id) { quickSettings(); renderSpeakingOrder(); }
+  }
+});
 function setInputExpanded(expanded) {
   $('composer').classList.toggle('expanded', expanded);
   const button = $('expand-input');

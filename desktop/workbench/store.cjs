@@ -522,6 +522,14 @@ class Store {
     const maxRounds=require('./discussion.cjs').limit(value.maxRounds);if(typeof value.autoStop!=='boolean')throw new Error('Choose whether AI may end the discussion early.');
     const chat=this.get('chats',chatId);chat.maxRounds=maxRounds;chat.autoStop=value.autoStop;this.save();return chat;
   }
+  saveChatDefaultReplies(chatId, roleIds) {
+    const chat = this.get('chats', chatId);
+    if (!Array.isArray(roleIds)) throw new Error('请选择此群聊中的默认回复角色。');
+    if (roleIds.some(id => !chat.roleIds.includes(id) || !this.state.roles.some(role => role.id === id && role.enabled !== false)))
+      throw new Error('只能选择此群聊中已启用的角色。');
+    chat.defaultReplyRoleIds = conversations.defaultReplies(roleIds, chat.roleIds);
+    this.save(); return chat;
+  }
   saveChatOrder(chatId, roleIds) {
     const chat = this.get('chats', chatId);
     if (!Array.isArray(roleIds) || roleIds.length !== chat.roleIds.length || new Set(roleIds).size !== roleIds.length || roleIds.some(id => !chat.roleIds.includes(id))) throw new Error('Reorder existing participants only.');

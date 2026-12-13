@@ -326,6 +326,8 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 @media (hover: none) { .message-body footer button { opacity: 1; } }
 
 /* Composer controls share one visual weight across themes. */
+.composer-strategy { display:flex; flex-wrap:wrap; align-items:flex-start; gap:0 5px; }
+.composer-quick-default { order:1; max-width:min(176px, 52vw); height:24px; margin-bottom:6px; padding:0 5px; font-size:12px; text-overflow:ellipsis; }
 .composer-strategy > .composer-group { min-height: 24px; margin-bottom: 6px; padding: 0 4px; gap: 5px 8px; }
 .composer .composer-group :is(select, input[type=number]) {
   height: 24px; padding-inline: 5px; border: 0; background: transparent; font-size: 12px;
@@ -615,6 +617,8 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
   .composer-strategy .composer-strategy-toggle {
     display: inline-flex; min-height: 30px; border-radius: 999px; font-size: 12px;
   }
+  .composer-strategy .composer-quick-default { height:30px; margin-bottom:0; }
+  .composer-strategy > .composer-group { order:2; flex-basis:100%; }
   .composer-strategy[data-expanded=false] .composer-group { display: none; }
   .composer-strategy[data-expanded=true] .composer-group { margin: 4px 0 0; }
   .composer-strategy[data-expanded=true] .composer-strategy-toggle svg { transform: rotate(180deg); }

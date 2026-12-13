@@ -339,6 +339,7 @@ dialog { background:var(--canvas); }
 .group-flow select { padding:5px 7px;font-size:12px; }
 #speaking-order { flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden; }
 .group-flow button { flex:none;font-size:12px; }
+#quick-default-reply { flex:none;max-width:min(176px, 43vw);text-overflow:ellipsis; }
 .group-order-row { display:flex;align-items:center;gap:10px;margin-top:12px; }
 .group-order-row .avatar { width:36px;height:36px; }
 .group-order-row span { flex:1;min-width:0;overflow-wrap:anywhere; }

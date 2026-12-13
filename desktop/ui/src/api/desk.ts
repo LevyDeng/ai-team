@@ -187,6 +187,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'chat-flow'(chatId: string, relay: boolean): Promise<Chat>
   'chat-discussion'(chatId: string, input: { maxRounds: number; autoStop: boolean }): Promise<Chat>
   'chat-order'(chatId: string, ids: string[]): Promise<Chat>
+  'chat-default-replies'(chatId: string, ids: string[]): Promise<string[]>
   'chat-role-settings'(chatId: string, roleId: string, input: ChatRoleSettings): Promise<Chat>
   'chat-session-reset'(chatId: string, roleId: string, expectedId?: string): Promise<WorkspaceSnapshot>
   'gemini-web-link'(chatId: string, roleId: string, url: string): Promise<string>

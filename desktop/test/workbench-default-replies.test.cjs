@@ -53,3 +53,29 @@ test('Per-chat defaults persist, migrate safely, reject invalid input atomically
   assert.deepEqual(cleared.defaultReplyRoleIds,[]);
   assert.deepEqual(require('../workbench/conversations.cjs').replyRoleIds(cleared),ids);
 });
+
+test('Quick defaults change only the target chat responder setting', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-quick-replies-'));
+  t.after(() => fs.rmSync(directory, { recursive:true, force:true }));
+  const store = new Store(directory, directory);
+  const projectId = store.state.projects[0].id;
+  const ids = store.state.roles.map(role => role.id);
+  const first = store.createChat({ projectId, name: 'First', roleIds: ids });
+  const other = store.createChat({ projectId, name: 'Other', roleIds: ids });
+  const roster = ids.map((id, index) => ({ ...roles[index], id }));
+  store.saveChatDefaultReplies(other.id, [ids[0], ids[1]]);
+  const before = structuredClone(first);
+  store.saveChatDefaultReplies(first.id, [ids[1]]);
+  assert.deepEqual(first, { ...before, defaultReplyRoleIds: [ids[1]] });
+  assert.deepEqual(resolve('hello', roster, first.defaultReplyRoleIds).roleIds, [ids[1]]);
+  assert.deepEqual(resolve('@Alpha hello', roster, first.defaultReplyRoleIds).roleIds, [ids[0]]);
+  store.state.roles[2].enabled = false;
+  for (const bad of [undefined, null, 'all', ['missing'], [ids[2]]]) {
+    assert.throws(() => store.saveChatDefaultReplies(first.id, bad));
+    assert.deepEqual(first.defaultReplyRoleIds, [ids[1]]);
+  }
+  assert.deepEqual(new Store(directory, directory).get('chats', first.id).defaultReplyRoleIds, [ids[1]]);
+  store.saveChatDefaultReplies(first.id, []);
+  assert.deepEqual(resolve('hello', roster.slice(0, 2), first.defaultReplyRoleIds).roleIds, ids.slice(0, 2));
+  assert.deepEqual(other.defaultReplyRoleIds, ids.slice(0, 2));
+});

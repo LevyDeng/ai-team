@@ -985,6 +985,9 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     {error && !schedulePicker && <p role="alert" className="message-note">{error}</p>}
   </section>
 
+  const replyOptions = roster.filter(role => role.enabled !== false)
+  const configuredReplies = replyOptions.filter(role => chat.defaultReplyRoleIds?.includes(role.id))
+  const defaultReply = configuredReplies.length > 1 ? '__multiple__' : configuredReplies[0]?.id || ''
   const lastDiscussion = chat.lastDiscussion
   const showDiscussionResult = Boolean(lastDiscussion && !running && roster.length > 1)
   const voiceButtonLabel = voiceMode === 'mac'
@@ -1055,6 +1058,16 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         <span>{relayMode ? `接力讨论 · 最多 ${rounds} 轮` : '独立作答'}</span>
         <ChevronDown aria-hidden="true" />
       </Button>
+      <select className="composer-quick-default" aria-label="默认回复角色" title="仅对当前群聊生效，手动 @ 优先。"
+        value={defaultReply} disabled={freeze || !replyOptions.length}
+        onChange={event => {
+          const id = event.currentTarget.value
+          if (id !== '__multiple__') void act(() => desk!['chat-default-replies'](chat.id, id ? [id] : []), '无法设置默认回复角色。')
+        }}>
+        <option value="">默认回复：全员</option>
+        {configuredReplies.length > 1 && <option disabled value="__multiple__">默认回复：{configuredReplies.length} 个角色</option>}
+        {replyOptions.map(role => <option key={role.id} value={role.id}>默认回复：{role.name}</option>)}
+      </select>
       <div className="composer-group" id={strategyId}>
         <select aria-label="群聊上下文传递" value={relayMode ? 'relay' : 'independent'} disabled={freeze}
           onChange={(event) => { const relay = event.target.value === 'relay'; void act(() => desk!['chat-flow'](chat.id, relay), '无法更新群聊模式。') }}>
