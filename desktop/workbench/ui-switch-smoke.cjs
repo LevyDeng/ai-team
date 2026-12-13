@@ -1002,12 +1002,32 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
       assert.equal(await evaluate('window.desk.terminals().then(list => list.some(item => item.id === ' +
         JSON.stringify(terminalId) + ' && item.state !== "ended"))'), true);
 
+      const secondTerminal = await evaluate('window.desk["terminal-open"](' + JSON.stringify(chat.projectId) + ', 0)');
+      try {
+        const expected = await evaluate('window.desk.terminals().then(list => list.filter(item => item.state !== "ended").map(item => item.number))');
+        assert.equal(new Set(expected).size, 2);
+        await evaluate('window.desk["workbench-quit"]()');
+        const quit = switchDialogs.at(-1);
+        assert.equal(quit.title, '退出 AI 小队');
+        assert.deepEqual(quit.buttons, ['取消', '结束任务并退出']);
+        for (const number of expected) assert.ok(quit.detail.split('\n').includes('• 项目终端 · 幻想乡 ARPG · 本机 ' + number));
+        assert.equal(await evaluate('window.desk.terminals().then(list => list.filter(item => item.state !== "ended").length)'), 2);
+        if (!snapshot.sourceAppUpdate) {
+          assert.equal(await evaluate('window.desk["app-update-install"]()'), false);
+          const update = switchDialogs.at(-1);
+          assert.equal(update.title, '安装应用更新');
+          for (const number of expected) assert.ok(update.detail.split('\n').includes('• 项目终端 · 幻想乡 ARPG · 本机 ' + number));
+        }
+      } finally {
+        await evaluate('window.desk["terminal-close"](' + JSON.stringify(secondTerminal) + ')');
+      }
+
       const originalWorkflow = chat.workflow;
       try {
         chat.workflow = { status: 'running' };
         assert.equal(await evaluate('window.desk["ui-switch"]("legacy")'), false);
-        assert.deepEqual(switchDialogs[2]?.buttons, ['确定']);
-        assert.match(switchDialogs[2].detail, /工作流 · 项目讨论组/);
+        assert.deepEqual(switchDialogs.at(-1)?.buttons, ['确定']);
+        assert.match(switchDialogs.at(-1).detail, /工作流 · 项目讨论组/);
         assert.equal(readMode(), 'v2');
       } finally { chat.workflow = originalWorkflow; }
     } finally {

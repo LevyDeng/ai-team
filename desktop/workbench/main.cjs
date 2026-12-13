@@ -2227,13 +2227,13 @@ function showQuitDialog(options) {
   return workbenchWindow ? dialog.showMessageBox(workbenchWindow, options) : dialog.showMessageBox(options);
 }
 
-function restartResources(switching = false) {
+function restartResources(switching = false, closing = false) {
   const tasks = [], terminals = [];
   const roleName = id => store.state.roles.find(role => role.id === id)?.name;
   const projectName = id => store.state.projects.find(project => project.id === id)?.name;
   const label = (...parts) => parts.filter(Boolean).join(' · ');
   for (const [id, job] of running) {
-    if (job.localExecutor) continue;
+    if (job.localExecutor && !closing) continue;
     if (job.phase === 'workflow-plan') {
       const project = store.state.projects.find(item => planJobKey(item.id) === id);
       tasks.push(label('正在生成工作流', project?.name, roleName(job.roleId)));
@@ -2254,7 +2254,7 @@ function restartResources(switching = false) {
       !['running', 'waiting'].includes(terminal.taskState);
     const status = terminal.state === 'opening' ? '正在连接' : terminal.forceStopping ? '正在停止'
       : terminal.taskState === 'running' ? '正在运行' : terminal.taskState === 'waiting' ? '等待确认' : '状态未确认';
-    (idle ? terminals : tasks).push(label(idle ? '空闲角色终端' : '角色终端：' + status,
+    (idle || closing ? terminals : tasks).push(label(idle ? '空闲角色终端' : '角色终端：' + status,
       chatById(terminal.chatId)?.name, roleName(terminal.roleId)));
   }
   for (const manager of terminalManagers.values()) {
@@ -2266,10 +2266,18 @@ function restartResources(switching = false) {
   return { tasks, terminals };
 }
 
-function describeQuitResources(items) {
-  const shown = items.slice(0, 6).map(item => '• ' + item);
+function describeQuitResources(items, limit = 6) {
+  const shown = items.slice(0, limit).map(item => '• ' + item);
   if (items.length > shown.length) shown.push('另有 ' + (items.length - shown.length) + ' 项');
   return shown.join('\n');
+}
+
+function quitResourceDetails() {
+  const { terminals, tasks } = restartResources(false, true);
+  return [
+    terminals.length && '仍连接的终端：\n' + describeQuitResources(terminals, Infinity),
+    tasks.length && '正在运行的任务：\n' + describeQuitResources(tasks),
+  ].filter(Boolean).join('\n\n');
 }
 
 async function confirmRestart(switching = false) {
@@ -2301,7 +2309,9 @@ function updateBusy() {
 
 async function showUpdateBusy() {
   if (!updateBusy()) return false;
-  await showQuitDialog({ type:'info', title:'安装应用更新', message:'请等待任务和 CLI 更新结束，并关闭已连接的终端后重试。', buttons:['确定'], noLink:true });
+  const detail = quitResourceDetails();
+  await showQuitDialog({ type:'info', title:'安装应用更新', message:'请等待任务和 CLI 更新结束，并关闭已连接的终端后重试。',
+    ...(detail ? { detail } : {}), buttons:['确定'], noLink:true });
   return true;
 }
 
@@ -2318,9 +2328,10 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
       if (!await confirmRestart(Boolean(beforeQuit) && !sourceRelaunch)) return false;
     } else if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
       [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
+      const detail = quitResourceDetails();
       const result = await showQuitDialog({
         type: 'warning', title: '退出 AI 小队', message: '有任务正在运行，或有终端仍处于连接状态。',
-        detail: '退出时会尝试停止任务并断开终端。聊天记录和待发送消息会保留。',
+        detail: [detail, '退出时会尝试停止任务并断开终端。聊天记录和待发送消息会保留。'].filter(Boolean).join('\n\n'),
         buttons: ['取消', '结束任务并退出'], defaultId: 0, cancelId: 0, noLink: true,
       });
       if (result.response !== 1) return;
