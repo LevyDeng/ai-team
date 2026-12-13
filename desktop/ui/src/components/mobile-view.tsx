@@ -33,6 +33,39 @@ export function MobileLandscapeButton() {
     }}><img src={phoneIcon} alt="" /></Button>
 }
 
+export function useMobileSidebar(id: string) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  useLayoutEffect(() => {
+    if (!open || !desk?.isMobileWeb) return
+    const panel = document.getElementById(id)
+    const compact = window.matchMedia('(max-width: 960px)')
+    if (!compact.matches || !panel?.parentElement) {
+      setOpen(false)
+      return
+    }
+
+    // Only the covered pane is inert. The title bar and bottom navigation stay usable.
+    const covered = Array.from(panel.parentElement.children).filter(
+      (node): node is HTMLElement => node !== panel && node instanceof HTMLElement && !node.inert,
+    )
+    for (const node of covered) node.inert = true
+    panel.focus({ preventScroll: true })
+    const close = () => setOpen(false)
+    compact.addEventListener('change', close)
+    return () => {
+      compact.removeEventListener('change', close)
+      for (const node of covered) node.inert = false
+      if (panel.contains(document.activeElement) || document.activeElement === document.body) {
+        trigger.current?.focus({ preventScroll: true })
+      }
+    }
+  }, [open, id])
+
+  return { id, open, setOpen, trigger }
+}
+
 export function useMobileReading(viewKey: string | undefined) {
   const mobile = desk?.isMobileWeb === true
   const [readingKey, setReading] = useState<string>()

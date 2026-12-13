@@ -550,7 +550,7 @@ label:has(> input[type=checkbox]:first-child:disabled) { color: var(--text-muted
   .management-workspace { grid-template-columns: 108px minmax(0, 1fr); }
 }
 
-.mobile-chat-toggle, .mobile-chat-scrim, .drawer-project-picker, .composer-strategy .composer-strategy-toggle { display: none; }
+.mobile-sidebar-toggle, .mobile-sidebar-scrim, .drawer-project-picker, .composer-strategy .composer-strategy-toggle { display: none; }
 .workspace-dialog:has(.workflow-panel) { width: min(920px, 94vw); }
 .workspace-dialog.usage-dialog-wide, .workspace-dialog:has(.v2-usage-tabs) { width: min(820px, 94vw); }
 .workspace-dialog.native-quota-open, .workspace-dialog:has(.native-quota-host) { width: min(1120px, 96vw); max-height: 88vh; }
@@ -596,13 +596,19 @@ html[data-mobile-workbench=v2] #mobile-net-banner { position: fixed; z-index: 10
   .drawer-project-picker { display: block; }
   .drawer-project-picker .project-picker { width: 100%; }
   .title-chat h1 { font-size: 15px; }
-  .titlebar .mobile-chat-toggle { display: inline-flex; }
+  .titlebar .mobile-sidebar-toggle { display: inline-flex; }
   .rail { grid-row: 3; grid-column: 1; z-index: 2; display: flex; justify-content: space-around; gap: 0; padding: 0 3px env(safe-area-inset-bottom); border-top: 1px solid var(--border-subtle); }
   .rail button { flex: 1; width: auto; max-width: 90px; height: 42px; }
-  .chat-main, .management-workspace { grid-area: 2 / 1; }
+  .chat-main, .management-workspace, .workspace .projects, .mobile-sidebar-scrim { grid-area: 2 / 1; }
   .workspace .projects { display: none; }
-  .workspace .projects[data-mobile-open=true] { display: flex; position: absolute; inset: calc(48px + env(safe-area-inset-top)) auto calc(42px + env(safe-area-inset-bottom)) env(safe-area-inset-left); z-index: 4; width: min(82vw, 300px); box-shadow: 8px 0 24px #0003; }
-  .mobile-chat-scrim { display: block; position: absolute; z-index: 3; inset: calc(48px + env(safe-area-inset-top)) 0 calc(42px + env(safe-area-inset-bottom)); background: #0005; }
+  .workspace .projects[data-mobile-open=true], .management-workspace[data-mobile-open=true] .management-list {
+    justify-self: start;
+    z-index: 4;
+    width: min(82%, 300px);
+    box-shadow: 8px 0 24px #0003;
+  }
+  .workspace .projects[data-mobile-open=true] { display: flex; }
+  .mobile-sidebar-scrim { display: block; z-index: 3; background: #0005; }
   .tools-wrapper { grid-area: 2 / 1; justify-self: end; align-self: start; z-index: 1; }
   .tools-buttons { gap: 1px; padding: 3px; width: auto; flex-direction: row; border-radius: 0 0 0 8px; }
   .tools-buttons button { width: 32px; height: 32px; }

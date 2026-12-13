@@ -44,8 +44,26 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
 @media (max-width: 960px) {
   html[data-mobile-workbench=v2] .workspace { container: mobile-workspace / size; }
   html[data-mobile-workbench=v2] .workspace .rail > button { min-height: var(--mobile-bottom-rail); }
-  html[data-mobile-workbench=v2] .workspace .projects[data-mobile-open=true],
-  html[data-mobile-workbench=v2] .mobile-chat-scrim { bottom: calc(var(--mobile-bottom-rail) + env(safe-area-inset-bottom)); }
+  html[data-mobile-workbench=v2] .titlebar .mobile-sidebar-toggle { min-width: 44px; }
+  html[data-mobile-workbench=v2] .mobile-sidebar-toggle svg { width: 20px; height: 20px; }
+  html[data-mobile-workbench=v2] .management-workspace { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  html[data-mobile-workbench=v2] .management-workspace > * { grid-area: 1 / 1; }
+  html[data-mobile-workbench=v2] .management-workspace[data-mobile-open=false] .management-list { display: none; }
+  html[data-mobile-workbench=v2] .management-list { padding: 10px; overscroll-behavior: contain; }
+  html[data-mobile-workbench=v2] .management-list header { padding-inline-start: 6px; }
+  html[data-mobile-workbench=v2] .management-list h2 { margin-inline-end: auto; }
+  html[data-mobile-workbench=v2] .management-list button { min-height: 44px; min-width: 44px; }
+  html[data-mobile-workbench=v2] .management-list-search { padding: 8px 0 0; }
+  html[data-mobile-workbench=v2] :is(.management-list-search, .chat-filter) input[type=search] { min-height: 40px; font-size: 16px; }
+  html[data-mobile-workbench=v2] .management-list ul { grid-template-columns: minmax(0, 1fr); }
+  html[data-mobile-workbench=v2] .role-priorities-v2 {
+    width: 100%;
+    min-height: 0;
+    overflow: auto;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html[data-mobile-workbench=v2] .role-priorities-v2 .priority-table button { white-space: nowrap; }
   html[data-mobile-workbench=v2] .tools-buttons > button { width: 44px; height: 44px; }
   html[data-mobile-workbench=v2] .tools-drawer {
     top: calc(98px + env(safe-area-inset-top));
@@ -54,6 +72,12 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
   html[data-mobile-workbench=v2] .chat-scroll { padding-top: 50px; scrollbar-gutter: auto; }
   html[data-mobile-workbench=v2] .composer-toolbar :is(button, .composer-send) { min-height: 40px; }
   html[data-mobile-workbench=v2] .composer-toolbar > button[data-size=icon-sm] { min-width: 40px; }
+}
+
+/* Let the whole drawer scroll when its controls would crowd out the conversations. */
+@container mobile-workspace (max-height: 540px) {
+  html[data-mobile-workbench=v2] .projects { overflow-y: auto; overscroll-behavior: contain; }
+  html[data-mobile-workbench=v2] .projects > * { flex: none; }
 }
 
 /* Use the actual workbench proportions, including the rotated fallback. */
@@ -96,7 +120,7 @@ html[data-mobile-workbench=v2] .workspace[data-reading=true] {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 html[data-mobile-workbench=v2] .workspace[data-reading=true] > :is(.titlebar, .rail),
-html[data-mobile-workbench=v2] .workspace[data-reading=true] .project-workspace > :is(.projects, .tools-wrapper, .mobile-chat-scrim),
+html[data-mobile-workbench=v2] .workspace[data-reading=true] .project-workspace > :is(.projects, .tools-wrapper),
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main > .composer,
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-conversation-header,
 html[data-mobile-workbench=v2] .workspace[data-reading=true] .run-guidance,

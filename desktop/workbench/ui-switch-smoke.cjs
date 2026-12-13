@@ -177,7 +177,7 @@ async function verifyProjectSettings(page, mobile) {
   const modalButton = (label, selector = 'button') =>
     '[...' + modal + '.querySelectorAll(' + JSON.stringify(selector) + ')].find(button => button.textContent.trim() === ' + JSON.stringify(label) + ')';
   if (mobile) {
-    await page('document.querySelector(".mobile-chat-toggle").click()');
+    await page('document.querySelector(".mobile-sidebar-toggle").click()');
     await untilPage(page, 'document.querySelector(".projects[data-mobile-open=true]") !== null');
   }
   await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
@@ -206,7 +206,7 @@ async function verifyProjectSettings(page, mobile) {
   } else {
     await page(modal + '.querySelector("[aria-label=关闭弹窗]").click()');
     await untilPage(page, '!' + dialog);
-    await page('document.querySelector(".mobile-chat-toggle").click()');
+    await page('document.querySelector(".mobile-sidebar-toggle").click()');
   }
 }
 
@@ -237,6 +237,7 @@ async function verifyRolePersona(page, save) {
   const section = 'document.querySelector("#role-form .role-persona")';
   await page(picker + '.click()');
   await untilPage(page, section + '?.open === false');
+  assert(await page('(document.querySelector(".management-list").offsetWidth > 0) === !window.desk.isMobileWeb'));
   assert(await page('Boolean(' + section + '.previousElementSibling?.textContent.includes("连接与权限"))'));
   for (const field of ['defaultDuty', 'persona', 'examples', 'description']) {
     assert(await page(section + '.querySelector("[name=' + field + ']")?.getClientRects().length === 0'));
@@ -276,9 +277,7 @@ async function verifyRolePersona(page, save) {
   }
   await page('document.querySelector(".rail button[title=项目]").click()');
   await untilPage(page, '!document.querySelector(".project-workspace").hidden');
-  if (await page('document.querySelector(".mobile-chat-toggle")?.getClientRects().length > 0')) {
-    await page('document.querySelector(".mobile-chat-toggle[aria-expanded=true]")?.click()');
-  }
+  assert(await page('!window.desk.isMobileWeb || !document.querySelector(".mobile-sidebar-toggle[aria-expanded=true]")'));
 }
 
 async function fieldValue(page, selector, value) {
@@ -627,7 +626,7 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
   const badge = 'document.querySelector("' + scope + ' .project-unread-dot")';
   const label = '跨项目检索验证';
   const option = id => 'Array.from(document.querySelector("' + select + '").options).find(o => o.value === ' + JSON.stringify(id) + ')';
-  if (mobile) await page('if (document.querySelector(".projects").dataset.mobileOpen !== "true") document.querySelector(".mobile-chat-toggle").click()');
+  if (mobile) await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
   assert.equal(await page('Boolean(' + badge + ')'), false);
   unreadChat.unread = true;
   store.save();
@@ -645,10 +644,108 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
     await page(latest + '.click()');
   }
   await untilPage(page, 'window.desk.snapshot().then(value => !value.chats.find(c => c.id === ' + JSON.stringify(unreadChat.id) + ').unread)');
+  if (mobile) {
+    assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
+    await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
+  }
   await fieldValue(page, select, sourceChat.projectId);
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
   await untilPage(page, '!' + badge + ' && ' + option(unreadChat.projectId) + '?.textContent === ' + JSON.stringify(label));
-  if (mobile) await page('if (document.querySelector(".projects").dataset.mobileOpen === "true") document.querySelector(".mobile-chat-toggle").click()');
+  if (mobile) assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
+}
+
+async function verifyPhoneSidebars(phone, page) {
+  const click = selector => page('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  const toggle = '.mobile-sidebar-toggle';
+  const rail = title => click('.rail button[title="' + title + '"]');
+  const closed = 'document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]") && !document.querySelector(".mobile-sidebar-scrim")';
+  const panel = 'document.getElementById(document.querySelector(".mobile-sidebar-toggle").getAttribute("aria-controls"))';
+  const checkClosed = async () => {
+    await untilPage(page, closed);
+    assert.equal(await page(panel + '.offsetWidth'), 0);
+    assert(await page('!document.querySelector(".workspace [inert]")'));
+  };
+  const checkOpen = async () => {
+    await untilPage(page, '!!document.querySelector(".mobile-sidebar-toggle[aria-expanded=true]")');
+    const layout = await page(`(() => {
+      const drawer = ${panel};
+      const box = drawer.getBoundingClientRect();
+      const rail = document.querySelector(".rail").getBoundingClientRect();
+      const content = document.querySelector(".management-main") || document.querySelector(".chat-main");
+      return { left: box.left, width: box.width, viewport: innerWidth, bottom: box.bottom, rail: rail.top,
+        overflow: drawer.scrollWidth - drawer.clientWidth, inert: content.inert,
+        contentOverflow: content.scrollWidth - content.clientWidth,
+        visible: drawer.contains(document.elementFromPoint(10, box.top + 10)),
+        backdrop: document.elementFromPoint(innerWidth - 8, box.top + 8).matches(".mobile-sidebar-scrim"),
+        nav: !!document.elementFromPoint(8, rail.top + 8).closest(".rail") };
+    })()`);
+    assert(layout.left === 0 && layout.width > 200 && layout.width < layout.viewport && layout.bottom <= layout.rail &&
+      !layout.overflow && !layout.contentOverflow && layout.visible && layout.inert && layout.backdrop && layout.nav,
+      JSON.stringify(layout));
+  };
+
+  await checkClosed();
+  await click(toggle);
+  await checkOpen();
+  await click('.chat-list button[aria-current=true]');
+  await checkClosed();
+  phone.setContentSize(320, 700);
+  await untilPage(page, 'innerWidth === 320');
+  for (const title of ['角色', '技能', '位置', '设置']) {
+    await rail(title);
+    await untilPage(page, 'document.querySelector(".management-list")?.ariaLabel === ' + JSON.stringify(title));
+    await checkClosed();
+    assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
+    await click(toggle);
+    await checkOpen();
+    assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
+    if (title === '角色') {
+      await fieldValue(page, '.management-list-search input', 'missing-role-fixture');
+      assert.equal(await page('document.querySelectorAll(".management-list li").length'), 0);
+      await checkOpen();
+      await fieldValue(page, '.management-list-search input', '');
+      await click('.management-list header button');
+      await checkClosed();
+      await untilPage(page, '!!document.querySelector("#priority-new")');
+      await click(toggle);
+    }
+    await click('.management-list li button');
+    await checkClosed();
+  }
+  await rail('设置');
+  await checkOpen();
+  await click('.management-list li:nth-child(2) button');
+  await checkClosed();
+  assert.equal(await page('document.querySelector(".management-main h2").textContent'), '通知设置');
+  phone.setContentSize(844, 390);
+  await untilPage(page, 'innerWidth === 844');
+  await click(toggle);
+  await checkOpen();
+  await click('.mobile-sidebar-scrim');
+  await checkClosed();
+  await click(toggle);
+  await rail('位置');
+  await checkClosed();
+  await click(toggle);
+  await click('.management-list header button');
+  await checkClosed();
+  await fieldValue(page, '.management-main input[name=name]', 'Unsaved location');
+  await click(toggle);
+  await page('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))');
+  await checkClosed();
+  assert(await page('document.activeElement.matches(".mobile-sidebar-toggle")'));
+  assert.equal(await page('document.querySelector(".management-main input[name=name]").value'), 'Unsaved location');
+  await rail('项目');
+  await checkClosed();
+  await click(toggle);
+  await checkOpen();
+  const lastChat = 'document.querySelector(".chat-list li:last-child button")';
+  await page(lastChat + '.scrollIntoView({block:"center"})');
+  assert(await page(lastChat + '.getBoundingClientRect().bottom <= document.querySelector(".rail").getBoundingClientRect().top'));
+  await click(toggle);
+  await checkClosed();
+  phone.setContentSize(390, 844);
+  await untilPage(page, 'innerWidth === 390');
 }
 
 async function verifyPhone(bridge, store, emit, chat, crossChat) {
@@ -674,6 +771,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await verifyWorkflowEntry(page);
     await verifyProjectSettings(page, true);
     await verifyProjectUnread(page, store, emit, chat, crossChat, true);
+    await verifyPhoneSidebars(phone, page);
     assert.equal(await page('Boolean(document.querySelector(".rail .rail-phone"))'), false);
     await verifyRolePersona(page, false);
     await page('document.querySelector(".app-menu-trigger").click()');

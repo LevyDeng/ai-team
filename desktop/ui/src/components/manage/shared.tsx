@@ -44,7 +44,7 @@ export function ManagementList({ title, items, selected, choose, searchable, chi
   const needle = showSearch ? query.trim().toLocaleLowerCase() : ''
   const visible = needle ? items.filter((item) =>
     [item.label, item.detail, item.searchText].filter(Boolean).join(' ').toLocaleLowerCase().includes(needle)) : items
-  return <aside className="management-list" aria-label={title}>
+  return <aside className="management-list" id="management-sidebar" aria-label={title} tabIndex={-1}>
     <header><h2>{title}</h2>{children}</header>
     {showSearch && <div className="management-list-search">
       <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}

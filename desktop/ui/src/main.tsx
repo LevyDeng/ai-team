@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, Folder, List, MapPin, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
+import { BookOpen, Folder, List, MapPin, Menu, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
 import type { LoginResult } from '@/api/management'
@@ -15,7 +15,7 @@ import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
-import { MobileLandscapeButton, useMobileReading, useMobileViewport } from '@/components/mobile-view'
+import { MobileLandscapeButton, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { ChatRoleEditor } from '@/components/chat/chat-role-settings'
 import { Composer, readComposerDraft } from '@/components/chat/composer'
@@ -61,7 +61,6 @@ function App() {
   const [selectedProject, setProject] = useState('')
   const [selectedChat, setChat] = useState('')
   const [startWithChat, setStartWithChat] = useState(false)
-  const [showChats, setShowChats] = useState(false)
   const [workflowRequest, setWorkflowRequest] = useState<{ chatId: string; proposal: Message; sequence: number }>()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -71,6 +70,10 @@ function App() {
   const [login, setLogin] = useState<LoginResult>()
   const [mobilePhoneKey, setMobilePhoneKey] = useState<{ expiring?: boolean; expiresAt?: number } | null>(null)
   const showingChat = page === 'projects'
+  const pageLabel = pages.find(item => item.id === page)!.label
+  const sidebarLabel = showingChat ? '会话列表' : pageLabel + '列表'
+  const { id: sidebarId, open: sidebarOpen, setOpen: setSidebarOpen, trigger: sidebarTrigger } =
+    useMobileSidebar(showingChat ? 'chat-sidebar' : 'management-sidebar')
   const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
   const cliUpdateAvailable = !desk?.isMobileWeb && snapshot?.cliUpdates?.reminders !== false && (snapshot?.cliUpdates?.count || 0) > 0
   const settingsHasUpdate = sourceUpdateAvailable || cliUpdateAvailable
@@ -115,7 +118,7 @@ function App() {
   const openWorkflowProposal = (proposal: Message) => {
     if (!chat || chat.disbandedAt) return
     setWorkflowRequest(previous => ({ chatId: chat.id, proposal, sequence: (previous?.sequence || 0) + 1 }))
-    setShowChats(false)
+    setSidebarOpen(false)
   }
   const workflowRoles = snapshot?.roles.flatMap(role => {
     const location = snapshot.locations.find(item => item.id === role.locationId)
@@ -151,7 +154,13 @@ function App() {
   }, [])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!showingChat || !chat || dialog || document.querySelector('dialog[open]')) return
+      if (dialog || document.querySelector('dialog[open]')) return
+      if (desk?.isMobileWeb && sidebarOpen && event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault()
+        setSidebarOpen(false)
+        return
+      }
+      if (!showingChat || !chat) return
       if (event.key === 'Escape' && currentRun && !event.defaultPrevented) {
         event.preventDefault()
         setRunView(undefined)
@@ -164,7 +173,7 @@ function App() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [showingChat, chat?.id, dialog, Boolean(currentRun)])
+  }, [showingChat, chat?.id, dialog, Boolean(currentRun), sidebarOpen])
   // The portable updater accepts a new version only after its renderer has loaded the workspace.
   useEffect(() => {
     if (connection === 'ready' && !desk?.isMobileWeb) void desk?.['app-update-ready']?.().catch(() => {})
@@ -181,7 +190,7 @@ function App() {
     setLogin(undefined)
     setProject(id)
     setChat('')
-    setShowChats(true)
+    setSidebarOpen(!desk?.isMobileWeb)
     setQuery('')
     setFilter('all')
     try { rememberProjectSelection(id, await desk?.['project-select'](id)) }
@@ -194,7 +203,7 @@ function App() {
     setFilter('all')
     setQuery('')
     setChat(target.id)
-    setShowChats(false)
+    setSidebarOpen(false)
   }
 
   function jumpToMessage(target: SearchLocation) {
@@ -217,12 +226,24 @@ function App() {
     }
     setTrialRole(id)
     setPage('projects')
+    setSidebarOpen(false)
     setDialog('new')
   }
 
   function openNewChat() {
     setTrialRole(undefined)
     setDialog('new')
+  }
+
+  function navigate(id: Page, section: SettingsSection = 'general') {
+    if (desk?.isMobileWeb && page === id && sidebarTrigger.current?.offsetWidth) {
+      setSidebarOpen(open => !open)
+      return
+    }
+    if (id === 'settings') setSettingsSection(section)
+    setPage(id)
+    setLogin(undefined)
+    setSidebarOpen(!desk?.isMobileWeb && id === 'projects')
   }
 
   function changeSendShortcut(value: SendShortcut) {
@@ -268,11 +289,14 @@ function App() {
 
   return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen} data-reading={mobileReading.reading || undefined}>
     <header className="titlebar">
-      {showingChat && <Button className="mobile-chat-toggle" variant="ghost" size="icon-sm" aria-label="会话列表"
-        aria-controls="chat-sidebar" aria-expanded={showChats} onClick={() => setShowChats(!showChats)}><List /></Button>}
+      {(showingChat || (desk?.isMobileWeb && snapshot)) && <Button ref={sidebarTrigger} className="mobile-sidebar-toggle"
+        variant="ghost" size="icon-sm" aria-label={sidebarLabel} aria-controls={sidebarId} aria-expanded={sidebarOpen}
+        onClick={() => setSidebarOpen(open => !open)}>
+        {desk?.isMobileWeb ? (sidebarOpen ? <X /> : <Menu />) : <List />}
+      </Button>}
       <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
-      <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pages.find((item) => item.id === page)?.label}</h1>
+      <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pageLabel}</h1>
         {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
           {participants.map((role) => {
             const meter = chat?.contextMeters?.[role.id]
@@ -292,24 +316,29 @@ function App() {
         onClick={() => setDialog('chat-settings')}><Settings2 /></Button>}
       {desk?.isMobileWeb && showingChat && chat && <Button ref={mobileReading.readingToggle} variant="ghost" size="icon-sm"
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
-        onClick={() => { setShowChats(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
+        onClick={() => { setSidebarOpen(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
         aria-label={id === 'settings' && settingsHasUpdate ? label + (sourceUpdateAvailable ? '，有应用更新' : '，有可用更新') : undefined}
         aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
-        onClick={() => { if (id === 'settings') setSettingsSection('general'); setPage(id); setLogin(undefined); setShowChats(id === 'projects') }}>
+        onClick={() => navigate(id)}>
         <Icon aria-hidden="true" /><span>{label}</span>
         {id === 'settings' && settingsHasUpdate && <i className="source-update-dot" aria-hidden="true" />}
       </Button>)}
       {desk?.isMobileWeb ? <MobileLandscapeButton /> : <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
         aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}
-        onClick={() => { setSettingsSection('phone'); setPage('settings'); setShowChats(false); setLogin(undefined) }}>
+        onClick={() => navigate('settings', 'phone')}>
         <Smartphone aria-hidden="true" /><span>手机</span>
       </Button>}
     </nav>
-    {!showingChat && snapshot && <div className="management-workspace">
+    {sidebarOpen && <button type="button" className="mobile-sidebar-scrim" aria-label={'收起' + sidebarLabel}
+      onClick={() => setSidebarOpen(false)} />}
+    {!showingChat && snapshot && <div className="management-workspace" data-mobile-open={sidebarOpen}
+      onClick={event => {
+        if (sidebarOpen && (event.target as Element).closest('.management-list button')) setSidebarOpen(false)
+      }}>
       {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} />}
       {page === 'skills' && <SkillsPage snapshot={snapshot} />}
       {page === 'locations' && <LocationsPage snapshot={snapshot} />}
@@ -319,8 +348,7 @@ function App() {
     {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
       {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}
     <div className="project-workspace" hidden={!showingChat}>
-    {showChats && <button type="button" className="mobile-chat-scrim" aria-label="收起会话列表" onClick={() => setShowChats(false)} />}
-    <aside className="projects" id="chat-sidebar" data-mobile-open={showChats}>
+    <aside className="projects" id="chat-sidebar" aria-label="会话列表" tabIndex={-1} data-mobile-open={showingChat && sidebarOpen}>
       <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={openNewChat}><Plus /></Button></header>
       <div className="drawer-project-picker">{projectPicker}</div>
       <ProjectOrderControls {...projectOrder} />
@@ -337,7 +365,7 @@ function App() {
       <ul className="chat-list">{filtered.map((item) => {
         const activeRun = snapshot?.running[item.id]
         return <li key={item.id}>
-        <button type="button" aria-current={chat?.id === item.id ? 'true' : undefined} onClick={() => { setChat(item.id); setShowChats(false) }}>
+        <button type="button" aria-current={chat?.id === item.id ? 'true' : undefined} onClick={() => { setChat(item.id); setSidebarOpen(false) }}>
           {item.roleIds.length > 1 ? <Users size={17} /> : <MessageCircle size={17} />}
           <span><strong>{item.name}{item.unread && <i className="unread-dot" aria-label="未读" />}</strong>
           <small>{activeRun ? '运行中…' : item.disbandedAt ? '已解散 · 只读' : item.lastMessage?.text || (item.workflow ? '工作流' : `${item.roleIds.length} 位角色`)}</small></span>
@@ -349,7 +377,7 @@ function App() {
     <main className="chat-main">
       {phoneExpiryMessage && <div className="phone-expiry-banner" role="status">
         <span>{phoneExpiryMessage}</span>
-        {!desk?.isMobileWeb && <Button size="sm" variant="outline" onClick={() => { setSettingsSection('phone'); setPage('settings') }}>管理授权</Button>}
+        {!desk?.isMobileWeb && <Button size="sm" variant="outline" onClick={() => navigate('settings', 'phone')}>管理授权</Button>}
       </div>}
       {mobileReading.reading && <header className="mobile-reading-bar">
         <span>{currentRun ? currentRun.title || '运行记录' : chat?.name}</span>
@@ -415,7 +443,7 @@ function App() {
         initialRoleId={dialog === 'new' ? trialRole : undefined} close={closeWorkspaceDialog}
         onOpenChat={openChatSelection} onRemoved={id => { if (id === chat?.id) setChat('') }}
         getDraft={chat ? () => readComposerDraft(chat) : undefined}
-        onCreated={id => { setFilter('all'); setQuery(''); setChat(id); setShowChats(false) }} />}
+        onCreated={id => { setFilter('all'); setQuery(''); setChat(id); setSidebarOpen(false) }} />}
     </dialog>}
   </div>
 }
