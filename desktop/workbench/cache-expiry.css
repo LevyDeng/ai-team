@@ -1,3 +1,32 @@
+.mobile-chat-model {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.mobile-chat-model span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mobile-chat-model::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+/* Include the chat title in the touch target. */
+.mobile-chat-model::before { content: ""; position: absolute; inset: 0; }
 .composer-toolbar button.persistent-toggle:not([hidden]) {
   display: inline-grid;
   place-items: center;

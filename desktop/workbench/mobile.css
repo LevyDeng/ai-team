@@ -801,6 +801,23 @@ body.mobile-compact .mobile-only-btn {
   flex: none;
 }
 body.mobile-compact .mobile-term-keys { display: flex; }
+body.mobile-compact :is(#quick-model, #quick-effort) { display: none; }
+body.mobile-compact .heading:has(.mobile-chat-model:not([hidden])) { position: relative; }
+body.mobile-compact .mobile-chat-model:not([hidden]) { display: flex; color: var(--green-dark); }
+body.mobile-compact .mobile-chat-model:not([hidden]) + #chat-subtitle { display: none; }
+body.mobile-compact #composer { column-gap: 6px; }
+body.mobile-compact #composer > .composer-toolbar:has(#round-limit-control:not([hidden])) { flex-grow: 1; }
+body.mobile-compact #composer:has(#round-limit-control[hidden]):has(#discussion-result[hidden]) {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+}
+body.mobile-compact #composer:has(#round-limit-control[hidden]):has(#discussion-result[hidden]) > .composer-input {
+  flex: 1 1 140px;
+}
+body.mobile-compact #composer:has(#round-limit-control[hidden]) > .group-flow {
+  flex-basis: 100%;
+  padding-bottom: 6px;
+}
 body.mobile-compact .composer-footer { flex-wrap: wrap; }
 body.mobile-compact .send-split { margin-left: auto; }
 body.mobile-compact :is(.tools-rail, #tools-wide, .send-shortcut-toggle) { display: none !important; }

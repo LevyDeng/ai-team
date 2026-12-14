@@ -485,7 +485,9 @@ async function verifyCacheExpiry(page, store, emit, chat, legacy) {
     assert.equal(await page(ring + '.textContent'), '30分');
     assert.equal(await page(ring + '.title.startsWith(' + JSON.stringify(direct.name) + ')'), true);
     assert(await page('(() => { const el = ' + ring + '; const r = el.getBoundingClientRect(); const input = el.nextElementSibling.getBoundingClientRect();' +
-      'return r.width > 0 && r.right <= input.left && Math.abs(r.top - input.top) < 5 && input.right <= innerWidth && getComputedStyle(el,"::before").backgroundImage.includes("conic-gradient"); })()'));
+      'if (!r.width || r.left < 0 || r.right > innerWidth || !getComputedStyle(el,"::before").backgroundImage.includes("conic-gradient")) return false;' +
+      'if (window.desk.isMobileWeb) return !input.width && !document.querySelector("#quick-effort, .quick-effort")?.offsetWidth;' +
+      'return r.right <= input.left && Math.abs(r.top - input.top) < 5 && input.right <= innerWidth; })()'));
     cacheWindow.model = 'other-model';
     emit();
     await untilPage(page, '!' + ring);
@@ -494,6 +496,29 @@ async function verifyCacheExpiry(page, store, emit, chat, legacy) {
     emit();
     await untilPage(page, ring + '?.dataset.tier === "1"');
     await untilPage(page, '!' + ring);
+    if (await page('window.desk.isMobileWeb')) {
+      const role = store.get('roles', id);
+      const original = role.model;
+      const groupModel = chat.roleSettings[id].model;
+      for (const value of ['phone-model-fixture', '']) {
+        const trigger = 'document.querySelector(".mobile-chat-model")';
+        assert(await page(`(() => {
+          const button = ${trigger};
+          const box = button.getBoundingClientRect();
+          return box.width > 0 && box.bottom < 80 && box.right <= innerWidth &&
+            button.contains(document.elementFromPoint(box.left + 5, box.top + 5));
+        })()`));
+        await page(trigger + '.click()');
+        await untilPage(page, '!!document.querySelector("dialog[open] .model-picker input")');
+        await fieldValue(page, 'dialog[open] .model-picker input', value);
+        await page('document.querySelector("dialog[open] button[type=submit]").click()');
+        await untilPage(page, '!document.querySelector("dialog[open]") && ' + trigger + '.textContent === ' +
+          JSON.stringify(value || original || '选择模型'));
+        assert.equal(direct.roleSettings[id].model, value);
+        assert.equal(role.model, original);
+        assert.equal(chat.roleSettings[id].model, groupModel);
+      }
+    }
   } finally {
     direct.nativeSessions = before;
     emit();
@@ -1112,6 +1137,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await verifyLegacyPhoneSidebars(phone, page, chat, crossChat);
     await require('./reply-video-smoke.cjs').verify(page, bridge, store, emit, chat);
     await verifyCacheExpiry(page, store, emit, chat, true);
+    await verifyQuickDefaultReplies(page, store, emit, chat);
     await verifyPersistentMode(page, store, emit, chat);
     await verifyPhoneSend(page, bridge, store, emit, chat, true);
   } finally {
@@ -1128,8 +1154,10 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
   const members = chat.roleIds.slice(0, 2);
   const legacy = await page('!!document.getElementById("quick-model")');
   const previousSessions = chat.nativeSessions;
+  const previousDiscussion = chat.lastDiscussion;
   assert.equal(members.length, 2);
   try {
+    if (legacy) chat.lastDiscussion = { state: 'answered', rounds: 1, maxRounds: 1 };
     if (legacy) chat.nativeSessions = { ...previousSessions, [members[1]]: {
       cacheWindow: { model: '', estimatedTtlMinutes: 5, estimatedExpiresAt: Date.now() + 280000 },
     } };
@@ -1144,8 +1172,20 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
     await untilPage(page, node + '?.value === ' + JSON.stringify(members[1]) + ' && !' + node + '.disabled');
     if (legacy) {
       await untilPage(page, 'document.querySelector("#quick-cache:not([hidden])")?.textContent === "5分"');
+      assert(await page(`(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const status = box('#discussion-result'), model = box('#quick-model');
+        if (window.desk.isMobileWeb) return !model.width && box('.mobile-chat-model').width > 0 &&
+          box('#quick-cache').right <= box('#expand-input').left && box('#expand-input').right <= innerWidth;
+        return status.width && model.width && status.right <= model.left && status.top < model.bottom &&
+          model.top < status.bottom && box('#expand-input').right <= box('#composer').right;
+      })()`), 'Model controls should fit the current chat layout');
       await fieldValue(page, selector, members[0]);
       await untilPage(page, 'document.getElementById("quick-cache").hidden && !' + node + '.disabled');
+      if (await page('window.desk.isMobileWeb')) {
+        const name = store.get('roles', members[0]).name;
+        assert(await page('document.querySelector(".mobile-chat-model").ariaLabel.startsWith(' + JSON.stringify(name) + ')'));
+      }
     }
     assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
     assert.deepEqual(chat.roleIds, beforeOrder);
@@ -1154,6 +1194,7 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
       JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.length === 0)');
   } finally {
     if (legacy) chat.nativeSessions = previousSessions;
+    if (legacy) chat.lastDiscussion = previousDiscussion;
     store.saveChatDefaultReplies(chat.id, initial);
     emit();
   }

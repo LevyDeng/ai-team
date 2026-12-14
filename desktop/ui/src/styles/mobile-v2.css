@@ -42,6 +42,16 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
 }
 
 @media (max-width: 960px) {
+  html[data-mobile-workbench=v2] .title-chat:has(.mobile-chat-model) {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    height: 100%;
+    gap: 0;
+  }
+  html[data-mobile-workbench=v2] .mobile-chat-model { display: flex; color: var(--focus-ring); }
+  html[data-mobile-workbench=v2] .composer-toolbar :is(.composer-model input, .quick-effort) { display: none; }
   html[data-mobile-workbench=v2] .workspace { container: mobile-workspace / size; }
   html[data-mobile-workbench=v2] .workspace .rail > button { min-height: var(--mobile-bottom-rail); }
   html[data-mobile-workbench=v2] .titlebar .mobile-sidebar-toggle { min-width: 44px; }

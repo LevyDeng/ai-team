@@ -1061,9 +1061,19 @@ function quickSettings() {
   const r=quickRole(), ids=composerRecipients().roleIds;
   composerTargetKey=ids.join(',');
   const hidden=!r || usesExternalConversation(r.engine);
-  $('quick-model').hidden=hidden||r?.engine==='zcode';$('quick-effort').hidden=hidden||!supportsEffort(r?.engine);
+  const modelInput = $('quick-model');
+  modelInput.hidden = hidden || r.engine === 'zcode';
+  $('quick-effort').hidden = hidden || !supportsEffort(r.engine);
   const saved=chat()?.roleSettings?.[r?.id];
-  $('quick-model').value=r?.model||'';
+  modelInput.value = r?.model || '';
+  modelInput.title = modelInput.hidden ? '' : r.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色';
+  const mobileModel = document.querySelector('.mobile-chat-model');
+  mobileModel.hidden = !api.isMobileWeb || modelInput.hidden || Boolean(chat()?.disbandedAt);
+  if (!mobileModel.hidden) {
+    mobileModel.querySelector('span').textContent = r.model || '选择模型';
+    mobileModel.setAttribute('aria-label', r.name + ' · 本对话模型设置，' + (r.model || '跟随角色'));
+    mobileModel.onclick = () => openChatRole(r.id);
+  }
   refreshCacheExpiry(r);
   renderQuickCatalog(r?.id);
   if(hidden)return;
@@ -1229,8 +1239,10 @@ function openChatRole(id) {
     const effort=cursor ? '' : $('chat-effort').value;
     assertEffort(modelOffering(roleCatalogs.get(id)||[],model||role(id)?.model),effort||role(id)?.effort);
     const compact=$('chat-native-compact');
-    await api['chat-role-settings'](c.id, id, {model,effort,...(compact&&!$('chat-native-compact-field').hidden&&{nativeCompactTokens:readNativeCompactionField('chat-native-compact','')}),...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
+    const updated = await api['chat-role-settings'](c.id, id, {model,effort,...(compact&&!$('chat-native-compact-field').hidden&&{nativeCompactTokens:readNativeCompactionField('chat-native-compact','')}),...(codexSpeed && {codexSpeed:$('chat-codex-speed').value}),
       ...(!$('chat-cache-ttl-field').hidden && {promptCacheTtl:$('chat-cache-ttl').value}),...readRole()});
+    // The phone's batched state event may arrive after the save response.
+    if (chatId === c.id) chat().roleSettings[id] = updated.roleSettings[id];
     quickSettings(); toast('已保存本对话的角色设置');
   });
   if (codexSpeed) {
@@ -1395,6 +1407,7 @@ function openSkillSources(){
   },'应用并刷新');
 }
 async function saveQuick() {
+  if (document.body.classList.contains('mobile-compact')) return;
   const r=quickRole();if(!r||usesExternalConversation(r.engine))return;
   const model=$('quick-model').value.trim(), effort=$('quick-effort').value;
   assertEffort(quickOffering(r),effort||role(r.id)?.effort);
@@ -4715,7 +4728,7 @@ api.on('state', value => {
     renderProjectOptions();
     if (previousChat !== chatId || historyView?.id !== chat()?.id) activateChat();
     else {
-      if (composerRecipients().roleIds.join(',') !== composerTargetKey) quickSettings();
+      if (document.body.classList.contains('mobile-compact') || composerRecipients().roleIds.join(',') !== composerTargetKey) quickSettings();
       else refreshCacheExpiry();
       renderMessages();
       renderAttachments();

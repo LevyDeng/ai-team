@@ -63,6 +63,7 @@ const draftSchedules = new Map<string, number>()
 
 const VOICE_AUTO_SEND_KEY = 'ai_team_voice_auto_send'
 const externalConversationEngines = new Set(['gemini-web', 'slack-chat', 'zcode'])
+export const supportsQuickModel = (engine?: string) => !externalConversationEngines.has(engine || '')
 const defaultEfforts = ['low', 'medium', 'high', 'xhigh']
 const effortLabels: Record<string, string> = {
   none: '关闭推理',
@@ -282,7 +283,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const [model, setModel] = useState(roleSettings?.model || '')
   const [effort, setEffort] = useState(roleSettings?.effort || '')
   const [persistentKey, setPersistentKey] = useState('')
-  const showQuickModel = Boolean(single && !externalConversationEngines.has(single.engine || ''))
+  const showQuickModel = Boolean(single && supportsQuickModel(single.engine))
   const showQuickEffort = Boolean(showQuickModel && single && roleRules.supportsEffort(single.engine || ''))
   const relayMode = chat.relayReplies !== false
 
@@ -1293,6 +1294,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           <span className="composer-model">
             <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
             <input aria-label="对话模型" list={modelListId} value={model} maxLength={200}
+              title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
               onChange={(event) => setModel(event.target.value)}
               onBlur={() => {
                 const nextModel = model.trim()
@@ -1308,7 +1310,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           <datalist id={modelListId}>
             {catalog.map((item) => <option key={item.id} value={item.id} label={item.label || undefined} />)}
           </datalist>
-          {showQuickEffort && <select aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
+          {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
             const nextEffort = event.target.value
             setEffort(nextEffort)
             void saveQuickRoleSettings(model, nextEffort)

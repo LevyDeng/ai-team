@@ -18,7 +18,7 @@ import { WorkbenchMenu } from '@/components/workbench-menu'
 import { MobileLandscapeButton, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { ChatRoleEditor } from '@/components/chat/chat-role-settings'
-import { Composer, readComposerDraft } from '@/components/chat/composer'
+import { Composer, readComposerDraft, supportsQuickModel } from '@/components/chat/composer'
 import { ImportProjects, NewChat } from '@/components/chat/project-dialogs'
 import { MessageSearch, type MessageJump, type SearchLocation } from '@/components/chat/message-search'
 import { ProjectOrderControls, rememberProjectSelection, useProjectOrder, useProjectSearch } from '@/components/chat/project-navigation'
@@ -144,6 +144,9 @@ function App() {
     }
   }
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
+  const mobileRole = desk?.isMobileWeb && !chat?.disbandedAt && participants.length === 1 &&
+    supportsQuickModel(participants[0].engine) ? participants[0] : undefined
+  const mobileModel = mobileRole && (chat?.roleSettings?.[mobileRole.id]?.model || mobileRole.model)
   const chatRole = participants.find(role => role.id === chatRoleId) || snapshot?.roles.find(role => role.id === chatRoleId)
   const currentActivityRequest = activityRequest?.chatId === chat?.id ? activityRequest : undefined
 
@@ -297,6 +300,11 @@ function App() {
       <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
       <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pageLabel}</h1>
+        {showingChat && mobileRole && <button type="button" className="mobile-chat-model" aria-haspopup="dialog"
+          aria-label={mobileRole.name + ' · 本对话模型设置，' + (mobileModel || '跟随角色')}
+          onClick={() => { setChatRoleId(mobileRole.id); setDialog('chat-role-settings') }}>
+          <span>{mobileModel || '选择模型'}</span>
+        </button>}
         {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
           {participants.map((role) => {
             const meter = chat?.contextMeters?.[role.id]
