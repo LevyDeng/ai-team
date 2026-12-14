@@ -15,7 +15,7 @@ import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
-import { MobileLandscapeButton, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
+import { MobileLandscapeButton, useMobileLandscape, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { ChatRoleEditor } from '@/components/chat/chat-role-settings'
 import { Composer, readComposerDraft, supportsQuickModel } from '@/components/chat/composer'
@@ -70,6 +70,8 @@ function App() {
   const [login, setLogin] = useState<LoginResult>()
   const [mobilePhoneKey, setMobilePhoneKey] = useState<{ expiring?: boolean; expiresAt?: number } | null>(null)
   const showingChat = page === 'projects'
+  const landscape = useMobileLandscape()
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null)
   const pageLabel = pages.find(item => item.id === page)!.label
   const sidebarLabel = showingChat ? '会话列表' : pageLabel + '列表'
   const { id: sidebarId, open: sidebarOpen, setOpen: setSidebarOpen, trigger: sidebarTrigger } =
@@ -326,6 +328,7 @@ function App() {
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
         onClick={() => { setSidebarOpen(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
+      {landscape && showingChat && <div className="landscape-tools-slot" ref={setToolsSlot} inert={sidebarOpen} />}
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
@@ -355,7 +358,7 @@ function App() {
     </div>}
     {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
       {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}
-    <div className="project-workspace" hidden={!showingChat}>
+    <div className="project-workspace" hidden={!showingChat} data-landscape={landscape || undefined}>
     <aside className="projects" id="chat-sidebar" aria-label="会话列表" tabIndex={-1} data-mobile-open={showingChat && sidebarOpen}>
       <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={openNewChat}><Plus /></Button></header>
       <div className="drawer-project-picker">{projectPicker}</div>
@@ -415,7 +418,8 @@ function App() {
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
       roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
       loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
-      startCollapsed={startWithChat} workflow={workflow} workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
+      toolsSlot={toolsSlot} startCollapsed={startWithChat || landscape} workflow={workflow}
+      workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}
       ref={bindDialog} onClose={event => {

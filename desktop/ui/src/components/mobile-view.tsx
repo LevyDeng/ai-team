@@ -12,6 +12,27 @@ declare global {
   }
 }
 
+function isMobileLandscape() {
+  return !!desk?.isMobileWeb && window.matchMedia('(max-width: 960px)').matches &&
+    (window.matchMedia('(orientation: landscape)').matches || window.aiTeamMobileView?.landscape() === true)
+}
+
+export function useMobileLandscape() {
+  const [landscape, setLandscape] = useState(isMobileLandscape)
+  useLayoutEffect(() => {
+    if (!desk?.isMobileWeb) return
+    const sync = () => setLandscape(isMobileLandscape())
+    window.addEventListener('resize', sync)
+    window.addEventListener('ai-team-landscape', sync)
+    sync()
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('ai-team-landscape', sync)
+    }
+  }, [])
+  return landscape
+}
+
 export function MobileLandscapeButton() {
   const [landscape, setLandscape] = useState(() => window.aiTeamMobileView?.landscape() === true)
   const [busy, setBusy] = useState(false)

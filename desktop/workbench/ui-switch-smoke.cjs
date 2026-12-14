@@ -611,6 +611,40 @@ async function verifyRemainingParity(page, store, chat, target) {
   await page('window.saveDraftNow()');
 }
 
+async function verifyLandscapeTools(page) {
+  const toggle = 'document.querySelector(".titlebar > :last-child.landscape-tools-slot > button:only-child")';
+  const drawer = 'document.querySelector(".tools-drawer")';
+  const choices = 'document.querySelector(".landscape-tools")';
+  await untilPage(page, toggle + '?.querySelector(".lucide-chevrons-left") && !document.querySelector(".tools-buttons, .tools-drawer")');
+  assert(await page(toggle + '.offsetWidth >= 44 && ' + toggle + '.offsetHeight >= 44'));
+  assert(await page('document.querySelector(".chat-main").offsetWidth === document.querySelector(".workspace").clientWidth'));
+  assert.equal(await page('getComputedStyle(document.querySelector(".chat-scroll")).paddingTop'), '0px');
+  await page(toggle + '.click()');
+  await untilPage(page, drawer + '?.dataset.choosing === "true" && !!' + toggle + '.querySelector(".lucide-chevrons-right")');
+  assert.deepEqual(await page('Array.from(' + choices + '.children, b => b.textContent)'), ['项目终端', '任务输出', '项目文件', '工作流']);
+  assert(await page(drawer + '.scrollHeight <= ' + drawer + '.clientHeight && !document.querySelector(".tools-drawer .tool-controls, .tools-wide-toggle")'));
+  for (const name of ['项目文件', '工作流', '项目终端', '任务输出']) {
+    await page('Array.from(' + choices + '.children).find(b => b.textContent === "' + name + '").click()');
+    await untilPage(page, choices + '?.querySelector("[aria-pressed=true]")?.textContent === "' + name + '"');
+    assert(await page(choices + '.scrollWidth <= ' + choices + '.clientWidth'));
+    assert(await page(drawer + '.offsetHeight === document.querySelector(".chat-main").offsetHeight'));
+    if (name === '工作流') assert(await page('!!document.querySelector(".workflow-drawer-body")'));
+  }
+  await page('document.querySelector(".tools-wide-toggle").click()');
+  await untilPage(page, drawer + '.offsetWidth === document.querySelector(".workspace").clientWidth');
+  await page('document.querySelector(".tools-wide-toggle").click()');
+  await page(toggle + '.click()');
+  await untilPage(page, '!' + drawer);
+  await page(toggle + '.click()');
+  await untilPage(page, drawer + '?.dataset.choosing === "true"');
+  await page('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}))');
+  await untilPage(page, '!' + drawer + ' && document.activeElement === ' + toggle);
+  await page(toggle + '.click()');
+  await untilPage(page, drawer + '?.dataset.choosing === "true"');
+  await page('document.querySelector(".chat-main").dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}))');
+  await untilPage(page, '!' + drawer);
+}
+
 async function verifyPhonePresentation(phone, page) {
   const main = 'document.querySelector(".workspace")';
   const nav = 'document.querySelector(".rail")';
@@ -648,24 +682,23 @@ async function verifyPhonePresentation(phone, page) {
   assert(rotated[0] > rotated[1], 'expected wide landscape layout, got ' + rotated.join('×'));
   assert.equal(await page(landscapeButton + '.getAttribute("aria-pressed")'), 'true');
   assert.equal(await page('getComputedStyle(' + landscapeButton + '.querySelector("img")).transform'), 'none');
-  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'column');
-  assert(await page('document.querySelector(".chat-main").clientWidth + ' + toolbar + '.offsetWidth <= ' + main + '.clientWidth'));
-  await page('document.querySelector(".tools-buttons button[aria-label=项目终端]").click()');
-  await untilPage(page, '!!document.querySelector(".tools-drawer")');
-  assert(await page('document.querySelector(".tools-drawer").offsetLeft < 0'));
-  assert(await page('document.querySelector(".tools-drawer").offsetHeight === ' + toolbar + '.offsetHeight'));
-  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await verifyLandscapeTools(page);
   await page(landscapeButton + '.click()');
   await untilPage(page, '!document.body.classList.contains("mobile-force-landscape")');
   assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'row');
 
-  // Physical viewport rotation should dock the bar as well, without the fallback class.
+  // Physical viewport rotation should use the same picker without the fallback class.
   phone.setContentSize(844, 390);
   await untilPage(page, 'innerWidth === 844 && matchMedia("(orientation: landscape)").matches');
-  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'column');
+  await verifyLandscapeTools(page);
+  phone.setContentSize(568, 320);
+  await untilPage(page, 'innerWidth === 568');
+  await verifyLandscapeTools(page);
+  await page('document.querySelector(".landscape-tools-slot button").click()');
+  await untilPage(page, '!!document.querySelector(".tools-drawer[data-choosing]")');
 
   phone.setContentSize(320, 700);
-  await untilPage(page, 'innerWidth === 320');
+  await untilPage(page, 'innerWidth === 320 && !document.querySelector(".tools-drawer, .landscape-tools-slot") && !!' + toolbar);
   assert(await page(main + '.scrollWidth <= 320'));
   assert(await page('document.querySelector(".composer-send").getBoundingClientRect().right <= 320'));
   await verifyUserMessageActions(page, '.reading-column .message-user:has(footer > button + button)');

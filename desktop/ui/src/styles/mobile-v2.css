@@ -90,38 +90,48 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
   html[data-mobile-workbench=v2] .projects > * { flex: none; }
 }
 
-/* Use the actual workbench proportions, including the rotated fallback. */
-@container mobile-workspace (aspect-ratio > 1) {
-  html[data-mobile-workbench=v2] .project-workspace {
-    --mobile-tools-width: 48px;
-  }
-  html[data-mobile-workbench=v2] .chat-main { margin-inline-end: var(--mobile-tools-width); }
-  html[data-mobile-workbench=v2] .chat-scroll { padding-top: 0; }
-  html[data-mobile-workbench=v2] .tools-wrapper {
-    position: relative;
-    align-self: stretch;
-    width: var(--mobile-tools-width);
-  }
-  html[data-mobile-workbench=v2] .tools-buttons {
-    flex-direction: column;
-    justify-content: flex-start;
-    width: 100%;
-    border-radius: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  html[data-mobile-workbench=v2] .tools-buttons > button { flex: none; }
-  html[data-mobile-workbench=v2] .tools-wrapper .tools-drawer {
-    position: absolute;
-    inset: 0 100% 0 auto;
-    max-width: calc(100cqw - var(--mobile-tools-width));
-    box-shadow: -4px 0 24px rgb(0 0 0 / .18);
-  }
-  html[data-mobile-workbench=v2] .tools-wrapper[data-wide=true] .tools-drawer {
-    width: calc(100cqw - var(--mobile-tools-width));
-  }
-  html[data-mobile-workbench=v2] .workspace[data-reading=true] .chat-main { margin-inline-end: 0; }
+/* Keep both native and simulated landscape tools within the chat grid cell. */
+.landscape-tools-slot { display: flex; flex: none; }
+.landscape-tools-slot button { width: 44px; height: 44px; }
+.landscape-tools-slot button[aria-expanded=true],
+.landscape-tools button[aria-pressed=true] { background: var(--accent-soft); color: var(--text-primary); }
+html[data-mobile-workbench=v2] [data-landscape] .chat-scroll { padding-top: 0; }
+.project-workspace[data-landscape] .tools-wrapper {
+  position: relative;
+  place-self: stretch;
+  pointer-events: none;
 }
+html[data-mobile-workbench=v2] [data-landscape] .tools-wrapper .tools-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  max-width: 100%;
+  padding: 4px 8px 8px;
+  gap: 5px;
+  pointer-events: auto;
+  box-shadow: -4px 0 24px rgb(0 0 0 / .18);
+}
+.project-workspace[data-landscape] .tools-wrapper[data-wide=true] .tools-drawer { width: 100%; }
+html[data-mobile-workbench=v2] [data-landscape] .tools-drawer[data-choosing] {
+  bottom: auto;
+  width: 200px;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 0 0 0 10px;
+  padding: 6px;
+}
+.landscape-tools { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
+.landscape-tools button { flex: 1 0 auto; height: 40px; padding-inline: 4px; font-size: 13px; }
+[data-landscape] .tools-wide-toggle { width: 40px; height: 40px; }
+[data-choosing] .landscape-tools { flex-direction: column; }
+[data-choosing] .landscape-tools button {
+  height: 46px;
+  justify-content: flex-start;
+  gap: 12px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+[data-choosing] .landscape-tools svg:last-child { margin-left: auto; color: var(--text-muted); }
 
 html[data-mobile-workbench=v2][data-mobile-keyboard] .workspace > .rail { display: none; }
 html[data-mobile-workbench=v2][data-mobile-keyboard] .workspace { --mobile-bottom-rail: 0px; }

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
@@ -326,35 +327,53 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, startCollapsed, workflow, workflowRequest, activityRequest }: {
+export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, startCollapsed, toolsSlot, workflow, workflowRequest, activityRequest }: {
   project?: Project; chat?: Chat; roles: Role[]; locations?: { id: string; name: string }[]; runningRoleId?: string
   loginTerminalId?: string; startCollapsed?: boolean; workflow?: ReactNode; workflowRequest?: number
+  toolsSlot: HTMLDivElement | null
   activityRequest?: { roleId: string; messageId?: string; sequence: number }
 }) {
   const [initial] = useState(readStoredTools)
   const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial.mode) ? initial.mode! : 'terminal')
-  const [expanded, setExpanded] = useState(() => !!loginTerminalId || (!startCollapsed && initial.expanded === true))
+  const [panel, setPanel] = useState<'closed' | 'choose' | 'tool'>(() =>
+    loginTerminalId || (!startCollapsed && initial.expanded) ? 'tool' : 'closed')
   const [wide, setWide] = useState(() => !startCollapsed && !loginTerminalId && initial.wide === true)
   const [width, setWidth] = useState(() => clampWidth(initial.width))
   const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
-  const mode = expanded ? lastAvailable : undefined
+  const available = modes.filter(({ id }) => id !== 'workflow' || workflow)
+  const choosing = !!toolsSlot && panel === 'choose'
+  const mode = panel === 'tool' ? lastAvailable : undefined
   const isWide = !!mode && wide
   const handledWorkflowRequest = useRef<number | undefined>(undefined)
+  const drawer = useRef<HTMLElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (panel !== 'choose') return
+    if (!toolsSlot) {
+      setPanel('closed')
+      return
+    }
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !drawer.current?.contains(event.target) && !toolsSlot.contains(event.target)) {
+        setPanel('closed')
+      }
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [panel, toolsSlot])
 
   useEffect(() => {
     if (workflowRequest !== undefined && workflowRequest !== handledWorkflowRequest.current) {
       handledWorkflowRequest.current = workflowRequest
-      setLast('workflow')
-      setExpanded(true)
-      saveStoredTools({ mode: 'workflow', expanded: true })
+      setMode('workflow')
     }
   }, [workflowRequest])
 
   function setMode(next?: Mode) {
-    const nextExpanded = Boolean(next)
-    setExpanded(nextExpanded)
+    setPanel(next ? 'tool' : 'closed')
     if (next) setLast(next)
-    saveStoredTools({ mode: next || last, expanded: nextExpanded })
+    saveStoredTools({ mode: next || last, expanded: !!next })
   }
 
   function setWideAndSave(next: boolean) {
@@ -366,9 +385,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   useEffect(() => {
     if (!activityRequest || handledActivity.current === activityRequest.sequence) return
     handledActivity.current = activityRequest.sequence
-    setLast('activity')
-    setExpanded(true)
-    saveStoredTools({ mode: 'activity', expanded: true })
+    setMode('activity')
   }, [activityRequest?.sequence])
 
   const [directory, setDirectory] = useState(0)
@@ -381,14 +398,28 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
     return next
   }
 
+  const open = !!mode || choosing
+  const toggleLabel = open ? '收起工具面板' : '展开工具面板'
+  const toggleButton = <Button ref={toggle} size="icon-sm" variant="ghost" disabled={!project} aria-expanded={open}
+    aria-label={toggleLabel} title={toggleLabel} onClick={() => {
+      if (toolsSlot && !open) setPanel('choose')
+      else setMode(open ? undefined : lastAvailable)
+    }}>{open ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
+
   return <div className="tools-wrapper" data-wide={isWide && !!project} onKeyDown={(event) => {
-    if (event.key === 'Escape' && isWide && !event.defaultPrevented) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (isWide) {
       event.preventDefault()
       setWideAndSave(false)
+    } else if (choosing) {
+      event.preventDefault()
+      setPanel('closed')
+      toggle.current?.focus()
     }
   }}>
-    {mode && project && <aside className="tools-drawer" aria-label="项目工具" style={isWide ? undefined : { width }}>
-      {!isWide && <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"
+    {open && project && <aside ref={drawer} className="tools-drawer" aria-label="项目工具" data-choosing={choosing || undefined}
+      style={isWide || choosing ? undefined : { width }}>
+      {!isWide && !toolsSlot && <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"
         aria-valuemin={minDrawerWidth} aria-valuemax={maxDrawerWidth} aria-valuenow={width} tabIndex={0}
         onKeyDown={(event) => {
           const targets: Record<string, number> = {
@@ -413,10 +444,15 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           drag.current = null
         }} />}
       <header>
-        <h2>{modes.find((item) => item.id === mode)?.label}</h2>
-        <Button className="tools-wide-toggle" type="button" variant="ghost" size="icon-sm" aria-pressed={isWide}
+        {toolsSlot ? <nav className="landscape-tools" aria-label="选择项目工具">
+          {available.map(({ id, label, Icon }, index) => <Button key={id} variant="ghost" size="sm"
+            autoFocus={choosing && index === 0} aria-pressed={mode === id} onClick={() => setMode(id)}>
+            {choosing && <Icon aria-hidden="true" />}{label}{choosing && <ChevronRight aria-hidden="true" />}
+          </Button>)}
+        </nav> : <h2>{modes.find((item) => item.id === mode)?.label}</h2>}
+        {mode && <Button className="tools-wide-toggle" type="button" variant="ghost" size="icon-sm" aria-pressed={isWide}
           aria-label={isWide ? '还原' : '展开'} title={isWide ? '还原' : '展开'}
-          onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>
+          onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>}
       </header>
       {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
         disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
@@ -432,11 +468,10 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
         runningRoleId={runningRoleId} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}
     </aside>}
-    <nav className="tools-buttons" aria-label="项目工具快捷入口">
-      <Button size="icon-sm" variant="ghost" disabled={!project} aria-expanded={expanded} aria-label={expanded ? '收起工具面板' : '展开工具面板'}
-        title={expanded ? '收起工具面板' : '展开工具面板'} onClick={() => setMode(expanded ? undefined : lastAvailable)}>{expanded ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
-      {modes.filter(({ id }) => id !== 'workflow' || workflow).map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
+    {toolsSlot ? createPortal(toggleButton, toolsSlot) : <nav className="tools-buttons" aria-label="项目工具快捷入口">
+      {toggleButton}
+      {available.map(({ id, label, Icon }) => <Button key={id} size="icon-sm" variant="ghost" disabled={!project}
         aria-label={label} title={label} aria-pressed={mode === id} onClick={() => setMode(mode === id ? undefined : id)}><Icon /></Button>)}
-    </nav>
+    </nav>}
   </div>
 }
