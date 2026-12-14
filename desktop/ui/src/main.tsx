@@ -60,7 +60,6 @@ function App() {
   }, [])
   const [selectedProject, setProject] = useState('')
   const [selectedChat, setChat] = useState('')
-  const [startWithChat, setStartWithChat] = useState(false)
   const [workflowRequest, setWorkflowRequest] = useState<{ chatId: string; proposal: Message; sequence: number }>()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -195,7 +194,6 @@ function App() {
 
   async function chooseProject(id: string) {
     if (id !== project?.id) {
-      setStartWithChat(true)
       setActivityRequest(undefined)
       setWorkflowRequest(undefined)
       setRunView(undefined)
@@ -426,7 +424,7 @@ function App() {
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
       roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
       loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
-      toolsSlot={toolsSlot} startCollapsed={startWithChat || mobileLayout} workflow={workflow}
+      toolsSlot={toolsSlot} workflow={workflow}
       workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}

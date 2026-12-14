@@ -375,10 +375,7 @@ function showPage(next) {
   $('chat-view').hidden = page !== 'projects'; $('editor-view').hidden = page === 'projects'; $('tools-rail').hidden = page !== 'projects';
   if (page !== 'projects') hideToolsPanel();
   renderSidebar();
-  if (page === 'projects') {
-    activateChat();
-    restoreToolsPanel();
-  }
+  if (page === 'projects') activateChat();
   else if (page === 'roles') editRole(role(roleId) || state.roles[0]);
   else if(page==='skills')action(()=>editSkill(state.skills?.some(skill=>skill.id===skillId)?skillId:state.skills?.[0]?.id));
   else if (page === 'locations') editLocation(locationOf(locationId) || state.locations[0]);
@@ -459,6 +456,8 @@ function refreshMessagePage() {
 }
 function activateChat({ targetMessageId } = {}) {
   closeWorkflowRecords();
+  const changedProject = toolPanelProjectId !== projectId;
+  if (changedProject) loadToolsPanelState();
   skillCommands.close();
   $('workflow-status')?.remove();
   $('workflow-cache-status')?.remove();
@@ -497,7 +496,7 @@ function activateChat({ targetMessageId } = {}) {
     }
   } else refreshMessagePage();
   renderMessages(); quickSettings(); renderToolDirectory();
-  if (toolMode === 'files' && !$('tools-panel').hidden && fileView?.projectId !== projectId) action(loadFiles);
+  if (page === 'projects' && (changedProject || !api.isMobileWeb)) restoreToolsPanel();
 }
 function renderMessages() {
   const c = chat(); if (!c || page !== 'projects') return;
@@ -4162,22 +4161,31 @@ function renderGroupWorkflows() {
   };
 }
 
-const toolPanelStorageKey = 'ai-team.tools-panel-state';
-let toolPanelExpanded = false, toolPanelWide = false;
+const toolPanelStorageKey = id => 'ai-team.tools-panel-state:' + id;
+const mobileTools = new Map();
+const minToolPanelWidth = 280;
+let toolPanelProjectId, toolPanelExpanded = false, toolPanelWide = false;
 function loadToolsPanelState() {
-  if (api.isMobileWeb) return;
+  hideToolsPanel();
+  toolPanelProjectId = projectId;
+  let saved;
   try {
-    const saved = JSON.parse(localStorage.getItem(toolPanelStorageKey));
-    if (['terminal', 'files', 'activity', 'workflow'].includes(saved?.mode)) toolMode = saved.mode;
-    toolPanelExpanded = saved?.expanded === true;
-    toolPanelWide = saved?.wide === true;
+    saved = api.isMobileWeb ? mobileTools.get(projectId) : JSON.parse(localStorage.getItem(toolPanelStorageKey(projectId)));
   } catch {}
+  toolMode = ['terminal', 'files', 'activity', 'workflow'].includes(saved?.mode) ? saved.mode : 'terminal';
+  toolPanelExpanded = saved?.expanded === true;
+  toolPanelWide = saved?.wide === true;
+  $('tool-directory').selectedIndex = 0;
+  if (Number.isFinite(saved?.width) && saved.width >= minToolPanelWidth) {
+    $('tools-panel').style.setProperty('--tools-width', saved.width + 'px');
+  } else $('tools-panel').style.removeProperty('--tools-width');
 }
 function saveToolsPanelState() {
-  if (api.isMobileWeb) return;
-  try {
-    localStorage.setItem(toolPanelStorageKey, JSON.stringify({ mode: toolMode, expanded: toolPanelExpanded, wide: toolPanelWide }));
-  } catch {}
+  if (!projectId || projectId !== toolPanelProjectId) return;
+  const width = parseInt($('tools-panel').style.getPropertyValue('--tools-width'), 10) || undefined;
+  const saved = { mode: toolMode, expanded: toolPanelExpanded, wide: toolPanelWide, width };
+  if (api.isMobileWeb) mobileTools.set(projectId, saved);
+  else try { localStorage.setItem(toolPanelStorageKey(projectId), JSON.stringify(saved)); } catch {}
 }
 function setToolsWide(wide) {
   document.body.classList.toggle('tools-wide', wide);
@@ -4189,7 +4197,6 @@ function hideToolsPanel() {
   setToolsWide(false);
 }
 function restoreToolsPanel() {
-  if (api.isMobileWeb) return;
   if (toolPanelExpanded && project()) {
     if ($('tools-panel').hidden) action(() => openTools(toolMode, undefined, { restoring: true }));
   } else hideToolsPanel();
@@ -4566,15 +4573,10 @@ function installToolsPanelResize() {
   const panel = $('tools-panel');
   const handle = $('tools-resize');
   const main = $('main');
-  const storageKey = 'ai-team.tools-panel-width';
-  const minWidth = 280;
+  const minWidth = minToolPanelWidth;
   const minChatWidth = 320;
   let drag;
   panel.prepend(handle);
-  try {
-    const saved = Number(localStorage.getItem(storageKey));
-    if (Number.isFinite(saved) && saved >= minWidth) panel.style.setProperty('--tools-width', saved + 'px');
-  } catch {}
 
   function limits() {
     const available = document.body.clientWidth - main.getBoundingClientRect().left;
@@ -4597,12 +4599,6 @@ function installToolsPanelResize() {
     refresh();
   }
 
-  function save() {
-    const width = panel.style.getPropertyValue('--tools-width');
-    if (!width) return;
-    try { localStorage.setItem(storageKey, parseInt(width, 10)); } catch {}
-  }
-
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag) return;
     event.preventDefault();
@@ -4618,7 +4614,7 @@ function installToolsPanelResize() {
   });
   function finishDrag(event) {
     if (drag?.id !== event.pointerId) return;
-    if (drag.moved) save();
+    if (drag.moved) saveToolsPanelState();
     drag = undefined;
     document.body.classList.remove('tools-resizing');
   }
@@ -4632,7 +4628,7 @@ function installToolsPanelResize() {
     const { min, max } = limits();
     const next = {ArrowLeft:width + 24, ArrowRight:width - 24, Home:min, End:max};
     resize(next[event.key]);
-    save();
+    saveToolsPanelState();
   });
   const observer = new ResizeObserver(() => requestAnimationFrame(refresh));
   observer.observe(panel);
@@ -4727,7 +4723,7 @@ api.on('state', value => {
   refreshPriorityView?.();
   if (page === 'projects') {
     renderProjectOptions();
-    if (previousChat !== chatId || historyView?.id !== chat()?.id) activateChat();
+    if (toolPanelProjectId !== projectId || previousChat !== chatId || historyView?.id !== chat()?.id) activateChat();
     else {
       if (document.body.classList.contains('mobile-compact') || composerRecipients().roleIds.join(',') !== composerTargetKey) quickSettings();
       else refreshCacheExpiry();
@@ -4783,7 +4779,5 @@ action(async () => {
   chatId = chats()[0]?.id;
   renderSidebar();
   activateChat();
-  loadToolsPanelState();
-  restoreToolsPanel();
   if (!api.isMobileWeb) await api['app-update-ready']();
 });

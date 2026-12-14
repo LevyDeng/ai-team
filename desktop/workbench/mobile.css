@@ -822,9 +822,13 @@ body.mobile-compact .composer-footer { flex-wrap: wrap; }
 body.mobile-compact .send-split { margin-left: auto; }
 body.mobile-compact :is(.tools-rail, #tools-wide, .send-shortcut-toggle) { display: none !important; }
 body.mobile-compact #tools-panel {
-  grid-area: 1 / 1 / 3 / 2;
+  /* Keep the project switcher and bottom tabs reachable while a tool is open. */
+  grid-area: 1 / 1;
+  min-height: 0;
   width: 100%;
-  z-index: 90;
+  z-index: 60;
+  border-left: 0;
+  padding-top: env(safe-area-inset-top);
 }
 
 @media (max-width: 540px) {
@@ -844,11 +848,11 @@ body.mobile-compact #tools-panel {
 }
 
 @media (max-width: 860px) {
-  /* Hide desktop right rail; tools open as full-screen sheet */
+  /* Narrow windows outside the mobile grid use a full-screen sheet. */
   .tools-rail {
     display: none !important;
   }
-  #tools-panel {
+  body:not(.mobile-compact) #tools-panel {
     position: fixed !important;
     inset: 0 !important;
     width: 100vw !important;

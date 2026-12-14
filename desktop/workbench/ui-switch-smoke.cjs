@@ -834,25 +834,41 @@ async function verifyPhonePresentation(phone, page) {
   await untilPage(page, '!document.querySelector(".tools-drawer")');
 }
 
-async function verifyProjectSwitchReturnsToChat(page, sourceChat, otherChat) {
+async function verifyProjectTools(page, sourceChat, otherChat) {
   const project = '.title-project-picker select';
   const drawer = 'document.querySelector(".tools-drawer")';
+  const switchTo = async chat => {
+    await fieldValue(page, project, chat.projectId);
+    await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === ' + JSON.stringify(chat.name));
+  };
+  const wide = 'document.querySelector(".tools-wrapper").dataset.wide';
+  const width = 'document.querySelector(".drawer-resize").ariaValueNow';
   const action = '[...document.querySelectorAll(".reading-column .message-assistant footer button")].find(button => button.textContent === "任务输出")';
   await untilPage(page, 'Boolean(' + action + ')');
   await page(action + '.click()');
   await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
+  const initialWidth = await page(width);
+  await page('document.querySelector(".drawer-resize").dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowLeft", bubbles:true}))');
   await page(drawer + '.querySelector(".tools-wide-toggle").click()');
   await untilPage(page, 'Boolean(document.querySelector(".tools-wrapper[data-wide=true]"))');
-  for (const chat of [otherChat, sourceChat]) {
-    await fieldValue(page, project, chat.projectId);
-    await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === ' + JSON.stringify(chat.name));
-    assert(await page('!' + drawer));
-    assert.equal(await page('getComputedStyle(document.querySelector(".chat-main")).visibility'), 'visible');
-  }
+  await switchTo(otherChat);
+  assert(await page('!' + drawer));
+  assert.equal(await page('getComputedStyle(document.querySelector(".chat-main")).visibility'), 'visible');
   await page('document.querySelector(".tools-buttons button[aria-label=展开工具面板]").click()');
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "项目终端"');
+  assert.equal(await page(width), initialWidth);
+  assert.equal(await page(wide), 'false');
+  await switchTo(sourceChat);
   await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "任务输出"');
-  assert.equal(await page('document.querySelector(".tools-wrapper").dataset.wide'), 'false');
+  assert.equal(await page(wide), 'true');
+  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  assert.equal(Number(await page(width)), Number(initialWidth) + 20);
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await switchTo(otherChat);
+  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "项目终端"');
+  assert.equal(await page(wide), 'false');
+  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await switchTo(sourceChat);
   await untilPage(page, '!' + drawer);
 }
 
@@ -862,7 +878,12 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
   const badge = 'document.querySelector("' + scope + ' .project-unread-dot")';
   const label = '跨项目检索验证';
   const option = id => 'Array.from(document.querySelector("' + select + '").options).find(o => o.value === ' + JSON.stringify(id) + ')';
-  if (mobile) await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
+  if (mobile) {
+    await page('document.querySelector(".mobile-tools-slot button").click()');
+    await page('[...document.querySelectorAll(".mobile-tools button")].find(b => b.textContent === "项目文件").click()');
+    await untilPage(page, 'document.querySelector(".mobile-tools [aria-pressed=true]")?.textContent === "项目文件"');
+    await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
+  }
   assert.equal(await page('Boolean(' + badge + ')'), false);
   unreadChat.unread = true;
   store.save();
@@ -873,6 +894,7 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
   assert(!((await page(option(sourceChat.projectId) + '.textContent')).startsWith('● ')));
   await fieldValue(page, select, unreadChat.projectId);
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "跨项目检索对话"');
+  assert(await page('!document.querySelector(".tools-drawer")'));
   // The desktop test previously jumped to a historical search result; return to the latest messages before checking read state.
   const latest = 'Array.from(document.querySelectorAll(".reading-column .history-more")).find(b => b.textContent === "回到最新")';
   if (await page('Boolean(' + latest + ')')) {
@@ -887,7 +909,11 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
   await fieldValue(page, select, sourceChat.projectId);
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
   await untilPage(page, '!' + badge + ' && ' + option(unreadChat.projectId) + '?.textContent === ' + JSON.stringify(label));
-  if (mobile) assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
+  if (mobile) {
+    assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
+    await untilPage(page, 'document.querySelector(".mobile-tools [aria-pressed=true]")?.textContent === "项目文件"');
+    await page('document.querySelector(".mobile-tools-slot button").click()');
+  }
 }
 
 async function verifyPhoneSidebars(phone, page) {
@@ -1018,13 +1044,18 @@ async function verifyLegacyPhoneSidebars(phone, page, chat, crossChat) {
   await click('[data-chat].active');
   await check(false);
   assert(await page('document.querySelector("#toast").hidden'));
+  await click('#tool-files');
+  await untilPage(page, '!document.querySelector("#tools-panel").hidden');
   for (const target of [crossChat, chat]) {
     await tab('projects');
     await check(true);
     await fieldValue(page, '#project-select', target.projectId);
     await check(false);
     await untilPage(page, 'document.querySelector("#sidebar-list .active")?.dataset.chat === ' + JSON.stringify(target.id));
+    assert.equal(await page('document.querySelector("#tools-panel").hidden'), target === crossChat);
   }
+  assert(await page('!document.querySelector("#file-tools").hidden'));
+  await click('#tools-close');
   phone.setContentSize(320, 700);
   await untilPage(page, 'innerWidth === 320');
   for (const [name, item] of [['roles', '[data-role]'], ['skills', '[data-skill]'],
@@ -1648,7 +1679,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
     await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
     await verifyChatSettingsParity(evaluate, store, chat.id);
-    await verifyProjectSwitchReturnsToChat(evaluate, chat, crossChat);
+    await verifyProjectTools(evaluate, chat, crossChat);
     await verifyProjectUnread(evaluate, store, emit, chat, crossChat);
     await verifyPhone(phoneBridge, store, emit, chat, crossChat);
     await verifyWorkflowLifecycle(evaluate, store, emit, agents, chat);

@@ -25,7 +25,9 @@ const modes = [
 type Mode = typeof modes[number]['id']
 
 type StoredTools = { mode?: Mode; expanded?: boolean; width?: number; wide?: boolean }
-const toolsStorageKey = 'ai-team.ui-v2.tools'
+const toolsStorageKey = (projectId: string) => 'ai-team.ui-v2.tools:' + projectId
+// Phone overlays should start closed on a fresh page.
+const mobileTools = new Map<string, StoredTools>()
 const minDrawerWidth = 300
 const maxDrawerWidth = 640
 const defaultDrawerWidth = 380
@@ -36,16 +38,18 @@ function clampWidth(value: unknown) {
     : defaultDrawerWidth
 }
 
-function readStoredTools(): StoredTools {
-  try { return JSON.parse(localStorage.getItem(toolsStorageKey) || '{}') as StoredTools }
+function readStoredTools(projectId?: string): StoredTools {
+  if (!projectId) return {}
+  if (desk?.isMobileWeb) return mobileTools.get(projectId) ?? {}
+  try { return JSON.parse(localStorage.getItem(toolsStorageKey(projectId)) || '{}') ?? {} }
   catch { return {} }
 }
 
-function saveStoredTools(patch: Partial<StoredTools>) {
-  try {
-    const next = { ...readStoredTools(), ...patch }
-    localStorage.setItem(toolsStorageKey, JSON.stringify(next))
-  } catch {}
+function saveStoredTools(projectId: string | undefined, patch: StoredTools) {
+  if (!projectId) return
+  const next = { ...readStoredTools(projectId), ...patch }
+  if (desk?.isMobileWeb) mobileTools.set(projectId, next)
+  else try { localStorage.setItem(toolsStorageKey(projectId), JSON.stringify(next)) } catch {}
 }
 
 type RunMessage = Message & { goalTask?: string; workflowAttemptId?: string }
@@ -327,17 +331,17 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, startCollapsed, toolsSlot, workflow, workflowRequest, activityRequest }: {
+export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, toolsSlot, workflow, workflowRequest, activityRequest }: {
   project?: Project; chat?: Chat; roles: Role[]; locations?: { id: string; name: string }[]; runningRoleId?: string
-  loginTerminalId?: string; startCollapsed?: boolean; workflow?: ReactNode; workflowRequest?: number
+  loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number
   toolsSlot: HTMLDivElement | null
   activityRequest?: { roleId: string; messageId?: string; sequence: number }
 }) {
-  const [initial] = useState(readStoredTools)
+  const [initial] = useState(() => readStoredTools(project?.id))
   const [last, setLast] = useState<Mode>(() => loginTerminalId ? 'terminal' : modes.some(item => item.id === initial.mode) ? initial.mode! : 'terminal')
   const [panel, setPanel] = useState<'closed' | 'choose' | 'tool'>(() =>
-    loginTerminalId || (!startCollapsed && initial.expanded) ? 'tool' : 'closed')
-  const [wide, setWide] = useState(() => !startCollapsed && !loginTerminalId && initial.wide === true)
+    loginTerminalId || initial.expanded === true ? 'tool' : 'closed')
+  const [wide, setWide] = useState(() => !loginTerminalId && initial.wide === true)
   const [width, setWidth] = useState(() => clampWidth(initial.width))
   const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
   const available = modes.filter(({ id }) => id !== 'workflow' || workflow)
@@ -373,12 +377,12 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   function setMode(next?: Mode) {
     setPanel(next ? 'tool' : 'closed')
     if (next) setLast(next)
-    saveStoredTools({ mode: next || last, expanded: !!next })
+    saveStoredTools(project?.id, { mode: next || last, expanded: !!next })
   }
 
   function setWideAndSave(next: boolean) {
     setWide(next)
-    saveStoredTools({ wide: next })
+    saveStoredTools(project?.id, { wide: next })
   }
 
   const handledActivity = useRef<number | undefined>(undefined)
@@ -394,7 +398,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   const resize = (target: number, persist = false) => {
     const next = clampWidth(target)
     setWidth(next)
-    if (persist) saveStoredTools({ width: next })
+    if (persist) saveStoredTools(project?.id, { width: next })
     return next
   }
 
@@ -440,7 +444,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           drag.current.latest = resize(drag.current.width + drag.current.x - event.clientX)
         }}
         onLostPointerCapture={() => {
-          if (drag.current?.moved) saveStoredTools({ width: drag.current.latest })
+          if (drag.current?.moved) saveStoredTools(project.id, { width: drag.current.latest })
           drag.current = null
         }} />}
       <header>
