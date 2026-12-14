@@ -1031,7 +1031,7 @@ handle('workflow-group-session-reset',(id,runId,messageId,expectedSessionId)=>{
   ensureWorkflowSlot(chat);
   if (flow.stopUnconfirmed||!groupWorkflows.resumableStatuses.has(flow.status)) throw new Error('请确认任务停止后再重新建立会话。');
   const receipt=chat.messages.find(message=>message.id===messageId&&message.workflowRunId===runId&&message.kind==='assistant');
-  if (!receipt||!['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(receipt.errorCode)||
+  if (!receipt||!['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH','NATIVE_SESSION_EMPTY'].includes(receipt.errorCode)||
       !expectedSessionId||receipt.nativeSession?.id!==expectedSessionId) throw new Error('找不到需要重新建立的运行会话。');
   const attempt=flow.attempts.find(item=>item.id===receipt.workflowAttemptId);
   const key=attempt?.batchKeys?.at(-1);

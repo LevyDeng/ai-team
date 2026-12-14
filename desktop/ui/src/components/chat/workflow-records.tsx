@@ -11,7 +11,7 @@ const active = new Set(['queued', 'running'])
 const activityStatuses: Record<string, string> = {
   running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断',
 }
-const sessionResetCodes = new Set(['NATIVE_SESSION_MISSING', 'NATIVE_SESSION_MISMATCH'])
+const sessionResetCodes = new Set(['NATIVE_SESSION_MISSING', 'NATIVE_SESSION_MISMATCH','NATIVE_SESSION_EMPTY'])
 
 type StepDetail = {
   message: Message

@@ -43,3 +43,54 @@ test('SSH Codex driver preserves partial output and restores its native session 
   const agents=new Agents(store,{get:()=>''},{runner:async()=>({client,file:'/tmp/fixture-runner.py'})},()=>{});t.after(()=>agents.close());
   const result=await agents.run(chat.id,role,project,new AbortController().signal);assert.equal(result.status,'complete',result.note);assert.equal(requests.length,2);assert(requests[0].input.includes('ORIGINAL_TASK_MARKER'));assert.equal(requests[1].input,recovery.continuation);assert(requests[1].command.includes('resume'));assert(requests[1].command.includes(id));assert(result.text.includes('PARTIAL_PROGRESS_MARKER'));assert(result.text.includes('RECOVERED_FINAL_MARKER'));assert.equal(result.recovery.state,'recovered');assert.equal(chat.nativeSessions[role.id].id,id);assert.equal(chat.nativeSessions[role.id].status,'ready');assert.equal(chat.messages.filter(m=>m.kind==='assistant').length,1);
 });
+
+const samplePath = 'C:\\Fixture Home\\.codex\\sessions\\rollout-' + id + '.jsonl';
+const resumeFailure = 'Error: thread/resume: thread/resume failed: failed to read thread: thread-store internal error: failed to read session metadata ' +
+  samplePath + ': rollout at ' + samplePath + ' is empty (code -32603)';
+const trustWarning = 'warning: Untrusted project-local configuration is disabled.';
+test('Empty Codex rollout matching requires the actual resume metadata error', () => {
+  assert(recovery.emptyResume('Agent exited with code 1. ' + trustWarning + '\r\n' + resumeFailure));
+  assert(recovery.emptyResume(resumeFailure.replaceAll('C:\\Fixture Home\\.codex\\sessions\\', '/tmp/fixture/sessions/')));
+  for (const other of [trustWarning, 'thread/resume failed (code -32603)', 'Error: rollout at /tmp/test.jsonl is empty',
+    resumeFailure.replace('is empty', 'could not be opened'), resumeFailure.replaceAll('thread/resume', 'thread/start')]) {
+    assert.equal(recovery.emptyResume(other), false, other);
+  }
+  const o=options();o.state.error=resumeFailure;o.error=new Error('connection reset');
+  assert.equal(recovery.reason(o), '');
+});
+
+test('Resumed Codex with an empty rollout exposes a manual reset without changing its binding or retrying', async t => {
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'relay-empty-session-'));
+  t.after(()=>fs.promises.rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+  const store=new Store(directory,directory),project=store.state.projects[0];
+  store.state.locations.push({id:'fixture-ssh',type:'ssh',os:'linux',control:'ssh',name:'Fixture SSH',host:'example.invalid',username:'fixture',port:22});
+  project.directories=[{locationId:'fixture-ssh',path:'/tmp/fixture'}];
+  const role=store.saveRole({...store.state.roles[0],engine:'codex',provider:'native',locationId:'fixture-ssh',model:'fixture-model',allowLocationTools:false});
+  const chat=store.createChat({projectId:project.id,roleIds:[role.id]});
+  const attempts=[];
+  const client={forwardIn(_host,_port,callback){callback(null,38999);},unforwardIn(_host,_port,callback){callback();},exec(_command,callback){
+    const stream=new EventEmitter();stream.stderr=new PassThrough();stream.close=()=>{};
+    stream.write=line=>{attempts.push(JSON.parse(line));queueMicrotask(()=>{
+      if(attempts.length===1){
+        for(const event of [{type:'thread.started',thread_id:id},{type:'turn.started'},{type:'turn.completed'}])
+          stream.emit('data',Buffer.from(JSON.stringify(event)+'\n'));
+      } else stream.stderr.write(trustWarning+'\n'+resumeFailure+'\n');
+      stream.emit('exit',attempts.length===1?0:1);stream.emit('close');
+    });};callback(null,stream);
+  }};
+  const agents=new Agents(store,{get:()=>''},{runner:async()=>({client,file:'/tmp/fixture-runner.py'})},()=>{});
+  t.after(()=>agents.close());
+  store.message(chat.id,{kind:'user',text:'First prompt',status:'accepted'});
+  assert.equal((await agents.run(chat.id,role,project,new AbortController().signal)).status,'complete');
+  const input=store.message(chat.id,{kind:'user',text:'Keep this prompt',status:'accepted'});
+  const result=await agents.run(chat.id,role,project,new AbortController().signal);
+  assert.equal(result.status,'failed');
+  assert.equal(result.errorCode,'NATIVE_SESSION_EMPTY',JSON.stringify({note:result.note,terminal:result.terminal,nativeSession:result.nativeSession}));
+  assert.equal(result.nativeSession.id,id);
+  assert.equal(chat.nativeSessions[role.id].id,id);
+  assert.match(result.terminal,/rollout.+is empty/);
+  assert.equal(store.get('chats',chat.id).messages.find(m=>m.id===input.id)?.text,'Keep this prompt');
+  assert.equal(attempts.length,2);
+  assert(attempts[1].command.includes('resume'));
+  assert.equal(result.recovery,undefined);
+});

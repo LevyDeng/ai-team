@@ -739,6 +739,8 @@ class Agents {
     finally {
       if(signal.aborted||context.workflowAttemptId)message.stopConfirmed=shutdownConfirmed;
       if(context.workflowAttemptId&&state.rejectionText&&state.rejectionText===state.text)message.workflowRejectionOnly=true;
+      if(role.engine==='codex'&&nativeSession?.resumed&&message.status==='failed'&&!state.turnStarted&&!message.errorCode&&
+        [message.note,errors].some(require('./codex-recovery.cjs').emptyResume))message.errorCode='NATIVE_SESSION_EMPTY';
       const diagnosticSummary=diagnostics?.finish(message);if(message.status==='failed'&&!message.errorCode&&diagnosticSummary?.failure.category==='capacity')message.errorCode='CODEX_CAPACITY';
       if(role.engine==='codex'&&message.status==='failed'&&!message.errorCode&&/\{\s*"detail"\s*:\s*"Bad Request"\s*\}/i.test(message.note||''))message.errorCode='CODEX_BAD_REQUEST';
       if(nativeSession?.resumed&&!message.errorCode&&/no (?:conversation|session) found|(?:session|thread).{0,80}(?:not found|does not exist|could not be found)/i.test(message.note||''))message.errorCode='NATIVE_SESSION_MISSING';

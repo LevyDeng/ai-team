@@ -127,6 +127,9 @@ function resolveMessageNote(message: RuntimeMessage): string {
   if (message.errorCode === 'NATIVE_SESSION_MISSING' || message.errorCode === 'NATIVE_SESSION_MISMATCH') {
     note = '原生会话已失效或 ID 不匹配。可重建原生会话后手动发送，聊天记录会保留。'
   }
+  if (message.errorCode === 'NATIVE_SESSION_EMPTY') {
+    note = 'Codex 会话文件为空，无法恢复。聊天记录会保留；请重新建立原生会话后手动继续。'
+  }
   if (message.errorCode === 'CODEX_BAD_REQUEST') {
     note = 'Codex 模型请求返回 Bad Request，不能仅凭这条信息确定根因。已成功执行的命令和部分回复仍然保留；模型列表刷新超时不等于这些命令执行失败。' +
       (message.recovery ? '已达到自动续接上限或无法继续恢复，请核对当前进度后再决定是否继续。' : '本次不满足安全续接条件，请先核对当前进度再继续。')
@@ -514,9 +517,9 @@ function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOut
 
 export function MessageRow({
   chatId, projectId, message: rawMessage, role, onWorkflowProposal, onWorkflowRun,
-  onTaskOutput, onRestore, onHandoff, onQuotePath, onOpenRoleSettings, onLoginRole, highlight, disbanded,
+  onTaskOutput, onRestore, onHandoff, onQuotePath, onOpenRoleSettings, onLoginRole, highlight, disbanded, currentSessionId,
 }: MessageActions & {
-  chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean; disbanded?: boolean
+  chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean; disbanded?: boolean; currentSessionId?: string
 }) {
   const message = rawMessage as RuntimeMessage
   const [copyStatus, setCopyStatus] = useState('')
@@ -552,8 +555,11 @@ export function MessageRow({
   const canCopyFull = Boolean(message.text || message.attachments?.length)
   const showLoginAction = Boolean(assistant && !disbanded && message.roleId && loginErrorCodes.has(message.errorCode || ''))
   const showModelAction = Boolean(assistant && !disbanded && message.roleId && message.errorCode === 'CODEX_MODEL_REQUIRED' && onOpenRoleSettings)
+  const emptySession = message.errorCode === 'NATIVE_SESSION_EMPTY'
+  const failedSessionId = message.nativeSession?.id
   const showSessionResetAction = Boolean(assistant && !disbanded && message.roleId &&
-    (message.errorCode === 'NATIVE_SESSION_MISSING' || message.errorCode === 'NATIVE_SESSION_MISMATCH'))
+    (message.errorCode === 'NATIVE_SESSION_MISSING' || message.errorCode === 'NATIVE_SESSION_MISMATCH' ||
+      (emptySession && failedSessionId && failedSessionId === currentSessionId)))
   const hasRecoveryActions = showLoginAction || showModelAction || showSessionResetAction
   const recovery = message.recovery
   const recoveryState = recovery?.state || recovery?.status || ''
@@ -579,7 +585,7 @@ export function MessageRow({
 
   async function handleSessionReset() {
     if (!message.roleId || actionBusy) return
-    if (onOpenRoleSettings) { onOpenRoleSettings(message.roleId); return }
+    if (!emptySession && onOpenRoleSettings) { onOpenRoleSettings(message.roleId); return }
     if (!desk) return
     if (!confirm(`为「${roleName}」重新建立本对话的原生会话？聊天记录会保留，下次手动发送时使用新会话。`)) return
     setActionBusy(true); setActionStatus('')
@@ -833,7 +839,7 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
     {loading && !visibleMessages.length && <p role="status">正在加载消息…</p>}
     {!loading && !error && !visibleMessages.length && <div className="chat-empty"><Activity /><h2>开始对话</h2><p>从下方发出第一条消息。</p></div>}
     {visibleMessages.map((message) => <MessageRow key={message.id} highlight={message.id === highlight} chatId={chat.id} projectId={chat.projectId} message={message}
-      disbanded={Boolean(chat.disbandedAt)} {...actions}
+      disbanded={Boolean(chat.disbandedAt)} currentSessionId={chat.nativeSessions?.[message.roleId || '']?.id} {...actions}
       onWorkflowProposal={chat.disbandedAt ? undefined : actions.onWorkflowProposal}
       onRestore={chat.disbandedAt ? undefined : actions.onRestore}
       onHandoff={chat.disbandedAt ? undefined : actions.onHandoff}

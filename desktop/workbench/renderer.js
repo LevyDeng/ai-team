@@ -611,6 +611,7 @@ function renderMessages() {
       if(m.contextTransfer?.mode==='paged'){note.hidden=false;note.textContent=[note.textContent,'历史较长：本次提问完整传入，完整历史通过只读工具按需分段读取（'+m.contextTransfer.messageCount+' 条消息）。'].filter(Boolean).join('\n');}
       if(m.contextTransfer?.mode==='moderated'){note.hidden=false;note.textContent=[note.textContent,'早期历史使用主持人摘要；最新提问和近期消息保持完整，原文可通过只读历史工具查看。'].filter(Boolean).join('\n');}
       if(m.nativeSession?.reason==='session_missing'){note.hidden=false;note.textContent=[note.textContent,'原生会话已不存在；本次在提交任务前从 App 保存的历史重新衔接，没有重跑上一轮任务。'].filter(Boolean).join('\n');}
+      if(m.errorCode==='NATIVE_SESSION_EMPTY'){note.hidden=false;note.textContent='Codex 会话文件为空，无法恢复。聊天记录会保留；请重新建立原生会话后手动继续。';}
        if(['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(m.errorCode)){note.hidden=false;note.textContent='原生会话已失效或 ID 不匹配。可重建原生会话后手动发送，聊天记录会保留。';}
       if(m.errorCode==='CODEX_BAD_REQUEST'){note.hidden=false;note.textContent='Codex 模型请求返回 Bad Request，不能仅凭这条信息确定根因。已成功执行的命令和部分回复仍然保留；模型列表刷新超时不等于这些命令执行失败。'+(m.recovery?'已达到自动续接上限或无法继续恢复，请核对当前进度后再决定是否继续。':'本次不满足安全续接条件，请先核对当前进度再继续。');}
       if(m.errorCode==='CODEX_CAPACITY'){note.hidden=false;note.textContent='Codex 明确报告模型容量或路由暂不可用。可稍后重试，或手动选择其他模型；已有结果保留，程序不会自动换模型。';}
@@ -3423,7 +3424,7 @@ async function openWorkflowMessageDetails(view,id) {
     ['工具活动',activities.length&&JSON.stringify(activities,null,2)],['任务日志',terminal]]) {
     if (value) root.insertAdjacentHTML('beforeend','<details><summary>'+label+'</summary><pre>'+esc(value)+'</pre></details>');
   }
-  if (message.nativeSession?.id&&['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH'].includes(message.errorCode)) {
+  if (message.nativeSession?.id&&['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH','NATIVE_SESSION_EMPTY'].includes(message.errorCode)) {
     const button=document.createElement('button');
     button.type='button';button.textContent='重新建立本次运行的会话';
     button.onclick=()=>action(async()=>{

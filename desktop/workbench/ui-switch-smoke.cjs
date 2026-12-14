@@ -427,6 +427,37 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
 }
 
+
+async function verifyEmptyCodexSession(page, store, emit, chat) {
+  const roleId = chat.roleIds[0], id = 'empty-rollout-fixture';
+  const previous = chat.nativeSessions;
+  chat.nativeSessions = { ...previous, [roleId]: { id, status: 'uncertain', engine: 'codex' } };
+  const failed = store.message(chat.id, { kind: 'assistant', status: 'failed', roleId, roleName: 'Codex fixture',
+    errorCode: 'NATIVE_SESSION_EMPTY', note: 'Synthetic rollout is empty', nativeSession: { id, mode: 'resumed' } });
+  const draft = chat.draft;
+  const selector = JSON.stringify('#msg-' + failed.id + ',[data-message-id="' + failed.id + '"]');
+  const message = 'document.querySelector(' + selector + ')';
+  const button = '[...(' + message + '?.querySelectorAll("button") || [])].find(b => b.textContent === "重新建立原生会话" && !b.hidden)';
+  emit();
+  try {
+    await untilPage(page, message + '?.textContent.includes("Codex 会话文件为空")');
+    await untilPage(page, 'Boolean(' + button + ')');
+    await page('window.fixtureSessionConfirm = window.confirm; window.confirm = () => false; void 0;');
+    await page('(' + button + ').click()');
+    assert.equal(chat.nativeSessions[roleId].id, id);
+    await page('window.confirm = () => true; void 0;');
+    await page('(' + button + ').click()');
+    await untilPage(page, 'window.desk.snapshot().then(s => !s.chats.find(c => c.id === ' + JSON.stringify(chat.id) + ').nativeSessions?.[' + JSON.stringify(roleId) + '])');
+    await untilPage(page, '!' + button);
+    assert.equal(chat.draft, draft);
+    assert(chat.messages.some(item => item.id === failed.id));
+  } finally {
+    await page('if (window.fixtureSessionConfirm) { window.confirm = window.fixtureSessionConfirm; delete window.fixtureSessionConfirm; }');
+    chat.nativeSessions = previous;
+    store.save();
+    emit();
+  }
+}
 async function verifyPersistentMode(page, store, emit, chat) {
   const role = store.get('roles', chat.roleIds[0]);
   const second = store.get('roles', chat.roleIds[1]);
@@ -1486,6 +1517,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
     await verifyCacheExpiry(evaluate, store, emit, chat, mode === 'legacy');
     await verifyPersistentMode(evaluate, store, emit, chat);
+    await verifyEmptyCodexSession(evaluate, store, emit, chat);
   }
   if (stage === '3') {
     await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');
