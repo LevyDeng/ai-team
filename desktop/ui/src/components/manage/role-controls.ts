@@ -13,6 +13,7 @@ interface RoleControls {
     parseCursorModel(value?: string): { id: string; parameters: Map<string, string> }
     nativeCompactionRange(role: RoleConnection): [number, number] | null
     supportsCodexSpeed(role: RoleConnection): boolean
+    supportsPersistent(role: RoleConnection & { locationId?: string }): boolean
     cacheTtlValues(role: RoleConnection): string[]
     openAiCacheFamily(role: RoleConnection): string
     supportsNativeFingerprint(engine: string, location?: Location): boolean

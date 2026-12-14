@@ -92,6 +92,55 @@ test('Codex sends fast then standard speed to OpenAI on the same native session'
   }
   assert.deepEqual(tiers, ['priority', 'default']);
 });
+test('Persistent reasoning targets only the official local Astra adapter', () => {
+  const {supportsPersistent} = require('../workbench/chat-settings.js');
+  const role = {engine:'codex', provider:'openai', locationId:'local', model:'gpt-6.3-astra'};
+  assert(supportsPersistent(role));
+  for (const change of [{provider:'native'}, {engine:'claude'}, {locationId:'remote'},
+    {model:'gpt-6.2-astra'}, {baseUrl:'https://fixture.invalid/v1'}]) {
+    assert(!supportsPersistent({...role,...change}));
+  }
+});
+test('Persistent API turn replays clock items after tool calls and returns to ordinary effort on resume', {timeout:45000}, async t => {
+  const {store,project,chat,roles}=fixture(t);
+  const role=store.saveRole({...roles[0],provider:'openai',model:'gpt-6.3-astra',permission:'read-only',allowLocationTools:false});
+  const requests=[];
+  const timing=[
+    {type:'reasoning_deadline',deadline:'2027-01-01T01:00:00Z',reason:'activated'},
+    {type:'clock_call',call_id:'clock_fixture'},
+    {type:'clock_call_output',call_id:'clock_fixture',output:'2026-12-31T01:00:00Z'},
+  ];
+  const upstream=async(_url,init)=>{
+    const index=requests.push(JSON.parse(init.body));
+    const output=index===1
+      ? [...timing,{type:'function_call',id:'fc_fixture',call_id:'call_fixture',name:'unavailable_fixture_tool',arguments:'{}',status:'completed'}]
+      : [{type:'message',id:'msg_'+index,role:'assistant',status:'completed',content:[{type:'output_text',text:'Done',annotations:[]}]}];
+    const response={id:'resp_'+index,model:role.model,status:'completed',output,usage:{input_tokens:30,output_tokens:10,total_tokens:40}};
+    const events=output.map((item,output_index)=>({type:'response.output_item.done',output_index,item}));
+    events.push({type:'response.completed',response});
+    return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  };
+  const agents=new Agents(store,{get:()=> 'fixture-key'},{},()=>{},{fetch:upstream});
+  t.after(()=>agents.close());
+  for(const persistent of [true,false]){
+    store.message(chat.id,{kind:'user',text:'Task fixture',status:'accepted'});
+    const reply=await agents.run(chat.id,{...role,persistent,effort:persistent?'':'high'},project,AbortSignal.timeout(20000));
+    assert.equal(reply.status,'complete',reply.note);
+  }
+  assert.equal(requests.length,3);
+  for (const request of requests.slice(0,2)) {
+    assert.equal(request.reasoning.experimental.persistent.deadline,'24h');
+    assert.equal(request.reasoning.effort,undefined);
+    assert.equal(request.tools.filter(item=>item.type==='clock').length,1);
+    assert(request.include.includes('reasoning.encrypted_content'));
+    assert.equal(request.store,false);
+  }
+  const call=requests[1].input.findIndex(item=>item.type==='function_call');
+  assert.deepEqual(requests[1].input.slice(call-timing.length,call),timing);
+  assert.equal(requests[2].reasoning.effort,'high');
+  assert.equal(requests[2].reasoning.experimental,undefined);
+  assert(!requests[2].tools?.some(item=>item.type==='clock'));
+});
 test('One multi-request Codex reply preserves distinct cache readings through storage', {timeout:45000}, async t => {
   const {store,project,chat,roles}=fixture(t);
   const role=store.saveRole({...roles[0],provider:'openai',model:'gpt-6.2-sol',permission:'read-only',allowLocationTools:false});

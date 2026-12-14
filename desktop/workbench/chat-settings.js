@@ -22,6 +22,8 @@
   const officialOpenAi = role => role.engine === 'codex' && role.provider === 'openai' &&
     (!role.baseUrl || /^https:\/\/api\.openai\.com\/v1\/*$/i.test(role.baseUrl.trim()));
   const nativeClaude = role => role.engine === 'claude' && (!role.provider || role.provider === 'native');
+  const supportsPersistent = role => officialOpenAi(role) && role.locationId === 'local' &&
+    /^gpt-6\.3-astra(?:-\d{4}-\d\d-\d\d)?$/.test(text(role.model));
   const cacheTtlValues = role => nativeClaude(role) ? ['5m','1h'] : officialOpenAi(role) ? ['default','extended'] : [];
   const resolveCacheTtl = (role,value) => cacheTtlValues(role).includes(value) ? value : '';
   function openAiCacheFamily(role) {
@@ -109,7 +111,7 @@
   function formatCursorModel(id, parameters) {
     return parameters.size ? id + '[' + [...parameters].map(([key, value]) => key + '=' + value).join(',') + ']' : id;
   }
-  const api = { effectiveRole, modelOverrides, modelSyncPrompt, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsNativeFingerprint, supportsCodexSpeed, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
+  const api = { effectiveRole, modelOverrides, modelSyncPrompt, modelOffering, modelDefault, usesExternalConversation, supportsEffort, effortNeedsCatalog, probesModelEffort, parseCursorModel, formatCursorModel, supportsNativeFingerprint, supportsCodexSpeed, supportsPersistent, nativeCompactionRange, validNativeCompaction, nativeCompactionTokens, nativeContextProgress, cacheTtlValues, resolveCacheTtl, openAiCacheFamily, workflowSessionModes, workflowSessionMode };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.deskChatSettings = api;
 })(typeof globalThis === 'object' ? globalThis : this);

@@ -1,3 +1,25 @@
+.composer-toolbar button.persistent-toggle:not([hidden]) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  font-size: 23px;
+  line-height: 1;
+  cursor: pointer;
+}
+.composer-toolbar button.persistent-toggle:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.composer-toolbar button.persistent-toggle[aria-pressed="true"] {
+  background: #14784d;
+  color: white;
+}
 .composer-model {
   display: contents;
 }

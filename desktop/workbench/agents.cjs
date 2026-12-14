@@ -226,6 +226,7 @@ class Agents {
         settings.serviceTier = role.codexSpeed === 'fast' ? 'priority' : 'default';
       }
       settings.promptCacheTtl = role.promptCacheTtl;
+      if (role.persistent) settings.persistent = true;
       if (!settings.model) throw new Error('Enter the provider model ID in role settings.');
       const key = nativeSession?nativeSession.apiKey:this.vault.get('api:' + role.id); if (!key && !role.baseUrl) throw new Error('Save an API key for this role first.');
       if(nativeSession)fs.mkdirSync(nativeSession.runtime,{recursive:true});
@@ -347,6 +348,7 @@ class Agents {
     };
     reportGoalProgress('preparing');
     const fields = { kind: 'assistant', roleId: role.id, roleName: role.name, model: role.model, effort: role.effort,permission:role.permission||'workspace-write', locationId: role.locationId, text: '', status: 'running' };
+    if (role.persistent) fields.persistent = true;
     if (moderation) fields.moderatorTask=moderation.kind;
     if (goalTask) Object.assign(fields,{goalTask,taskOutputOnly:true,workflowRunId:moderation.goalRunId});
     if (context.replyMessageId) fields.id = context.replyMessageId;

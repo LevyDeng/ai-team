@@ -71,6 +71,7 @@ export interface Message extends MessageCache {
   branchContext?: { sourceChatName?: string; summary?: string }
   command?: string; skillName?: string; callerRoleId?: string; request?: string; files?: Attachment[]; handoff?: HandoffProposal
   nativeSession?: { mode?: string; id?: string }
+  persistent?: boolean
 }
 export interface MessageEvent { chatId: string; message?: Message; atEnd?: boolean }
 export interface ImportSession {
@@ -216,7 +217,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   open(value: string, projectId: string, context?: { chatId?: string; messageId?: string; inspect?: boolean }): Promise<{ candidates?: { path: string; directory?: boolean }[]; mobileOpenUrl?: string } | void>
   copy(text: string): Promise<void>
   send(input: { chatId: string; text: string; attachmentIds: string[]; rounds: number; autoStop: boolean;
-    mode: 'queue' | 'interrupt' | 'steer'; resolveMentions?: true; summary?: boolean; roleIds?: string[] }): Promise<{ accepted?: boolean }>
+    mode: 'queue' | 'interrupt' | 'steer'; resolveMentions?: true; summary?: boolean; roleIds?: string[]; persistentRoleId?: string }): Promise<{ accepted?: boolean }>
   onFiles?(callback: (paths: string[]) => void, drag?: (dragging: boolean) => void): void
   on(name: 'state', callback: (snapshot: WorkspaceSnapshot) => void): () => void
   on(name: 'ui-full-screen', callback: (fullScreen: boolean) => void): () => void

@@ -16,7 +16,7 @@ type ChatDesk = NonNullable<typeof desk>
 type SendValue = Parameters<ChatDesk['send']>[0]
 type QueueEntry = {
   id: string; state?: string; value: {
-    text?: string; roleIds?: string[]; files?: Attachment[]; roleSettings?: Record<string, { model?: string }>
+    text?: string; roleIds?: string[]; files?: Attachment[]; roleSettings?: Record<string, { model?: string }>; persistentRoleId?: string
   }
 }
 type ComposerChat = Omit<Chat, 'inputQueue'> & { scheduledTasks?: ScheduledTask[]; queueReason?: string; queueError?: string; inputQueue?: QueueEntry[] }
@@ -281,6 +281,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const roleSettings = single && chat.roleSettings?.[single.id]
   const [model, setModel] = useState(roleSettings?.model || '')
   const [effort, setEffort] = useState(roleSettings?.effort || '')
+  const [persistentKey, setPersistentKey] = useState('')
   const showQuickModel = Boolean(single && !externalConversationEngines.has(single.engine || ''))
   const showQuickEffort = Boolean(showQuickModel && single && roleRules.supportsEffort(single.engine || ''))
   const relayMode = chat.relayReplies !== false
@@ -884,11 +885,13 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         rounds,
         autoStop,
         mode,
+        ...(persistent && mode !== 'steer' && { persistentRoleId: first?.id }),
       }
       const result = at
         ? await composerApi!['schedule-message']({ ...value, roleIds }, at)
         : await api.send({ ...value, resolveMentions: true })
       if (!result.accepted) throw new Error(failure)
+      setPersistentKey('')
       chooseTime()
       if (draftRevision.current === revision && (drafts.get(chat.id) ?? bodyText) === bodyText) {
         drafts.set(chat.id, '')
@@ -985,6 +988,14 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   }
 
   const resolvedRecipients = mentions.resolve(text, mentionRoles, chat.defaultReplyRoleIds)
+  const first = mentionRoles.find(role => role.id === resolvedRecipients.roleIds[0])
+  const firstModel = (single ? model.trim() : chat.roleSettings?.[first?.id || '']?.model) || first?.model
+  const canPersist = first && roleRules.supportsPersistent({ ...first, model: firstModel }) &&
+    !agentTerminals.some(t => t.chatId === chat.id && t.state !== 'ended')
+  const targetKey = canPersist ? JSON.stringify([chat.id, first.id, firstModel]) : ''
+  const persistent = Boolean(targetKey && persistentKey === targetKey)
+  const persistentHint = first?.name + ' · 持续模式，仅本次首位回复，最长 24 小时，可能消耗更多额度'
+  useEffect(() => { setPersistentKey('') }, [targetKey])
   const canSteer = Boolean(
     !workflowBusy && !scheduledAt &&
     resolvedRecipients.roleIds.length === 1 &&
@@ -1080,6 +1091,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               {roles.length > 0 && <small title={(entry.value.roleIds || []).map((id, i) =>
                 (roles[i]?.name || id) + ' · ' + (entry.value.roleSettings?.[id]?.model || '默认模型')).join('\n')}>
                 {index + 1}. {roles.map(role => role?.name || '已移除角色').join(' → ')}
+                {entry.value.persistentRoleId && ' · ∞ 持续模式'}
                 {entry.state === 'dispatching' ? ' · 正在提交…' : blocked ? ' · 含不可用角色' : ''}
               </small>}
               <p>{entry.value.text || '仅附件消息'}</p>
@@ -1272,6 +1284,11 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
           {shortcutLabel}
         </Button>
+        {canPersist && <button type="button" className="persistent-toggle" title={persistentHint}
+          aria-label={persistentHint} aria-pressed={persistent} onClick={() => {
+            setPersistentKey(persistent ? '' : targetKey)
+            if (!persistent) showBriefNotice(persistentHint)
+          }}>∞</button>}
         {single && showQuickModel && <>
           <span className="composer-model">
             <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
@@ -1291,7 +1308,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           <datalist id={modelListId}>
             {catalog.map((item) => <option key={item.id} value={item.id} label={item.label || undefined} />)}
           </datalist>
-          {showQuickEffort && <select aria-label="推理强度" value={effort} onChange={(event) => {
+          {showQuickEffort && <select aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
             const nextEffort = event.target.value
             setEffort(nextEffort)
             void saveQuickRoleSettings(model, nextEffort)

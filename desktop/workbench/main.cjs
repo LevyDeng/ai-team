@@ -1491,6 +1491,14 @@ function prepareInput(value, queued=false){
   const requestedRounds=discussion.limit(value.summary?1:value.rounds??chat.maxRounds??1),autoStop=value.autoStop??chat.autoStop??true;
   if(typeof autoStop!=='boolean')throw new Error('Choose whether AI may end the discussion early.');
   const roles = roleIds.map(id=>store.get('roles',id));
+  if (value.persistentRoleId !== undefined) {
+    const first = effectiveRole(chat, roles[0]);
+    if (queued) first.model = value.roleSettings?.[first.id]?.model;
+    if (value.persistentRoleId !== first.id || !require('./chat-settings.js').supportsPersistent(first))
+      throw new Error('持续模式仅支持首位回复角色使用 OpenAI 官方 API 的 GPT-6.3 Astra。请重新选择角色或关闭持续模式。');
+    if (value.summary || invocation?.skill.kind === 'image' || value.mode === 'steer' || interactiveAgents.active(chat.id))
+      throw new Error('持续模式仅支持普通对话，请先结束交互连接或关闭持续模式。');
+  }
   const slackTargets = roles.filter(role => role.engine === slackChatEngine)
     .map(role => ({roleId:role.id, channel:role.slackChannel}));
   const queuedTargets = value.slackTargets || (value.slackTarget ? [value.slackTarget] : []);
@@ -1534,7 +1542,8 @@ function queueInput(prepared, value) {
       ...(role.promptCacheTtl !== undefined && {promptCacheTtl:role.promptCacheTtl})}];
   }));
   const slack = prepared.slackTargets.length ? {slackTargets:prepared.slackTargets, slackText:prepared.slackText} : {};
-  return {chatId:chat.id,text,files,roleIds,rounds:requestedRounds,autoStop,summary:Boolean(value.summary),roleSettings,...slack,plain:value.plain===true};
+  return {chatId:chat.id,text,files,roleIds,rounds:requestedRounds,autoStop,summary:Boolean(value.summary),roleSettings,...slack,plain:value.plain===true,
+    ...(value.persistentRoleId && {persistentRoleId:value.persistentRoleId})};
 }
 function submitChat(value) {
   const chat=activeChat(value.chatId);
@@ -1709,7 +1718,7 @@ async function startSend(value,inputQueueId) {
       !invited.has(role.id) && supportsInvites(role) && project.directories.some(directory => directory.locationId === role.locationId) &&
       currentProject().directories.some(directory => directory.locationId === role.locationId));
   }
-  const selectedRole = roles[roleIds[0]];
+  const selectedRole = value.persistentRoleId ? {...roles[roleIds[0]], persistent:true, effort:''} : roles[roleIds[0]];
   if ((!smoke || process.argv.includes('--local-executor-only')) && roleIds.length === 1 && !value.summary && !invocation &&
       !candidateRoles(selectedRole.id).length && canUseLocalExecutor(selectedRole, project)) {
     const task = {id:userMessage.id, roleId:selectedRole.id, createdAt:Date.now()};
@@ -1739,7 +1748,8 @@ async function startSend(value,inputQueueId) {
         reviewRound:moderator&&autoStop?round=>moderator.reviewRound(round,rounds):undefined,
         onTurn:(round,roleId)=>{job.round=round;job.roleId=roleId;job.phase=roles[roleId].engine===geminiWebEngine?'web-reply':'participant';emit();},
         runTurn:async (roleId,control)=>{
-          const role=roles[roleId],turnContext={...context,discussion:control,teamAssignments:assignments(roleId)};
+          const role = job.round === 1 && roleId === selectedRole.id ? selectedRole : roles[roleId];
+          const turnContext={...context,discussion:control,teamAssignments:assignments(roleId)};
           if(role.engine===geminiWebEngine)return geminiWeb.run(chat,role,controller.signal,turnContext,Boolean(value.summary));
           if(role.engine===slackChatEngine)return slackChat.run(chat,role,slackText,controller.signal);
           const targets = candidateRoles(roleId).map(target => ({id: target.id, name: target.name}));

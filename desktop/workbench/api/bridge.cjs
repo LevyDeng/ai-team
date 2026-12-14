@@ -1,7 +1,7 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const {openAiCacheFamily} = require('../chat-settings.js');
+const {openAiCacheFamily, supportsPersistent} = require('../chat-settings.js');
 const { atomic } = require('./profiles.cjs');
 const { chatEffort } = require('./provider-effort.cjs');
 const MAX_BODY = 32 * 1024 * 1024;
@@ -139,7 +139,56 @@ function appendToolDelta(part, { calls, ids, indexes }, nextOutputIndex) {
   for (const [key, value] of Object.entries(part)) if (!['id', 'index', 'type', 'function'].includes(key)) entry.call[key] = value;
   entry.call.function.arguments += part.function?.arguments || '';
 }
-async function readResponseUsage(body, contentType) {
+// Codex exec drops hosted timing items from stateless tool continuations.
+// Keep only those items, ordered relative to the model's tool calls for this turn.
+function persistentTurn(settings) {
+  const timing = new Set(['clock_call','clock_call_output','current_time_reminder','reasoning_deadline']);
+  const byCall = new Map();
+  const end = Date.now() + 24 * 60 * 60 * 1000;
+  function observe(output = []) {
+    const positions = [];
+    let anchor, index = 0;
+    for (const item of output) {
+      if (timing.has(item.type)) positions.push({index,item});
+      else {
+        if (!anchor && item.call_id) anchor = {id:item.call_id,index};
+        index++;
+      }
+    }
+    if (anchor && positions.length) byCall.set(anchor.id, {positions,offset:anchor.index});
+  }
+  function apply(body) {
+    if (settings.mode !== 'responses' || !supportsPersistent({engine:'codex', provider:settings.id, baseUrl:settings.baseUrl, locationId:'local', model:body.model}))
+      throw new Error('持续模式需要通过 OpenAI 官方接口使用 GPT-6.3 Astra。');
+    const {effort, ...reasoning} = body.reasoning || {};
+    body.reasoning = {...reasoning, experimental:{...reasoning.experimental, persistent:{deadline:'24h'}}};
+    body.tools = [...(body.tools || []).filter(tool => tool.type !== 'clock'), {type:'clock'}];
+    body.store = false;
+    body.include = [...new Set([...(body.include || []), 'reasoning.encrypted_content'])];
+    if (!Array.isArray(body.input)) return;
+    const insert = new Map();
+    if (!body.input.some(item => timing.has(item.type))) body.input.forEach((item,index) => {
+      const group = item.call_id && !item.type.endsWith('_output') && byCall.get(item.call_id);
+      if (!group) return;
+      for (const position of group.positions) {
+        const at = index - group.offset + position.index;
+        if (!insert.has(at)) insert.set(at, []);
+        insert.get(at).push(position.item);
+      }
+    });
+    body.input = body.input.flatMap((item,index) => {
+      const preceding = insert.get(index) || [];
+      if (item.type === 'configuration_update' && item.reasoning?.effort) {
+        const {reasoning, ...other} = item;
+        return Object.keys(other).length > 1 ? [...preceding, other] : preceding;
+      }
+      return [...preceding, item];
+    });
+  }
+  return {apply, observe, end};
+}
+
+async function readResponseUsage(body, contentType, persistent) {
   try {
     if (!contentType.includes('text/event-stream')) {
       const chunks = [];
@@ -149,11 +198,18 @@ async function readResponseUsage(body, contentType) {
         if (size > MAX_BODY) return;
         chunks.push(chunk);
       }
-      return JSON.parse(Buffer.concat(chunks).toString('utf8')).usage;
+      const response = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      persistent?.observe(response.output);
+      return response.usage;
     }
     let usage;
+    const output = [];
     for await (const event of sse(body)) {
-      if (event.type === 'response.completed' || event.type === 'response.incomplete') usage = event.response?.usage;
+      if (persistent && event.type === 'response.output_item.done') output.push(event.item);
+      if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+        persistent?.observe(event.response?.output?.length ? event.response.output : output);
+        usage = event.response?.usage;
+      }
     }
     return usage;
   } catch { return undefined; }
@@ -168,12 +224,13 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
     for (const [id, tool] of JSON.parse(fs.readFileSync(cacheFile, 'utf8'))) cache.set(id, tool);
   }
   const controllers = new Set();
+  const persistent = settings.persistent ? persistentTurn(settings) : null;
   let requestIndex = 0;
   const server = http.createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` || req.headers.origin) { res.writeHead(401); res.end(); return; }
     if (req.method !== 'POST' || !['/v1/responses', '/responses'].includes(req.url)) { res.writeHead(404); res.end(); return; }
     const controller = new AbortController(); controllers.add(controller);
-    const deadline = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    const deadline = setTimeout(() => controller.abort(), persistent ? persistent.end - Date.now() : 10 * 60 * 1000);
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     let failStream, observation, usageReported = false;
     const reportUsage = usage => {
@@ -199,6 +256,7 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
         ...(cacheFamily === 'ttl' && {prompt_cache_options:{...request.prompt_cache_options,ttl:'12h'}}),
         ...(cacheFamily === 'retention' && {prompt_cache_retention:'24h'}),
       };
+      persistent?.apply(body);
       const target = settings.baseUrl.replace(/\/+$/, '') + (chat ? '/chat/completions' : '/responses');
       observation = {index:requestIndex++, at:Date.now(), model:body.model,
         ttl:body.prompt_cache_options?.ttl ?? '30m', retention:body.prompt_cache_retention};
@@ -210,11 +268,11 @@ async function startBridge({ settings, apiKey, cacheFile, upstreamFetch = fetch,
       }
       if (!chat) {
         const contentType = upstream.headers.get('content-type') || 'application/json';
-        const [body, observer] = onUsage && upstream.body ? upstream.body.tee() : [upstream.body];
-        const telemetry = observer && readResponseUsage(observer, contentType);
+        const [body, observer] = (onUsage || persistent) && upstream.body ? upstream.body.tee() : [upstream.body];
+        const telemetry = observer && readResponseUsage(observer, contentType, persistent);
         res.writeHead(upstream.status, { 'Content-Type': contentType, 'Cache-Control': 'no-store' });
         if (body) for await (const chunk of body) res.write(chunk);
-        if (onUsage) reportUsage(await telemetry);
+        if (telemetry) reportUsage(await telemetry);
         res.end(); return;
       }
       const id = 'resp_' + crypto.randomUUID().replaceAll('-', '');

@@ -667,7 +667,8 @@ export function MessageRow({
           onClick={() => void handleSessionReset()}>重新建立原生会话</Button>}
       </div>}
       {actionStatus && <p role="status">{actionStatus}</p>}
-      {assistant && (message.nativeSession || message.cacheUsage || message.cacheRequests?.length) ? <div className="message-diagnostics">
+      {assistant && (message.persistent || message.nativeSession || message.cacheUsage || message.cacheRequests?.length) ? <div className="message-diagnostics">
+        {message.persistent && <small>∞ 持续模式</small>}
         {message.nativeSession && <small className="native-session-label" title={message.nativeSession.id || '等待 CLI 返回会话 ID'}>
           {({ resumed: '沿用原生会话', compatibility: '历史衔接（CLI 不支持恢复）' } as Record<string, string>)[message.nativeSession.mode || ''] || '新原生会话'}
         </small>}

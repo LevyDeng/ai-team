@@ -424,6 +424,48 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
 }
 
+async function verifyPersistentMode(page, store, emit, chat) {
+  const role = store.get('roles', chat.roleIds[0]);
+  const second = store.get('roles', chat.roleIds[1]);
+  const initial = {provider:role.provider, baseUrl:role.baseUrl};
+  const settings = chat.roleSettings[role.id];
+  const previous = {draft:chat.draft, inputQueue:chat.inputQueue, queuePaused:chat.queuePaused,
+    defaultReplyRoleIds:chat.defaultReplyRoleIds};
+  const toggle = 'document.querySelector(".persistent-toggle:not([hidden])")';
+  const field = '.composer textarea';
+  try {
+    chat.inputQueue = [{ id:'hold', state:'pending', value:{text:'Hold queue',files:[],roleIds:chat.roleIds} }];
+    chat.queuePaused = true;
+    chat.defaultReplyRoleIds = [...chat.roleIds];
+    chat.roleSettings[role.id] = {...settings,model:'gpt-6.3-astra',effort:'high'};
+    Object.assign(role,{provider:'openai',baseUrl:'https://api.openai.com/v1'});
+    emit();
+    await untilPage(page, toggle + '?.getAttribute("aria-pressed") === "false"');
+    await page(toggle + '.click()');
+    await untilPage(page, toggle + '?.getAttribute("aria-pressed") === "true"');
+    assert(await page('(() => { const r = ' + toggle + '.getBoundingClientRect(); return r.width >= 28 && r.left >= 0 && r.right <= innerWidth; })()'));
+    const invalid = {chatId:chat.id,text:'Invalid selection',roleIds:[second.id,role.id],persistentRoleId:role.id};
+    assert(await page('window.desk.send(' + JSON.stringify(invalid) + ').then(() => false, () => true)'));
+    await fieldValue(page, field, '@' + second.name + ' Test');
+    await untilPage(page, '!' + toggle);
+    await fieldValue(page, field, 'Persistent fixture');
+    await untilPage(page, toggle + '?.getAttribute("aria-pressed") === "false"');
+    await page(toggle + '.click()');
+    await page('document.querySelector(".composer-send, #send").click()');
+    await untilPage(page, toggle + '?.getAttribute("aria-pressed") === "false" && !document.querySelector(".composer textarea").value');
+    assert.equal(chat.inputQueue[1]?.value.persistentRoleId, role.id);
+    assert.equal(chat.inputQueue[1]?.value.roleSettings[role.id].effort, 'high');
+    await untilPage(page, 'document.querySelector(".composer .queue, #input-queue")?.textContent.includes("持续模式")');
+  } finally {
+    Object.assign(role,initial);
+    Object.assign(chat,previous);
+    chat.roleSettings[role.id] = settings;
+    store.save();
+    emit();
+    await fieldValue(page, field, previous.draft);
+  }
+}
+
 async function verifyCacheExpiry(page, store, emit, chat, legacy) {
   const id = chat.roleIds.find(id => store.get('roles', id).engine === 'claude');
   const direct = store.state.chats.find(c => c.projectId === chat.projectId && c.roleIds.length === 1 && c.roleIds[0] === id);
@@ -875,6 +917,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
     await verifyMessageCache(page);
     await verifyCacheExpiry(page, store, emit, chat, false);
+    await verifyPersistentMode(page, store, emit, chat);
     await verifyQuickDefaultReplies(page, store, emit, chat);
     await verifyPhonePresentation(phone, page);
     await verifyTools(page);
@@ -892,6 +935,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
     assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
     await verifyCacheExpiry(page, store, emit, chat, true);
+    await verifyPersistentMode(page, store, emit, chat);
     await verifyPhoneSend(page, bridge, store, emit, chat, true);
   } finally {
     phone.destroy();
@@ -1121,6 +1165,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   if (stage !== '3') {
     modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
     await verifyCacheExpiry(evaluate, store, emit, chat, mode === 'legacy');
+    await verifyPersistentMode(evaluate, store, emit, chat);
   }
   if (stage === '3') {
     await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');

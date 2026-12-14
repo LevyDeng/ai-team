@@ -720,7 +720,7 @@ function renderMessageSupplement(element,chatId,message) {
   if (message.kind!=='assistant') return;
   const meta=element.querySelector('.message-meta');
   if (!message.workflowResult) {
-    meta.querySelector(':scope > span').textContent=[engineLabel(role(message.roleId)?.engine),locationOf(message.locationId)?.name,message.model].filter(Boolean).join(' · ');
+    meta.querySelector(':scope > span').textContent=[engineLabel(role(message.roleId)?.engine),locationOf(message.locationId)?.name,message.model,message.persistent && '∞ 持续模式'].filter(Boolean).join(' · ');
   }
   let badge=meta.querySelector('.native-session-label');
   if (message.nativeSession) {
@@ -795,6 +795,7 @@ function renderInputQueue(c){
     const info=document.createElement('div');info.className='queued-input-content';
     const blocked = entry.value.roleIds.some(id => role(id)?.enabled === false);
     const label=document.createElement('small');label.textContent=(index+1)+'. '+entry.value.roleIds.map(id=>role(id)?.name||'已移除角色').join(' → ')+(entry.state==='dispatching'?' · 正在提交…':blocked?' · 含已禁用角色':'');label.title=entry.value.roleIds.map(id=>(role(id)?.name||id)+' · '+(entry.value.roleSettings?.[id]?.model||'默认模型')).join('\n');
+    if (entry.value.persistentRoleId) label.textContent += ' · ∞ 持续模式';
     const preview=document.createElement('p');preview.textContent=entry.value.text||'仅附件消息';preview.title=entry.value.text.slice(0,1000);
     info.append(label,preview);if(entry.value.files?.length){const files=document.createElement('small');files.textContent='附件：'+entry.value.files.map(file=>file.name).join('、');info.append(files);}
     const controls=document.createElement('div');controls.className='queued-input-actions';
@@ -1027,7 +1028,29 @@ function receiveRoleCatalog(id, models) {
   if(r?.id===id){renderQuickCatalog(id);refreshQuickEfforts(r);}
 }
 let stopCacheExpiry;
+let persistentTarget;
+function refreshPersistent() {
+  const button = $('quick-persistent'), input = $('quick-model');
+  const first = chatRole(composerRecipients().roleIds[0]);
+  const model = input.hidden ? first?.model : input.value.trim() || role(first?.id)?.model;
+  const eligible = first && window.deskChatSettings.supportsPersistent({...first,model}) &&
+    !agentTerminals.some(t => t.chatId === chatId && t.state !== 'ended');
+  button.hidden = !eligible;
+  if (!eligible || persistentTarget?.chatId !== chatId || persistentTarget.roleId !== first.id ||
+      persistentTarget.model !== model) persistentTarget = undefined;
+  button.setAttribute('aria-pressed', String(Boolean(persistentTarget)));
+  $('quick-effort').disabled = Boolean(persistentTarget);
+  if (!eligible) return;
+  button.title = first.name + ' · 持续模式，仅本次首位回复，最长 24 小时，可能消耗更多额度';
+  button.setAttribute('aria-label', button.title);
+  button.onclick = () => {
+    persistentTarget = persistentTarget ? undefined : {chatId,roleId:first.id,model};
+    if (persistentTarget) toast(button.title);
+    refreshPersistent();
+  };
+}
 function refreshCacheExpiry(r = quickRole()) {
+  refreshPersistent();
   stopCacheExpiry?.();
   const input = $('quick-model');
   const entry = r && !input.hidden ? chat()?.nativeSessions?.[r.id]?.cacheWindow : undefined;
@@ -1471,6 +1494,7 @@ async function send(summary = false, mode = 'queue') {
   sendingChats.set(c.id, clearOnSubmit);
   const maxRounds=summary?1:Number($('rounds').value),autoStop=$('auto-stop').checked;
   const selectedAt=!summary&&draftSchedules.get(c.id), at=mode==='queue'&&selectedAt;
+  const persistentRoleId = !summary && mode !== 'steer' && persistentTarget?.chatId === c.id ? persistentTarget.roleId : undefined;
   try {
     // Read the selected role and its settings before clearing any mentions.
     const quick = mode !== 'steer' ? saveQuick() : undefined;
@@ -1484,6 +1508,7 @@ async function send(summary = false, mode = 'queue') {
     await quick;
     if (clearOnSubmit) await saving;
     const value={chatId:c.id,text,attachmentIds:files.map(file=>file.id),roleIds:targets,rounds:maxRounds,autoStop,summary,mode};
+    if (persistentRoleId) value.persistentRoleId = persistentRoleId;
     const result=at?await api['schedule-message'](value,at):await api.send(value);
     if (clearOnSubmit && !result.accepted) throw new Error('消息未发送，请检查后重试。');
     if(result.accepted&&!summary){
@@ -1493,6 +1518,8 @@ async function send(summary = false, mode = 'queue') {
       if(current){const ids=new Set(files.map(file=>file.id));current.draftAttachments=(current.draftAttachments||[]).filter(file=>!ids.has(file.id));}
       if (clearOnSubmit && current?.draft === draft) current.draft = '';
       if(chatId===c.id){
+        persistentTarget = undefined;
+        refreshPersistent();
         renderScheduleSelection(current);
         if ($('input').value === (clearOnSubmit ? '' : draft)) {
           $('input').value = '';
