@@ -93,7 +93,10 @@ export function useMobileReading(viewKey: string | undefined) {
   useEffect(() => {
     if (!reading) return
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) toggleReading(false)
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+        event.preventDefault()
+        toggleReading(false)
+      }
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)

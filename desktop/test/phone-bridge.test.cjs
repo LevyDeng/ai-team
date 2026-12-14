@@ -514,3 +514,62 @@ test('PhoneBridge migrates existing device credentials to a fixed expiry', async
   assert.equal((await response.json()).deviceId, device.id);
   assert.match(response.headers.get('set-cookie'), /HttpOnly/);
 });
+
+test('Paired phones stream only videos linked by replies in local project roots', async t => {
+  const state = { projects: [], chats: [] };
+  const { bridge, dir } = createTestBridge(t, { store: { state, get: () => ({}) } });
+  const root = path.join(dir, 'project');
+  fs.mkdirSync(root);
+  const sample = Buffer.from('000000186674797069736f6d010203040506070809', 'hex');
+  fs.writeFileSync(path.join(root, 'clip.mp4'), sample);
+  fs.writeFileSync(path.join(root, 'unlinked.mp4'), sample);
+  fs.writeFileSync(path.join(root, 'invalid.mp4'), 'This is not a video');
+  fs.writeFileSync(path.join(dir, 'outside.mp4'), sample);
+  state.projects.push({ id: 'p', directories: [{ locationId: 'local', path: root }] });
+  state.chats.push({ id: 'c', projectId: 'p', messages: [
+    { id: 'm', kind: 'assistant', text: 'Result [clip](clip.mp4) [bad](invalid.mp4) [outside](../outside.mp4)' },
+    { id: 'other', kind: 'assistant', text: 'No video here.' },
+  ] });
+  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  const base = HTTP + LOCAL_HOST + ':' + bridge.listeningPort;
+  const pairing = await bridge.createPairing({ mode: 'lan' });
+  const paired = await fetch(base + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairToken: pairing.pairing.token, cookieOnly: true }) });
+  const { deviceId } = await paired.json();
+  const Cookie = paired.headers.get('set-cookie').split(';')[0];
+  const rpc = value => fetch(base + '/api/rpc', { method: 'POST', headers: { Cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method: 'open', args: [value, 'p', { chatId: 'c', messageId: 'm' }] }) });
+  const url = (key, message = 'm') => base + '/api/reply-video?' + new URLSearchParams({ chat: 'c', message, key });
+  const keyFor = reference => crypto.createHash('sha256').update(reference).digest('hex');
+  for (const value of ['unlinked.mp4', '../outside.mp4', 'invalid.mp4']) {
+    assert.equal((await drain(await rpc(value))).status, 400);
+  }
+  const { result: { replyVideo } } = await (await rpc('clip.mp4')).json();
+  assert.deepEqual(replyVideo, { key: keyFor('clip.mp4'), name: 'clip.mp4' });
+  const media = url(replyVideo.key);
+  assert.equal((await drain(await fetch(media))).status, 401);
+  assert.equal((await drain(await fetch(media, { headers: { Cookie, 'Sec-Fetch-Site': 'cross-site' } }))).status, 403);
+  assert.equal((await drain(await fetch(url(replyVideo.key, 'other'), { headers: { Cookie } }))).status, 404);
+  assert.equal((await drain(await fetch(url(keyFor('../outside.mp4')), { headers: { Cookie } }))).status, 404);
+  const whole = await fetch(media, { headers: { Cookie } });
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('Content-Type'), 'video/mp4');
+  assert.equal(whole.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await whole.arrayBuffer()), sample);
+  for (const [Range, start, end] of [['bytes=0-1', 0, 1], ['bytes=8-', 8, sample.length - 1],
+    ['bytes=-4', sample.length - 4, sample.length - 1]]) {
+    const partial = await fetch(media, { headers: { Cookie, Range } });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get('Content-Range'), 'bytes ' + start + '-' + end + '/' + sample.length);
+    assert.deepEqual(Buffer.from(await partial.arrayBuffer()), sample.subarray(start, end + 1));
+  }
+  const head = await fetch(media, { method: 'HEAD', headers: { Cookie } });
+  assert.equal(head.headers.get('Content-Length'), String(sample.length));
+  assert.equal(head.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal(await head.text(), '');
+  const invalidRange = await drain(await fetch(media, { headers: { Cookie, Range: 'bytes=500-' } }));
+  assert.equal(invalidRange.status, 416);
+  assert.equal(invalidRange.headers.get('Content-Range'), 'bytes */' + sample.length);
+  bridge.revokeDevice(deviceId);
+  assert.equal((await drain(await fetch(media, { headers: { Cookie, Range: 'bytes=0-1' } }))).status, 401);
+});

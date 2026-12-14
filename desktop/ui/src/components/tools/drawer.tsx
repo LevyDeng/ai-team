@@ -382,7 +382,10 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   }
 
   return <div className="tools-wrapper" data-wide={isWide && !!project} onKeyDown={(event) => {
-    if (event.key === 'Escape' && isWide && !event.defaultPrevented) setWideAndSave(false)
+    if (event.key === 'Escape' && isWide && !event.defaultPrevented) {
+      event.preventDefault()
+      setWideAndSave(false)
+    }
   }}>
     {mode && project && <aside className="tools-drawer" aria-label="项目工具" style={isWide ? undefined : { width }}>
       {!isWide && <div className="drawer-resize" role="separator" aria-label="调整工具抽屉宽度" aria-orientation="vertical"

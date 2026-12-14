@@ -799,6 +799,10 @@ class PhoneBridge {
       if (/^https?:\/\//i.test(String(filename || ''))) {
         return { mobileOpenUrl: String(filename) };
       }
+      const replyVideo = require('./reply-video.cjs');
+      if (typeof filename === 'string' && opts?.chatId && opts?.messageId && replyVideo.videoType(filename)) {
+        return { replyVideo: await replyVideo.prepareReplyVideo(this.store, opts.chatId, opts.messageId, filename) };
+      }
       const entry = this.handlers.get('open');
       if (!entry) throw new Error('未知操作：' + name);
       return await entry.fn(filename, projectId, { ...(opts || {}), inspect: true });
@@ -926,6 +930,13 @@ class PhoneBridge {
       }
     }
 
+    if (['GET', 'HEAD'].includes(req.method) && pathname === '/api/reply-video') {
+      const device = this._authenticateRequest(req);
+      if (!device) return jsonRes(res, 401, { error: INVALID_DEVICE_MESSAGE });
+      return require('./reply-video.cjs').serveReplyVideo(this.store, url.searchParams, req, res,
+        () => this._hasDeviceAccess(device.id));
+    }
+
     if (req.method === 'POST' && pathname === '/api/upload') {
       const device = this._authenticateRequest(req);
       if (!device) return jsonRes(res, 401, { error: INVALID_DEVICE_MESSAGE });
@@ -1006,7 +1017,7 @@ class PhoneBridge {
       const v2 = (choice === 'v2' || choice !== 'legacy' && this.useV2) && fs.existsSync(v2Entry);
       const htmlPath = v2 ? v2Entry : path.join(this.workbenchDir, 'index.html');
       let html = fs.readFileSync(htmlPath, 'utf8');
-      const mobileCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'";
+      const mobileCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'";
       html = html.replace(
         /<meta name="viewport"[^>]*>/i,
         '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">' +
@@ -1023,6 +1034,7 @@ class PhoneBridge {
         /<meta http-equiv="Content-Security-Policy"[^>]*>/i,
         `<meta http-equiv="Content-Security-Policy" content="${mobileCsp}">`
       );
+      html = html.replace('</head>', '<link rel="stylesheet" href="reply-video.css"></head>');
       if (v2) {
         // Keep the shell at /workbench/ so paired sessions and relative API URLs are shared.
         html = html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-mobile-workbench="v2">')

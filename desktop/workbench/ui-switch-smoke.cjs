@@ -899,6 +899,71 @@ async function verifyPhoneSend(page, bridge, store, emit, chat, legacy = false) 
   }
 }
 
+async function verifyMobileSwipeEscape(page, legacy) {
+  const swipe = (selector, [x, y], [endX, endY]) => page('(' + ((selector, x, y, endX, endY) => {
+    const node = document.querySelector(selector);
+    const touch = (clientX, clientY) => new Touch({ identifier: 1, target: node, clientX, clientY });
+    const send = (type, changedTouch) => node.dispatchEvent(new TouchEvent(type, {
+      bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [changedTouch], changedTouches: [changedTouch],
+    }));
+    send('touchstart', touch(x, y));
+    send('touchmove', touch(endX, endY));
+    send('touchend', touch(endX, endY));
+  }).toString() + ')(' + JSON.stringify([selector, x, y, endX, endY]).slice(1, -1) + ')');
+  const before = await page('[location.href, history.length]');
+  assert.equal(await page('getComputedStyle(document.documentElement).overscrollBehaviorX'), 'none');
+  await page('(' + (() => {
+    const modal = document.createElement('dialog');
+    modal.id = 'swipe-escape-fixture';
+    const input = document.createElement('input');
+    input.value = 'untouched';
+    modal.append(input);
+    document.body.append(modal);
+    modal.showModal();
+    modal.addEventListener('cancel', event => event.preventDefault(), { once: true });
+  }).toString() + ')()');
+  const dialog = '#swipe-escape-fixture';
+  const opened = 'document.querySelector("#swipe-escape-fixture").open';
+  await swipe(dialog, [220, 120], [218, 250]);  // Vertical scrolling is not Escape.
+  assert.equal(await page(opened), true);
+  await swipe(dialog, [382, 140], [170, 140]);  // The browser owns a screen-edge swipe.
+  assert.equal(await page(opened), true);
+  await swipe(dialog + ' input', [220, 140], [120, 140]);
+  assert.equal(await page(opened), true);
+  await swipe(dialog, [220, 140], [120, 140]);
+  assert.equal(await page(opened), true, 'a dialog must be able to prevent cancellation');
+  await swipe(dialog, [220, 140], [120, 140]);
+  await untilPage(page, '!' + opened);
+  await page('document.querySelector("#swipe-escape-fixture").remove()');
+  await page('(' + (() => {
+    const terminal = document.createElement('div');
+    terminal.className = 'xterm';
+    terminal.id = 'swipe-terminal-fixture';
+    const input = document.createElement('textarea');
+    input.addEventListener('keydown', () => terminal.dataset.receivedKey = 'true');
+    terminal.append(input);
+    document.body.append(terminal);
+    input.focus();
+  }).toString() + ')()');
+  assert(await page('document.activeElement.closest("#swipe-terminal-fixture") !== null'));
+  await swipe('body', [220, 140], [120, 140]);
+  assert(await page('document.getElementById("swipe-terminal-fixture").dataset.receivedKey !== "true"'));
+  await page('document.getElementById("swipe-terminal-fixture").remove()');
+
+  if (legacy) {
+    await page('document.querySelector(".chat-header button[aria-label=打开菜单]").click()');
+    assert(await page('document.body.classList.contains("mobile-drawer-open")'));
+    await swipe('#sidebar-list', [220, 140], [120, 140]);
+    await untilPage(page, '!document.body.classList.contains("mobile-drawer-open")');
+  } else {
+    await page('document.querySelector(".mobile-sidebar-toggle").click()');
+    await untilPage(page, '!!document.querySelector(".mobile-sidebar-toggle[aria-expanded=true]")');
+    await swipe('.mobile-sidebar-scrim', [295, 140], [190, 140]);
+    await untilPage(page, '!!document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]")');
+  }
+  assert.deepEqual(await page('[location.href, history.length]'), before, 'an app swipe must not navigate browser history');
+}
+
 async function verifyPhone(bridge, store, emit, chat, crossChat) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -915,6 +980,8 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
       ";document.querySelector('#mobile-pair-form').requestSubmit()");
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
+    await verifyMobileSwipeEscape(page, false);
+    await require('./reply-video-smoke.cjs').verify(page, bridge, store, emit, chat);
     await verifyMessageCache(page);
     await verifyCacheExpiry(page, store, emit, chat, false);
     await verifyPersistentMode(page, store, emit, chat);
@@ -934,6 +1001,8 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'new URL(location.href).searchParams.get("ui") === "legacy" && Boolean(document.querySelector("[data-page=settings]"))');
     await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
     assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
+    await verifyMobileSwipeEscape(page, true);
+    await require('./reply-video-smoke.cjs').verify(page, bridge, store, emit, chat);
     await verifyCacheExpiry(page, store, emit, chat, true);
     await verifyPersistentMode(page, store, emit, chat);
     await verifyPhoneSend(page, bridge, store, emit, chat, true);

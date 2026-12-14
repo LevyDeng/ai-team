@@ -1,0 +1,17 @@
+/* Shared by both paired-phone workbenches. */
+.mobile-reply-video {
+  box-sizing: border-box;
+  width: min(94vw, 760px);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border, #777);
+  border-radius: 12px;
+  color: var(--ink, var(--foreground, #eee));
+  background: var(--surface, var(--background, #202124));
+}
+.mobile-reply-video::backdrop { background: rgb(0 0 0 / .66); }
+.mobile-reply-video header { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 8px; }
+.mobile-reply-video strong { min-width: 0; overflow-wrap: anywhere; }
+.mobile-reply-video button { flex: none; min-height: 34px; padding: 4px 10px; }
+.mobile-reply-video video { display: block; width: 100%; max-height: 70vh; background: #111; touch-action: auto; }

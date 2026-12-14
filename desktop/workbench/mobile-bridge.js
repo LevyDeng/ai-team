@@ -499,12 +499,55 @@
     const uploaded = await uploadFile(files[0], 'avatar');
     return uploaded.result;
   };
+  function openReplyVideo(item, { chatId, messageId }) {
+    const prior = document.querySelector('.mobile-reply-video');
+    if (prior?.open) prior.close();
+    const modal = document.createElement('dialog');
+    modal.className = 'mobile-reply-video';
+    modal.setAttribute('aria-label', '视频预览');
+    const header = document.createElement('header');
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '关闭';
+    close.onclick = () => modal.close();
+    header.append(name, close);
+    const video = document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    const status = document.createElement('p');
+    status.hidden = true;
+    status.setAttribute('role', 'status');
+    video.addEventListener('error', () => {
+      status.hidden = false;
+      status.textContent = '视频无法播放。请确认电脑在线，或尝试 H.264 视频编码的 MP4。';
+    });
+    modal.append(header, video, status);
+    modal.addEventListener('close', () => {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      modal.remove();
+    }, { once: true });
+    document.body.append(modal);
+    const url = new URL('reply-video', apiBase);
+    url.search = new URLSearchParams({ chat: chatId, message: messageId, key: item.key });
+    video.src = url.href;
+    modal.showModal();
+  }
+
   api.open = async (filename, projectId, opts) => {
     if (/^https?:\/\//i.test(String(filename || ''))) {
       window.open(filename, '_blank', 'noopener,noreferrer');
       return;
     }
     const result = await rpcCall('open', [filename, projectId, opts]);
+    if (result?.replyVideo) {
+      openReplyVideo(result.replyVideo, opts);
+      return;
+    }
     if (result?.mobileOpenUrl) {
       window.open(result.mobileOpenUrl, '_blank', 'noopener,noreferrer');
       return;
@@ -605,7 +648,91 @@
     toggleLandscape: () => landscapeMode === 'off' ? enterLandscape() : exitLandscape(),
   };
 
+  function dismissMobileSurface() {
+    const active = document.activeElement;
+    const modal = active?.closest('dialog[open]') || [...document.querySelectorAll('dialog[open]')].at(-1);
+    if (modal) {
+      // Synthetic Escape does not run the browser's native dialog cancel action.
+      if (typeof modal.requestClose === 'function') modal.requestClose();
+      else if (modal.dispatchEvent(new Event('cancel', { cancelable: true }))) modal.close();
+      return;
+    }
+    if (document.body.classList.contains('mobile-drawer-open')) {
+      document.body.classList.remove('mobile-drawer-open');
+      return;
+    }
+    // A focused terminal must not receive synthetic Esc just because a
+    // gesture started outside it. The composer, unlike terminal input,
+    // uses this event only to dismiss its local menus.
+    const appTarget = !active || active.closest('.xterm, video, audio') ||
+      (active.matches('input, textarea, select, [contenteditable]') && !active.matches('.composer textarea'))
+      ? document.body : active;
+    if (!appTarget.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+    }))) return;
+    if (uiV2) {
+      const wide = document.querySelector('.tools-wide-toggle[aria-pressed="true"]');
+      if (wide) wide.click();
+      else document.querySelector('button[aria-label="收起工具面板"]')?.click();
+    } else if (document.getElementById('tools-panel')?.hidden === false) {
+      document.getElementById('tools-close')?.click();
+    }
+  }
+
+  function installMobileSwipeEscape() {
+    // Suppress browser overscroll navigation where supported. Never intercept
+    // browser history or rely on capturing a gesture reserved by the system.
+    document.documentElement.style.overscrollBehaviorX = 'none';
+    const edge = 24;
+    let gesture = null;
+    const ignore = 'input, textarea, select, [contenteditable], video, audio, .xterm, .drawer-resize, [role="slider"]';
+    document.addEventListener('touchstart', event => {
+      gesture = null;
+      if (!authenticated || event.touches.length !== 1 || window.visualViewport?.scale > 1) return;
+      const touch = event.touches[0];
+      const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+      if (!target || target.closest(ignore)) return;
+      // Rotated (CSS) landscape retains the physical viewport coordinates.
+      const rotated = landscapeMode === 'simulated' && matchMedia('(orientation: portrait)').matches;
+      const start = rotated ? touch.clientY : touch.clientX;
+      const cross = rotated ? touch.clientX : touch.clientY;
+      if (start < edge || start > (rotated ? innerHeight : innerWidth) - edge ||
+          cross < edge || cross > (rotated ? innerWidth : innerHeight) - edge) return;
+      for (let el = target; el && el !== document.body; el = el.parentElement) {
+        if (el.scrollWidth > el.clientWidth + 2 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowX)) return;
+      }
+      if (window.getSelection()?.toString().trim()) return;
+      gesture = { id: touch.identifier, start, cross, rotated, time: performance.now(), horizontal: false };
+    }, { passive: true });
+    document.addEventListener('touchmove', event => {
+      if (!gesture || event.touches.length !== 1) { gesture = null; return; }
+      const touch = event.touches[0];
+      if (touch.identifier !== gesture.id) { gesture = null; return; }
+      const dx = (gesture.rotated ? touch.clientY : touch.clientX) - gesture.start;
+      const dy = (gesture.rotated ? touch.clientX : touch.clientY) - gesture.cross;
+      if (!gesture.horizontal && Math.max(Math.abs(dx), Math.abs(dy)) >= 12) {
+        if (dx >= 0 || -dx < Math.abs(dy) * 1.6) { gesture = null; return; }
+        gesture.horizontal = true;
+      }
+      if (gesture.horizontal && event.cancelable) event.preventDefault();
+    }, { passive: false });
+    document.addEventListener('touchend', event => {
+      const swipe = gesture;
+      gesture = null;
+      if (!swipe?.horizontal || event.touches.length || performance.now() - swipe.time > 850) return;
+      const touch = Array.from(event.changedTouches).find(item => item.identifier === swipe.id);
+      if (!touch) return;
+      const dx = (swipe.rotated ? touch.clientY : touch.clientX) - swipe.start;
+      const dy = (swipe.rotated ? touch.clientX : touch.clientY) - swipe.cross;
+      if (dx > -65 || -dx < Math.abs(dy) * 1.6) return;
+      if (event.cancelable) event.preventDefault();
+      dismissMobileSurface();
+    }, { passive: false });
+    document.addEventListener('touchcancel', () => { gesture = null; }, { passive: true });
+  }
+
   function installMobileUi() {
+    installMobileSwipeEscape();
     document.body.classList.add('mobile-web');
 
     if ('serviceWorker' in navigator && /^https?:$/.test(window.location.protocol)) {

@@ -3,6 +3,7 @@ const net = require('node:net');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pipeline } = require('node:stream');
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
@@ -375,13 +376,15 @@ function createGatewayServer(options) {
       if (!res.headersSent) {
         res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
       }
-      proxyRes.pipe(res);
+      pipeline(proxyRes, res, () => {});
     });
     proxyReq.on('error', () => {
       if (!res.headersSent) sendPhoneOffline(req, res);
       else res.destroy();
     });
     req.on('aborted', () => proxyReq.destroy());
+    // A seek or closed player may disconnect after its GET request was fully sent.
+    res.once('close', () => { if (!res.writableFinished) proxyReq.destroy(); });
     req.pipe(proxyReq);
   }
 
