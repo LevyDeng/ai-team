@@ -116,6 +116,7 @@ def main():
     cache_ttl = request.get('promptCacheTtl')
     cache_keys = ('FORCE_PROMPT_CACHING_5M', 'ENABLE_PROMPT_CACHING_1H')
     if request['engine'] == 'claude' and cache_ttl in ('5m', '1h'):
+        env['CLAUDE_CODE_PROMPT_CACHE_TTL'] = cache_ttl
         env.update(zip(cache_keys, ('1', '0') if cache_ttl == '5m' else ('0', '1')))
     compact = request.get('nativeCompactTokens')
     if type(compact) is not int or not 1 <= compact <= 2000000:

@@ -89,6 +89,7 @@ function requestUsage(role, raw, {at, model, ttl, retention} = {}) {
 function claudeCacheEnv(role) {
   if (role.engine !== 'claude' || !['5m','1h'].includes(role.promptCacheTtl)) return {};
   return {
+    CLAUDE_CODE_PROMPT_CACHE_TTL:role.promptCacheTtl,
     FORCE_PROMPT_CACHING_5M:role.promptCacheTtl === '5m' ? '1' : '0',
     ENABLE_PROMPT_CACHING_1H:role.promptCacheTtl === '1h' ? '1' : '0',
   };

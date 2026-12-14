@@ -116,31 +116,41 @@ test('Cache retention follows the role or explicit chat choice and uses the inst
   const role={id:'one',engine:'claude',provider:'native',promptCacheTtl:'5m'};
   const mode=effectiveRole({roleSettings:{one:{promptCacheTtl:'1h'}}},role);
   assert.equal(effectiveRole({},role).promptCacheTtl,'5m');
-  assert.deepEqual(cache.claudeCacheEnv(mode),{FORCE_PROMPT_CACHING_5M:'0',ENABLE_PROMPT_CACHING_1H:'1'});
-  assert.deepEqual(cache.claudeCacheEnv(role),{FORCE_PROMPT_CACHING_5M:'1',ENABLE_PROMPT_CACHING_1H:'0'});
+  assert.deepEqual(cache.claudeCacheEnv(mode),{CLAUDE_CODE_PROMPT_CACHE_TTL:'1h',FORCE_PROMPT_CACHING_5M:'0',ENABLE_PROMPT_CACHING_1H:'1'});
+  assert.deepEqual(cache.claudeCacheEnv(role),{CLAUDE_CODE_PROMPT_CACHE_TTL:'5m',FORCE_PROMPT_CACHING_5M:'1',ENABLE_PROMPT_CACHING_1H:'0'});
+  assert.deepEqual(cache.claudeCacheEnv({engine:'claude'}),{});
+  const usage={input_tokens:50,cache_read_input_tokens:0,cache_creation_input_tokens:900};
+  assert.equal(cache.requestUsage(mode,usage,{at:1000}).estimatedTtlMinutes,60);
+  assert.equal(cache.requestUsage(role,usage,{at:1000}).estimatedTtlMinutes,5);
+  assert.equal(cache.requestUsage(mode,{...usage,cache_creation:{ephemeral_5m_input_tokens:900}},{at:1000}).estimatedTtlMinutes,5);
+  assert.equal(cache.requestUsage(mode,{...usage,cache_creation_input_tokens:0},{at:1000}).estimatedTtlMinutes,undefined);
 });
 
 test('API bridges report provider cache usage and only extend official supported OpenAI models', async t => {
   async function call(settings, requestModel) {
-    let request, observed;
+    let request, observed, observation;
     const providerUsage = settings.mode === 'chat'
       ? {prompt_tokens:100,prompt_tokens_details:{cached_tokens:64},completion_tokens:5,total_tokens:105}
       : {input_tokens:100,input_tokens_details:{cached_tokens:64,cache_write_tokens:16},output_tokens:5};
     const frames = settings.mode === 'chat'
       ? [{choices:[{delta:{content:'Reply'},finish_reason:'stop'}],usage:providerUsage}]
       : [{type:'response.completed',response:{usage:providerUsage}}];
-    const bridge=await startBridge({settings,apiKey:'fixture-key',onUsage:value=>{observed=value;},upstreamFetch:async(_url,init)=>{
+    const bridge=await startBridge({settings,apiKey:'fixture-key',onUsage:(value,info)=>{observed=value;observation=info;},upstreamFetch:async(_url,init)=>{
       request=JSON.parse(init.body);
       return new Response(frames.map(frame=>'data: '+JSON.stringify(frame)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
     }});
     t.after(()=>bridge.close());
     const response=await fetch(bridge.url+'/responses',{method:'POST',headers:{Authorization:'Bearer '+bridge.token},
       body:JSON.stringify({model:requestModel,stream:true,input:'Fixture',prompt_cache_options:requestModel==='gpt-6.2-sol'?{mode:'implicit'}:undefined})});
-    return {request,body:await response.text(),observed};
+    const body=await response.text();
+    const role={engine:'codex',provider:settings.id,baseUrl:settings.baseUrl};
+    return {request,body,observed,estimate:cache.requestUsage(role,observed,observation)};
   }
   const settings={id:'openai',mode:'responses',baseUrl:'https://api.openai.com/v1',promptCacheTtl:'extended'};
   const modern=await call(settings,'gpt-6.2-sol');
   assert.deepEqual(modern.request.prompt_cache_options,{mode:'implicit',ttl:'12h'});
+  assert.equal(modern.estimate.estimatedTtlMinutes,720);
+  assert.equal((await call({...settings,promptCacheTtl:'default'},'gpt-6.3-astra')).estimate.estimatedTtlMinutes,30);
   assert.equal(cache.usage('codex',modern.observed).cacheCreationTokens,16);
   assert.equal((await call(settings,'gpt-5.4')).request.prompt_cache_retention,'24h');
   assert.equal((await call({...settings,baseUrl:'https://endpoint.invalid'},'gpt-5.4')).request.prompt_cache_retention,undefined);
