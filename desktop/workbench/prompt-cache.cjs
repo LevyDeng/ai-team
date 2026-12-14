@@ -79,6 +79,7 @@ function requestUsage(role, raw, {at, model, ttl, retention} = {}) {
     }
   }
   if (minutes) {
+    entry.estimatedTtlMinutes = minutes;
     entry.estimatedExpiresAt = at + minutes * minute;
     if (bound) entry.expiryBound = bound;
     if (metrics.cachedInputTokens && metrics.cacheCreationTokens) entry.expiryScope = 'write';

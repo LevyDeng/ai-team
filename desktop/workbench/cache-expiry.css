@@ -1,0 +1,36 @@
+.composer-model {
+  display: contents;
+}
+.composer-model:has(.cache-expiry-ring:not([hidden])) {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+}
+.cache-expiry-ring:not([hidden]) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  line-height: 1;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: help;
+}
+.cache-expiry-ring[data-tier="5"] { --arc: #18a565; }
+.cache-expiry-ring[data-tier="4"] { --arc: #92c94a; }
+.cache-expiry-ring[data-tier="3"] { --arc: #e9bc15; }
+.cache-expiry-ring[data-tier="2"] { --arc: #f58a23; }
+.cache-expiry-ring[data-tier="1"] { --arc: #e34d49; }
+.cache-expiry-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--arc) var(--remaining), color-mix(in srgb, currentColor 13%, transparent) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 3.5px), black calc(100% - 3px));
+}

@@ -89,6 +89,11 @@ function plan({store,chatId,role,project,location,directory,executable='',deskto
       if(!same())return;
       if(submitted){
         record.status=message.status==='complete'&&validId(record.id)?'ready':'uncertain';
+        const estimate = message.cacheRequests?.findLast(entry => entry?.estimatedTtlMinutes && entry.estimatedExpiresAt);
+        if (estimate && record.status === 'ready' && record.confirmed) {
+          const {estimatedTtlMinutes, estimatedExpiresAt, expiryBound, expiryScope} = estimate;
+          record.cacheWindow = {model:role.model || '', estimatedTtlMinutes, estimatedExpiresAt, expiryBound, expiryScope};
+        } else delete record.cacheWindow;
         if(record.confirmed && validId(record.id)){
           if(Number.isSafeInteger(contextMetrics?.lastContextTokens) && (contextMetrics.lastContextTokens>0 || contextMetrics.contextKind==='acp_window'&&contextMetrics.lastContextTokens===0)){
             record.lastContextTokens=contextMetrics.lastContextTokens;

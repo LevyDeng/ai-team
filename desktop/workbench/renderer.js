@@ -363,6 +363,7 @@ function renderList() {
   renderUpdateBadges();
 }
 function showPage(next) {
+  stopCacheExpiry?.();
   exitMobileReading?.();
   closeWorkflowRecords();
   saveDraftNow(); roleModelPicker?.destroy(); roleModelPicker = undefined; page = next; query = '';
@@ -1025,6 +1026,14 @@ function receiveRoleCatalog(id, models) {
   const r=quickRole();
   if(r?.id===id){renderQuickCatalog(id);refreshQuickEfforts(r);}
 }
+let stopCacheExpiry;
+function refreshCacheExpiry(r = quickRole()) {
+  stopCacheExpiry?.();
+  const input = $('quick-model');
+  const entry = r && !input.hidden ? chat()?.nativeSessions?.[r.id]?.cacheWindow : undefined;
+  stopCacheExpiry = window.relayCacheUsage.watchExpiry($('quick-cache'), entry,
+    input.value.trim() || role(r?.id)?.model || '', r?.name);
+}
 function quickSettings() {
   const r=quickRole(), ids=composerRecipients().roleIds;
   composerTargetKey=ids.join(',');
@@ -1032,6 +1041,7 @@ function quickSettings() {
   $('quick-model').hidden=hidden||r?.engine==='zcode';$('quick-effort').hidden=hidden||!supportsEffort(r?.engine);
   const saved=chat()?.roleSettings?.[r?.id];
   $('quick-model').value=r?.model||'';
+  refreshCacheExpiry(r);
   renderQuickCatalog(r?.id);
   if(hidden)return;
   renderEfforts($('quick-effort'),quickOffering(r),saved?.effort||'',{engine:r.engine,provider:r.provider,inherit:true});
@@ -4443,6 +4453,7 @@ $('auto-stop').onchange = () => { renderDiscussion(); action(saveDiscussionSetti
 $('input').onkeydown = e => { if (skillCommands.keydown(e)||mentions.keydown(e)) { e.preventDefault(); return; } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey) { e.preventDefault(); send(); } };
 $('input').oninput = () => { const id = chatId, text = $('input').value;skillCommands.update(); mentions.update(true); const target = composerRecipients().roleIds.join(','); if (target !== composerTargetKey) { composerTargetKey = target; quickSettings(); } renderSpeakingOrder(); clearTimeout(draftTimer); if (chat()) chat().draft = text; draftTimer = setTimeout(() => writeDraft(id,text),350); };
 $('input').addEventListener('paste', e => { if ([...(e.clipboardData?.items || [])].some(x => x.type.startsWith('image/'))) { e.preventDefault(); action(pasteImage); } });
+$('quick-model').oninput = () => refreshCacheExpiry();
 $('quick-model').onchange = () => action(async () => {
   const r = quickRole(), chatId = chat()?.id, model = $('quick-model').value.trim();
   if (r && probesModelEffort(r.engine)) {
@@ -4676,7 +4687,12 @@ api.on('state', value => {
   if (page === 'projects') {
     renderProjectOptions();
     if (previousChat !== chatId || historyView?.id !== chat()?.id) activateChat();
-    else { renderMessages(); renderAttachments(); }
+    else {
+      if (composerRecipients().roleIds.join(',') !== composerTargetKey) quickSettings();
+      else refreshCacheExpiry();
+      renderMessages();
+      renderAttachments();
+    }
     workflowRecordView?.syncRun();
   }
   renderWorkbenchFooter();

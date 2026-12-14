@@ -424,6 +424,42 @@ async function verifyConversationRole(page, store, chatId, roleId) {
   await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()')
 }
 
+async function verifyCacheExpiry(page, store, emit, chat, legacy) {
+  const id = chat.roleIds.find(id => store.get('roles', id).engine === 'claude');
+  const direct = store.state.chats.find(c => c.projectId === chat.projectId && c.roleIds.length === 1 && c.roleIds[0] === id);
+  const select = c => page(legacy
+    ? 'document.querySelector(' + JSON.stringify('[data-chat="' + c.id + '"]') + ').click()'
+    : '[...document.querySelectorAll(".chat-list button")].find(b => b.querySelector("strong")?.textContent === ' + JSON.stringify(c.name) + ').click()');
+  const ring = 'document.querySelector(".cache-expiry-ring:not([hidden])")';
+  const before = direct.nativeSessions;
+  try {
+    await select(direct);
+    await untilPage(page, '!!document.querySelector(".composer-model input:not([hidden])")');
+    assert.equal(await page(ring), null);
+    const cacheWindow = { model: '', estimatedTtlMinutes: 30, estimatedExpiresAt: Date.now() + 900000 };
+    direct.nativeSessions = { [id]: { cacheWindow } };
+    emit();
+    await untilPage(page, ring + '?.dataset.tier === "3"');
+    assert.equal(await page(ring + '.textContent'), '30分');
+    assert.equal(await page(ring + '.title.startsWith(' + JSON.stringify(direct.name) + ')'), true);
+    assert(await page('(() => { const el = ' + ring + '; const r = el.getBoundingClientRect(); const input = el.nextElementSibling.getBoundingClientRect();' +
+      'return r.width > 0 && r.right <= input.left && Math.abs(r.top - input.top) < 5 && input.right <= innerWidth && getComputedStyle(el,"::before").backgroundImage.includes("conic-gradient"); })()'));
+    cacheWindow.model = 'other-model';
+    emit();
+    await untilPage(page, '!' + ring);
+    cacheWindow.model = '';
+    cacheWindow.estimatedExpiresAt = Date.now() + 1000;
+    emit();
+    await untilPage(page, ring + '?.dataset.tier === "1"');
+    await untilPage(page, '!' + ring);
+  } finally {
+    direct.nativeSessions = before;
+    emit();
+    await select(chat);
+    await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Shared draft fixture"');
+  }
+}
+
 async function verifyMessageCache(page) {
   const selector = '[...document.querySelectorAll("article")].find(row => row.textContent.includes("Cache parity fixture"))';
   await untilPage(page, selector + '?.querySelector(".message-cache-usage summary")?.textContent === "2 次请求 · 缓存命中 60%"');
@@ -838,6 +874,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'document.querySelector("#mobile-auth-screen")?.hidden && document.querySelector(".reading-column")?.textContent.includes("一起讨论这个项目")');
     assert.equal(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390'), true);
     await verifyMessageCache(page);
+    await verifyCacheExpiry(page, store, emit, chat, false);
     await verifyQuickDefaultReplies(page, store, emit, chat);
     await verifyPhonePresentation(phone, page);
     await verifyTools(page);
@@ -854,6 +891,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'new URL(location.href).searchParams.get("ui") === "legacy" && Boolean(document.querySelector("[data-page=settings]"))');
     await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
     assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
+    await verifyCacheExpiry(page, store, emit, chat, true);
     await verifyPhoneSend(page, bridge, store, emit, chat, true);
   } finally {
     phone.destroy();
@@ -867,22 +905,34 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
   const initial = [...(chat.defaultReplyRoleIds || [])];
   const beforeOrder = [...chat.roleIds];
   const members = chat.roleIds.slice(0, 2);
+  const legacy = await page('!!document.getElementById("quick-model")');
+  const previousSessions = chat.nativeSessions;
   assert.equal(members.length, 2);
   try {
+    if (legacy) chat.nativeSessions = { ...previousSessions, [members[1]]: {
+      cacheWindow: { model: '', estimatedTtlMinutes: 5, estimatedExpiresAt: Date.now() + 280000 },
+    } };
     store.saveChatDefaultReplies(chat.id, members);
     emit();
     await untilPage(page, node + '?.value === "__multiple__" && ' + node + '.getBoundingClientRect().width > 0');
+    if (legacy) assert(await page('document.getElementById("quick-cache").hidden'));
     const draft = await page('document.querySelector(".composer textarea").value');
     await fieldValue(page, selector, members[1]);
     await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
       JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.join(",") === ' + JSON.stringify(members[1]) + ')');
     await untilPage(page, node + '?.value === ' + JSON.stringify(members[1]) + ' && !' + node + '.disabled');
+    if (legacy) {
+      await untilPage(page, 'document.querySelector("#quick-cache:not([hidden])")?.textContent === "5分"');
+      await fieldValue(page, selector, members[0]);
+      await untilPage(page, 'document.getElementById("quick-cache").hidden && !' + node + '.disabled');
+    }
     assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
     assert.deepEqual(chat.roleIds, beforeOrder);
     await fieldValue(page, selector, '');
     await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
       JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.length === 0)');
   } finally {
+    if (legacy) chat.nativeSessions = previousSessions;
     store.saveChatDefaultReplies(chat.id, initial);
     emit();
   }
@@ -1068,6 +1118,10 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await evaluate('document.querySelector(' + selector + ').click()');
   }
   await verifyMessageCache(evaluate);
+  if (stage !== '3') {
+    modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
+    await verifyCacheExpiry(evaluate, store, emit, chat, mode === 'legacy');
+  }
   if (stage === '3') {
     await until('window.deskSendShortcut?.getMode() === "ctrl-enter"');
     assert.equal(chat.roleSettings[chat.roleIds[0]].model, 'v2-sync-model');
@@ -1085,7 +1139,6 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   if (stage === '1') {
     await verifyQuickDefaultReplies(evaluate, store, emit, chat);
     await until('Boolean(document.querySelector("[data-page=settings]"))');
-    modelCatalogs.request = async () => ({ models: [], updatedAt: Date.now() });
     await evaluate('document.querySelector("[data-page=roles]").click()');
     await verifyModelSync(evaluate, store, 'legacy-sync-model');
     if (process.argv.includes('--mac-source-update-smoke')) {

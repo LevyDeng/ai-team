@@ -1,15 +1,24 @@
+import { useLayoutEffect, useRef } from 'react'
 import '../../../../workbench/cache-usage-view.js'
-import type { CacheUsage, MessageCache } from '@/api/desk'
+import '../../../../workbench/cache-expiry.css'
+import type { CacheUsage, CacheWindow, MessageCache } from '@/api/desk'
 
 declare global {
   interface Window {
     relayCacheUsage: {
       message(input: MessageCache): { summary: string; rows: string[] } | undefined
       workflow(input: (CacheUsage & { steps: number }) | undefined): string
+      watchExpiry(node: HTMLElement, entry: CacheWindow | undefined, model: string, name: string): () => void
     }
   }
 }
 const view = window.relayCacheUsage
+
+export function CacheExpiryRing({ entry, model, name }: { entry?: CacheWindow; model: string; name: string }) {
+  const ring = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => view.watchExpiry(ring.current!, entry, model, name), [entry, model, name])
+  return <span ref={ring} className="cache-expiry-ring" role="progressbar" hidden />
+}
 
 export function CacheUsageDetails({ usage }: { usage: MessageCache }) {
   const data = view.message(usage)

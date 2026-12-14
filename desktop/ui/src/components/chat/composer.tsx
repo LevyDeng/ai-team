@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { roleRules } from '@/components/manage/role-controls'
 import type { SendShortcut } from '@/lib/send-shortcut'
+import { CacheExpiryRing } from './cache-usage'
 import { formatSchedule, ScheduledMessages, SchedulePicker, type ScheduledTask } from './message-schedule'
 import '../../../../workbench/mentions.js'
 import './composer-parity.css'
@@ -1272,18 +1273,21 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           {shortcutLabel}
         </Button>
         {single && showQuickModel && <>
-          <input aria-label="对话模型" list={modelListId} value={model} maxLength={200}
-            onChange={(event) => setModel(event.target.value)}
-            onBlur={() => {
-              const nextModel = model.trim()
-              if (roleRules.probesModelEffort(single.engine || '') && desk) {
-                void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
-                  if (result.models) setCatalog(result.models)
-                }).catch(() => {})
-              }
-              void saveQuickRoleSettings(nextModel, effort)
-            }}
-            placeholder={single.model || '跟随角色模型'} />
+          <span className="composer-model">
+            <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
+            <input aria-label="对话模型" list={modelListId} value={model} maxLength={200}
+              onChange={(event) => setModel(event.target.value)}
+              onBlur={() => {
+                const nextModel = model.trim()
+                if (roleRules.probesModelEffort(single.engine || '') && desk) {
+                  void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
+                    if (result.models) setCatalog(result.models)
+                  }).catch(() => {})
+                }
+                void saveQuickRoleSettings(nextModel, effort)
+              }}
+              placeholder={single.model || '跟随角色模型'} />
+          </span>
           <datalist id={modelListId}>
             {catalog.map((item) => <option key={item.id} value={item.id} label={item.label || undefined} />)}
           </datalist>

@@ -40,13 +40,16 @@ export interface Chat {
   roleSettings?: Record<string, Partial<ChatRoleSettings>>
   rolePersonas?: Record<string, { persona?: string; examples?: string }>
   roleDuties?: Record<string, string>
-  nativeSessions?: Record<string, { id?: string; status?: string; disableRequestCompression?: boolean; lastContextTokens?: number }>
+  nativeSessions?: Record<string, { id?: string; status?: string; disableRequestCompression?: boolean; lastContextTokens?: number; cacheWindow?: CacheWindow }>
   geminiWebChats?: Record<string, string>
   moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy
 }
-export interface CacheUsage {
+export interface CacheWindow {
+  model: string; estimatedTtlMinutes: number; estimatedExpiresAt: number
+  expiryBound?: 'minimum' | 'maximum'; expiryScope?: 'write' | 'request'
+}
+export interface CacheUsage extends Partial<Omit<CacheWindow, 'model'>> {
   inputTokens?: number; cachedInputTokens?: number; outputTokens?: number
-  estimatedExpiresAt?: number; expiryBound?: 'minimum' | 'maximum'; expiryScope?: 'write' | 'request'
 }
 export interface MessageCache { cacheUsage?: CacheUsage; cacheRequests?: CacheUsage[] }
 export interface HandoffProposal {

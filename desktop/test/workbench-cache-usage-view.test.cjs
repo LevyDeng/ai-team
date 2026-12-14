@@ -2,6 +2,25 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const view = require('../workbench/cache-usage-view.js');
 
+test('The cache ring keeps its total label and changes tier at each fifth of the window', () => {
+  const start = Date.UTC(2027, 0, 1);
+  const entry = { estimatedTtlMinutes: 5, estimatedExpiresAt: start + 300000 };
+  for (let elapsed = 0; elapsed < 5; elapsed++) {
+    const progress = view.expiryProgress(entry, start + elapsed * 60000);
+    assert.equal(progress.tier, 5 - elapsed);
+    assert.equal(progress.fraction, (5 - elapsed) / 5);
+    assert.equal(progress.label, '5分');
+  }
+  assert.equal(view.expiryProgress(entry, start - 1), undefined);
+  assert.equal(view.expiryProgress(entry, entry.estimatedExpiresAt), undefined);
+  assert.equal(view.expiryProgress({ estimatedExpiresAt: entry.estimatedExpiresAt }, start), undefined);
+  assert.equal(view.expiryProgress({ ...entry, estimatedExpiresAt: Infinity }, start), undefined);
+  const long = { ...entry, estimatedTtlMinutes: 720, expiryBound: 'minimum', expiryScope: 'write' };
+  const progress = view.expiryProgress(long, entry.estimatedExpiresAt - 1000);
+  assert.equal(progress.label, '12时');
+  assert.match(progress.description, /约剩 1秒.*新写入部分预计过期（不早于）/);
+});
+
 test('Shared cache labels distinguish absent data from a measured zero with no expiry', () => {
   assert.equal(view.message({}), undefined);
   assert.equal(view.message({ cacheUsage: { inputTokens: 50 } }).rows[0],

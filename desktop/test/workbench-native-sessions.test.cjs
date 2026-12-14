@@ -9,6 +9,26 @@ test('Each chat and role gets its own durable binding and only unseen peer/user 
   assert.equal(make(roles[1]).resumed,false);const other=store.createChat({projectId:project.id,roleIds:[roles[0].id]});const separate=sessions.plan({store,chatId:other.id,role:roles[0],project,location:store.state.locations[0],directory:project.directories[0]});assert.equal(separate.id,'');assert.notEqual(separate.runtime,first.runtime);
   store.save();const loaded=new Store(directory,directory);const restored=sessions.plan({store:loaded,chatId:chat.id,role:roles[0],project,location:store.state.locations[0],directory:project.directories[0]});assert.equal(restored.id,'fixture-thread');assert.equal(restored.resumed,true);
 });
+test('Only the current role session exposes its latest measured cache window', t => {
+  const { store, chat, roles, make } = fixture(t);
+  const role = { ...roles[0], model: 'configured-model' };
+  const session = make(role);
+  session.identify('cache-thread');
+  session.submit();
+  const estimate = { estimatedTtlMinutes: 30, estimatedExpiresAt: Date.now() + 1800000,
+    expiryBound: 'minimum', expiryScope: 'write' };
+  const reply = { id: 'reply', kind: 'assistant', roleId: role.id, status: 'complete', text: 'Done' };
+  session.finish({ ...reply, cacheRequests: [
+    { ...estimate, estimatedTtlMinutes: 5 }, { ...estimate, inputTokens: 1200 }, {},
+  ] });
+  const summary = () => store.summary().chats.find(c => c.id === chat.id).nativeSessions;
+  assert.deepEqual(summary()[role.id].cacheWindow, { ...estimate, model: role.model });
+  assert.equal(make(roles[1]).record.cacheWindow, undefined);
+  const next = make(role);
+  next.submit();
+  next.finish({ ...reply, id: 'unmeasured', cacheRequests: [{ inputTokens: 40 }] });
+  assert.equal(summary()[role.id].cacheWindow, undefined);
+});
 test('Model changes preserve the binding while account/key/location/permission/privacy changes isolate it',t=>{
   const {make,roles,store}=fixture(t),role=roles[0],first=make();first.identify('bound-thread');first.submit();first.finish({id:'first-reply',kind:'assistant',roleId:role.id,text:'Done',status:'complete'});
   assert.equal(make({...role,model:'another-model',effort:'high'}).id,'bound-thread');assert.equal(make({...role,permission:'read-only'}).resumed,false);

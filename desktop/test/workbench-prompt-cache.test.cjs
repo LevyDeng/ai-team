@@ -88,6 +88,8 @@ test('Cache metrics distinguish missing usage and anchor retention to each obser
   const second=cache.requestUsage(role,raw,{...request,at:67890,ttl:'12h'});
   assert.equal(first.estimatedExpiresAt,12345+1800000);
   assert.equal(second.estimatedExpiresAt,67890+43200000);
+  assert.equal(first.estimatedTtlMinutes,30);
+  assert.equal(second.estimatedTtlMinutes,720);
   assert.equal(first.expiryBound,'minimum');
   assert.equal(cache.requestUsage(role,raw,{...request,model:'gpt-5.4',retention:'24h'}).expiryBound,'maximum');
   assert.equal(cache.requestUsage({...role,baseUrl:'https://example.invalid'},raw,request).estimatedExpiresAt,undefined);
@@ -100,6 +102,7 @@ test('Cache metrics distinguish missing usage and anchor retention to each obser
   parseEvent('claude',{type:'assistant',message:{...message,id:'m2'}},claude,()=>{});
   assert.equal(claude.stepRequests.size,2);
   assert.equal(claude.stepRequests.get('m1').entry.estimatedExpiresAt,started+300000);
+  assert.equal(claude.stepRequests.get('m1').entry.estimatedTtlMinutes,5);
   assert.equal(claude.stepRequests.get('m1').entry.outputTokens,22);
   assert.equal(claude.stepRequests.get('m2').entry.estimatedExpiresAt,undefined);
   const step={type:'step_finish',part:{id:'step',tokens:{input:500,cache:{read:350,write:150},output:35,reasoning:30}}};
