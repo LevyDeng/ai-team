@@ -826,6 +826,113 @@ async function verifyPhoneSidebars(phone, page) {
   await untilPage(page, 'innerWidth === 390');
 }
 
+async function verifyLegacyPhoneSidebars(phone, page, chat, crossChat) {
+  const click = selector => page('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  const tab = name => click('.rail [data-page=' + name + ']');
+  const toggle = '#main > section:not([hidden]) .mobile-sidebar-toggle';
+  const check = async open => {
+    await untilPage(page, '!!document.querySelector("' + toggle + '[aria-expanded=' + open + ']")');
+    const layout = await page(`(() => {
+      const main = document.querySelector('#main');
+      const drawer = document.querySelector('#mobile-sidebar');
+      const box = drawer.getBoundingClientRect();
+      const rail = document.querySelector('.rail').getBoundingClientRect();
+      const hit = (x, y) => document.elementFromPoint(x, y);
+      return {
+        width: main.offsetWidth, viewport: innerWidth, inert: main.inert, drawer: box.width,
+        aligned: box.bottom === rail.top && box.left === 0 && drawer.scrollWidth === drawer.clientWidth,
+        backdrop: hit(innerWidth - 8, 20)?.id === 'mobile-backdrop',
+        tabs: Math.abs(rail.bottom - innerHeight) < 1 && [...document.querySelectorAll('.rail > button')].every(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.width >= 44 && rect.height >= 44 && button.contains(hit(rect.x + 20, rect.y + 20));
+        })
+      };
+    })()`);
+    assert(layout.width === layout.viewport && layout.tabs && layout.inert === open && layout.backdrop === open &&
+      (open ? layout.aligned && layout.drawer > 200 : !layout.drawer), JSON.stringify(layout));
+  };
+  await check(false);
+  await click(toggle);
+  await check(true);
+  await click('[data-filter=group]');
+  await check(true);
+  await click('[data-filter=all]');
+  await click('[data-chat].active');
+  await check(false);
+  assert(await page('document.querySelector("#toast").hidden'));
+  for (const target of [crossChat, chat]) {
+    await tab('projects');
+    await check(true);
+    await fieldValue(page, '#project-select', target.projectId);
+    await check(false);
+    await untilPage(page, 'document.querySelector("#sidebar-list .active")?.dataset.chat === ' + JSON.stringify(target.id));
+  }
+  phone.setContentSize(320, 700);
+  await untilPage(page, 'innerWidth === 320');
+  for (const [name, item] of [['roles', '[data-role]'], ['skills', '[data-skill]'],
+    ['locations', '[data-location]'], ['settings', '[data-settings-section=messages]']]) {
+    await tab(name);
+    await check(false);
+    await click(toggle);
+    await check(true);
+    if (name === 'roles') {
+      await fieldValue(page, '#search', 'missing-role-fixture');
+      await check(true);
+      await fieldValue(page, '#search', '');
+      await click('#role-priorities-open');
+      await check(false);
+      await click(toggle);
+    }
+    await click('#sidebar-list ' + item);
+    await check(false);
+  }
+  assert(await page('!!document.querySelector("#message-settings-form")'));
+  await tab('settings');
+  await check(true);
+  await tab('locations');
+  await check(false);
+  await click(toggle);
+  await click('#entry-new');
+  await check(false);
+  await fieldValue(page, '#l-name', 'Unsaved location');
+  await tab('locations');
+  await check(true);
+  await tab('locations');
+  await check(false);
+  await click(toggle);
+  await page('document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", cancelable:true}))');
+  await check(false);
+  assert(await page('document.activeElement.matches(".mobile-sidebar-toggle") && document.querySelector("#l-name").value === "Unsaved location"'));
+  await tab('projects');
+  await click(toggle);
+  await check(true);
+  await click('#mobile-sidebar-close');
+  await check(false);
+  assert(await page('document.querySelector("#send-options").getBoundingClientRect().right <= innerWidth'));
+  phone.setContentSize(844, 390);
+  await untilPage(page, 'innerWidth === 844');
+  await click(toggle);
+  await check(true);
+  const last = 'document.querySelector("#sidebar-list [data-chat]:last-child")';
+  await page(last + '.scrollIntoView({block:"center"})');
+  assert(await page(last + '.getBoundingClientRect().bottom <= document.querySelector(".rail").getBoundingClientRect().top'));
+  await click('#mobile-backdrop');
+  await check(false);
+  phone.setContentSize(916, 412);
+  await untilPage(page, 'innerWidth === 916');
+  await click(toggle);
+  await check(true);
+  await tab('projects');
+  await check(false);
+  await click(toggle);
+  phone.setContentSize(1050, 700);
+  await untilPage(page, 'innerWidth === 1050 && !document.body.classList.contains("mobile-compact")');
+  assert(await page('!document.querySelector("#main").inert && !document.querySelector("#mobile-backdrop").offsetWidth && document.querySelector(".sidebar").offsetWidth > 0'));
+  phone.setContentSize(390, 844);
+  await untilPage(page, 'innerWidth === 390 && document.body.classList.contains("mobile-compact")');
+  await check(false);
+}
+
 async function verifyPhoneSend(page, bridge, store, emit, chat, legacy = false) {
   const input = legacy ? '#input' : '.composer textarea';
   const submit = () => page(legacy ? 'document.querySelector("#send").click()' : 'document.querySelector(".composer-send").click()');
@@ -1002,6 +1109,7 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await untilPage(page, 'Array.from(document.querySelectorAll("[data-chat]")).some(b => b.textContent.includes("项目讨论组"))');
     assert.equal(await page('!!document.querySelector("#mobile-pair-input") && !document.querySelector("#mobile-auth-screen").hidden'), false);
     await verifyMobileSwipeEscape(page, true);
+    await verifyLegacyPhoneSidebars(phone, page, chat, crossChat);
     await require('./reply-video-smoke.cjs').verify(page, bridge, store, emit, chat);
     await verifyCacheExpiry(page, store, emit, chat, true);
     await verifyPersistentMode(page, store, emit, chat);

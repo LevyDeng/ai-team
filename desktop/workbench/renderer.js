@@ -4771,5 +4771,5 @@ action(async () => {
   activateChat();
   loadToolsPanelState();
   restoreToolsPanel();
-  await api['app-update-ready']();
+  if (!api.isMobileWeb) await api['app-update-ready']();
 });

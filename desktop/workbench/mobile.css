@@ -669,12 +669,6 @@ body.mobile-web .rail > .nav-item {
 
 /* Native device landscape on phones */
 @media (orientation: landscape) and (max-height: 540px) {
-  body.mobile-web .mobile-only-btn {
-    display: inline-flex !important;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-  }
   body.mobile-web .chat-header {
     min-height: 46px;
     padding: 6px 12px;
@@ -701,57 +695,138 @@ body.mobile-web .rail > .nav-item {
     display: none !important;
   }
 
-  /* Left drawer = rail + sidebar combined */
-  .rail {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 64px;
-    z-index: 80;
-    padding: max(14px, env(safe-area-inset-top)) 4px max(14px, env(safe-area-inset-bottom));
-    gap: 10px;
-    transform: translateX(-400px);
-    transition: transform 0.2s ease;
-  }
-  .rail .brand {
-    font-size: 14px;
-    margin-bottom: 6px;
-  }
-  .rail .brand > img {
-    width: 28px;
-    height: 28px;
-    margin-bottom: 4px;
-  }
-  .nav-item {
-    min-width: 52px;
-    padding: 8px 3px;
-    font-size: 12px;
-  }
-  .nav-item > img {
-    width: 22px;
-    height: 22px;
-  }
-  .sidebar {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 64px;
-    width: min(300px, calc(100vw - 92px));
-    z-index: 80;
-    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
-    transform: translateX(-400px);
-    transition: transform 0.2s ease;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.22);
-  }
-  body.mobile-drawer-open .rail,
-  body.mobile-drawer-open .sidebar {
-    transform: translateX(0);
-  }
-  body.mobile-drawer-open #mobile-backdrop {
-    display: block;
-  }
+  body:not(.mobile-web) > :is(.rail, .sidebar) { display: none; }
+}
 
+/* The main view, drawer and backdrop share one row above the bottom tabs. */
+body.mobile-compact {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  padding-top: 0;
+}
+body.mobile-compact #main {
+  grid-area: 1 / 1;
+  min-height: 0;
+}
+body.mobile-compact #toast {
+  position: static;
+  grid-area: 1 / 1;
+  place-self: end center;
+  transform: none;
+  margin: 12px;
+  pointer-events: none;
+}
+body.mobile-compact #editor-brand,
+body.mobile-compact .rail .brand {
+  display: none !important;
+}
+body.mobile-compact .rail {
+  grid-area: 2 / 1;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  container-type: normal;
+  width: auto;
+  gap: 0;
+  padding: 2px env(safe-area-inset-right) max(2px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+body.mobile-compact .rail > button {
+  min-width: 0;
+  width: 100%;
+  height: 46px;
+  margin: 0;
+  padding: 2px;
+  gap: 1px;
+  font-size: 12px;
+}
+body.mobile-compact .nav-item > img {
+  width: 21px;
+  height: 21px;
+}
+body.mobile-compact #mobile-sidebar {
+  display: none;
+  container: phone-sidebar / size;
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 80;
+  width: min(330px, 87%);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: max(10px, env(safe-area-inset-top)) 10px 8px max(10px, env(safe-area-inset-left));
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.22);
+}
+body.mobile-drawer-open #mobile-sidebar { display: flex; }
+body.mobile-drawer-open #mobile-backdrop {
+  display: block;
+  grid-area: 1 / 1;
+  position: static;
+}
+body.mobile-compact .mobile-sidebar-toggle,
+body.mobile-compact #mobile-sidebar-close {
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+}
+body.mobile-compact #mobile-sidebar-close {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: 10px;
+}
+body.mobile-compact #sidebar-top > :first-child {
+  min-height: 40px;
+  padding-right: 44px;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+body.mobile-compact #sidebar-top .icon-button { min-width: 36px; min-height: 40px; }
+body.mobile-compact #sidebar-top :is(input, #project-select) { font-size: 16px; }
+body.mobile-compact #project-select { padding: 8px; }
+body.mobile-compact #sidebar-top .tabs { gap: 2px; margin-top: 6px; }
+body.mobile-compact #sidebar-top .tabs button { padding-inline: 5px; font-size: 13px; }
+body.mobile-compact #sidebar-list { margin-top: 6px; min-height: 96px; }
+body.mobile-compact #sidebar-list .list-row { min-height: 44px; }
+/* In short viewports, scroll the entire drawer instead of a single-row list. */
+@container phone-sidebar (max-height: 500px) {
+  body.mobile-compact #sidebar-list { flex: none; overflow: visible; min-height: 0; }
+}
+body.mobile-compact #sidebar-bottom { padding-top: 6px; }
+body.mobile-compact .priority-heading > div { flex: 1 1 180px; }
+body.mobile-compact .priority-heading h1 { font-size: 20px; }
+
+body.mobile-compact .mobile-only-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+body.mobile-compact .mobile-term-keys { display: flex; }
+body.mobile-compact .composer-footer { flex-wrap: wrap; }
+body.mobile-compact .send-split { margin-left: auto; }
+body.mobile-compact :is(.tools-rail, #tools-wide, .send-shortcut-toggle) { display: none !important; }
+body.mobile-compact #tools-panel {
+  grid-area: 1 / 1 / 3 / 2;
+  width: 100%;
+  z-index: 90;
+}
+
+@media (max-width: 540px) {
+  body.mobile-compact form.editor > header { padding-top: 0; }
+  body.mobile-compact #role-form > header > h1 { flex: 1 0 auto; }
+  body.mobile-compact #role-form > header > button[type=submit] { order: -1; }
+  body.mobile-compact #role-form > header > :is(.mobile-sidebar-toggle, h1) { order: -2; }
+  body.mobile-compact #role-form > header > button:not(.mobile-sidebar-toggle) {
+    font-size: 13px;
+    padding: 7px;
+  }
+}
+@media (max-width: 360px) {
+  body.mobile-compact #send img { display: none; }
+  body.mobile-compact .composer-footer #send { min-width: 54px; padding-inline: 8px; }
+  body.mobile-compact .composer-footer .icon-button { padding-inline: 6px; }
+}
+
+@media (max-width: 860px) {
   /* Hide desktop right rail; tools open as full-screen sheet */
   .tools-rail {
     display: none !important;
@@ -774,16 +849,6 @@ body.mobile-web .rail > .nav-item {
   }
   #tools-wide {
     display: none !important;
-  }
-
-  .mobile-only-btn {
-    display: inline-flex !important;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-  }
-  .mobile-term-keys {
-    display: flex;
   }
 
   /* Chat header compact */

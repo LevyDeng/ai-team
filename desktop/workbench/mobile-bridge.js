@@ -658,7 +658,7 @@
       return;
     }
     if (document.body.classList.contains('mobile-drawer-open')) {
-      document.body.classList.remove('mobile-drawer-open');
+      document.getElementById('mobile-sidebar-close').click();
       return;
     }
     // A focused terminal must not receive synthetic Esc just because a
@@ -731,6 +731,91 @@
     document.addEventListener('touchcancel', () => { gesture = null; }, { passive: true });
   }
 
+  function installLegacySidebar() {
+    const compact = matchMedia('(max-width: 960px)');
+    const rail = document.querySelector('.rail');
+    const sidebar = document.querySelector('.sidebar');
+    const main = document.getElementById('main');
+    sidebar.id = 'mobile-sidebar';
+    const backdrop = document.createElement('div');
+    backdrop.id = 'mobile-backdrop';
+    document.body.appendChild(backdrop);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.id = 'mobile-sidebar-close';
+    close.className = 'icon-button mobile-only-btn';
+    close.setAttribute('aria-label', '收起侧栏');
+    close.innerHTML = '<img src="icons/x.svg" alt="">';
+    sidebar.prepend(close);
+
+    let open = false;
+    let trigger;
+    function setOpen(next) {
+      if (next === open) return;
+      open = next;
+      document.body.classList.toggle('mobile-drawer-open', open);
+      main.inert = open;
+      main.querySelectorAll('.mobile-sidebar-toggle').forEach(button => button.setAttribute('aria-expanded', String(open)));
+      if (open) {
+        sidebar.scrollTop = 0;
+        close.focus({ preventScroll: true });
+      } else if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      }
+    }
+    const collapse = () => setOpen(false);
+    close.onclick = backdrop.onclick = collapse;
+    const resize = () => {
+      collapse();
+      document.body.classList.toggle('mobile-compact', compact.matches);
+    };
+    compact.addEventListener('change', resize);
+    resize();
+    document.addEventListener('keydown', event => {
+      if (open && event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        collapse();
+      }
+    });
+    // Re-running showPage for the current tab would discard unsaved edits.
+    rail.addEventListener('click', event => {
+      const tab = event.target.closest('[data-page]');
+      if (!compact.matches || !tab) return;
+      if (!tab.classList.contains('active')) return collapse();
+      event.stopPropagation();
+      trigger = tab;
+      setOpen(!open);
+    }, true);
+    sidebar.addEventListener('click', event => {
+      if (event.target.closest('.list-row, #entry-new')) collapse();
+    });
+    sidebar.addEventListener('change', event => {
+      if (event.target.id === 'project-select') collapse();
+    });
+
+    const addToggle = header => {
+      if (!header || header.querySelector('.mobile-sidebar-toggle')) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'icon-button mobile-only-btn mobile-sidebar-toggle';
+      button.setAttribute('aria-label', '打开菜单');
+      button.setAttribute('aria-controls', sidebar.id);
+      button.setAttribute('aria-expanded', String(open));
+      button.textContent = '☰';
+      button.onclick = () => {
+        trigger = button;
+        setOpen(!open);
+      };
+      header.prepend(button);
+    };
+    addToggle(main.querySelector('#chat-view .chat-header'));
+    const editor = document.getElementById('editor-view');
+    const updateEditor = () => addToggle(editor.querySelector('.editor > :is(header, .priority-heading)'));
+    new MutationObserver(updateEditor).observe(editor, { childList: true });
+    updateEditor();
+    return collapse;
+  }
+
   function installMobileUi() {
     installMobileSwipeEscape();
     document.body.classList.add('mobile-web');
@@ -746,15 +831,7 @@
     window.addEventListener('online', () => { if (authenticated) connectWs(); });
     if (uiV2) { restoreLandscape(); return; }
 
-    const backdrop = document.createElement('div');
-    backdrop.id = 'mobile-backdrop';
-    backdrop.onclick = () => document.body.classList.remove('mobile-drawer-open');
-    document.body.appendChild(backdrop);
-
-    const toggleDrawer = force => {
-      if (typeof force === 'boolean') document.body.classList.toggle('mobile-drawer-open', force);
-      else document.body.classList.toggle('mobile-drawer-open');
-    };
+    const closeSidebar = installLegacySidebar();
 
     landscapeButton = document.getElementById('phone-connect-open');
     if (landscapeButton) {
@@ -762,7 +839,7 @@
       landscapeButton.setAttribute('aria-label', '横屏视图');
       landscapeButton.onclick = async () => {
         landscapeButton.disabled = true;
-        toggleDrawer(false);
+        closeSidebar();
         try {
           if (landscapeMode === 'off') await enterLandscape();
           else await exitLandscape();
@@ -775,16 +852,6 @@
 
     const chatHeader = document.querySelector('#chat-view .chat-header');
     if (chatHeader) {
-      const menuBtn = document.createElement('button');
-      menuBtn.type = 'button';
-      menuBtn.className = 'icon-button mobile-only-btn';
-      menuBtn.setAttribute('aria-label', '打开菜单');
-      menuBtn.title = '菜单';
-      menuBtn.textContent = '☰';
-      menuBtn.style.fontSize = '20px';
-      menuBtn.onclick = () => toggleDrawer();
-      chatHeader.prepend(menuBtn);
-
       const toolsBtn = document.createElement('button');
       toolsBtn.type = 'button';
       toolsBtn.className = 'quiet mobile-only-btn';
@@ -827,33 +894,6 @@
         const closeBtn = document.getElementById('tools-close');
         toolsHeader.insertBefore(bar, closeBtn);
       }
-    }
-
-    const editorView = document.getElementById('editor-view');
-    if (editorView) {
-      const ensureEditorMenu = () => {
-        const header = editorView.querySelector('.editor > header');
-        if (!header || header.querySelector('.mobile-editor-menu')) return;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'icon-button mobile-only-btn mobile-editor-menu';
-        btn.setAttribute('aria-label', '打开菜单');
-        btn.textContent = '☰';
-        btn.style.fontSize = '20px';
-        btn.onclick = () => toggleDrawer();
-        header.prepend(btn);
-      };
-      new MutationObserver(ensureEditorMenu).observe(editorView, { childList: true, subtree: true });
-      ensureEditorMenu();
-    }
-
-    const sidebarList = document.getElementById('sidebar-list');
-    if (sidebarList) {
-      sidebarList.addEventListener('click', event => {
-        if (event.target.closest('.list-row')) {
-          toggleDrawer(false);
-        }
-      });
     }
 
     function buildTermKeyBar(sendSeq) {
