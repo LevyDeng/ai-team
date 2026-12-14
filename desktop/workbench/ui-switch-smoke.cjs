@@ -37,21 +37,24 @@ async function verifyTools(page) {
   await untilPage(page, '!' + drawer);
 }
 
-async function verifyWorkflowEntry(page) {
-  const entry = 'document.querySelector(".tools-buttons button[aria-label=工作流]")';
+async function verifyWorkflowEntry(page, mobile = false) {
+  const entry = mobile ? 'document.querySelector(".mobile-tools-slot button")' : 'document.querySelector(".tools-buttons button[aria-label=工作流]")';
   const drawer = 'document.querySelector(".tools-drawer")';
   await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
   assert.equal(await page('!!document.querySelector(".titlebar button[aria-label=工作流与目标]")'), false);
   await page(entry + '.click()');
-  await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "工作流"');
+  if (mobile) await page('[...document.querySelectorAll(".mobile-tools button")].find(b => b.textContent === "工作流").click()');
+  else await untilPage(page, drawer + '?.querySelector("h2")?.textContent === "工作流"');
   assert.equal(await page('!!document.querySelector("dialog[open]")'), false);
   await untilPage(page, drawer + '?.querySelector(".workflow-cache-usage")?.textContent === "本次运行 · 1 步有缓存统计 · 输入 300 · 缓存命中 60%"');
   await page('[...'+ drawer + '.querySelectorAll("button")].find(button => button.textContent === "目标模式（实验）").click()');
   await untilPage(page, drawer + '?.querySelector("textarea[name=criteria]") !== null && ' + drawer + '?.textContent.includes("目标模式为实验功能")');
-  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
-  await untilPage(page, 'document.querySelector(".tools-wrapper[data-wide=true]") !== null');
+  if (!mobile) {
+    await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+    await untilPage(page, 'document.querySelector(".tools-wrapper[data-wide=true]") !== null');
+  }
   assert(await page(drawer + '.getBoundingClientRect().right <= innerWidth'));
-  await page(drawer + '.querySelector(".tools-wide-toggle").click()');
+  if (!mobile) await page(drawer + '.querySelector(".tools-wide-toggle").click()');
   await page(entry + '.click()');
   await untilPage(page, '!' + drawer);
 }
@@ -611,12 +614,75 @@ async function verifyRemainingParity(page, store, chat, target) {
   await page('window.saveDraftNow()');
 }
 
-async function verifyLandscapeTools(page) {
-  const toggle = 'document.querySelector(".titlebar > :last-child.landscape-tools-slot > button:only-child")';
+async function verifyMobileRoleSettings(page, store, source, phone, emit) {
+  const group = store.state.chats.find(c => c.projectId === source.projectId && c.roleIds.length > 1 && !c.messages.length);
+  const select = async c => {
+    await page('[...document.querySelectorAll(".chat-list button")].find(b => b.querySelector("strong")?.textContent === ' + JSON.stringify(c.name) + ').click()');
+    await untilPage(page, 'document.querySelector(".title-chat h1").textContent === ' + JSON.stringify(c.name));
+  };
+  const id = group.roleIds[1];
+  const role = store.get('roles', id);
+  const original = role.model;
+  const input = '.chat-settings-form .dialog-field input';
+  const editor = 'document.querySelector("dialog[open][aria-label=本对话角色设置]")';
+  const direct = store.state.chats.find(c => c.projectId === source.projectId && c.roleIds.length === 1 && c.roleIds[0] === id);
+  await select(direct);
+  const engine = role.engine;
+  try {
+    for (const [external, marker] of [['zcode', 'ZCode'], ['gemini-web', '私有对话链接'], ['slack-chat', 'Slack 私信']]) {
+      role.engine = external;
+      emit();
+      await untilPage(page, 'window.desk.snapshot().then(s => s.roles.find(r => r.id === ' + JSON.stringify(id) + ').engine === ' + JSON.stringify(external) + ')');
+      await untilPage(page, 'document.querySelector(".mobile-chat-model")?.textContent === "角色设置"');
+      await page('document.querySelector(".mobile-chat-model").click()');
+      await untilPage(page, editor + '?.querySelector("h2").textContent.startsWith(' + JSON.stringify(role.name) + ')');
+      await untilPage(page, editor + '?.textContent.includes(' + JSON.stringify(marker) + ')');
+      assert(await page('!document.querySelector(".chat-role-settings .model-picker")'));
+      await page(editor + '.querySelector(".workspace-dialog-close").click()');
+      await untilPage(page, '!' + editor);
+    }
+  } finally {
+    role.engine = engine;
+    emit();
+  }
+  await untilPage(page, 'document.querySelector(".mobile-chat-model").textContent !== "角色设置"');
+  await select(group);
+  for (const trigger of ['.mobile-chat-model', '.titlebar button[aria-label=对话设置]']) {
+    const portrait = trigger === '.mobile-chat-model';
+    phone.setContentSize(...(portrait ? [320, 700] : [844, 390]));
+    await untilPage(page, 'innerWidth === ' + (portrait ? 320 : 844));
+    await page('document.querySelector("' + trigger + '").click()');
+    await untilPage(page, '!!document.querySelector(".chat-role-shortcuts")');
+    assert(await page('document.querySelector("dialog[open]").scrollWidth <= document.querySelector("dialog[open]").clientWidth'));
+    assert.deepEqual(await page('Array.from(document.querySelectorAll(".chat-role-shortcuts button"), b => b.textContent)'), group.roleIds.map(i => store.get('roles', i).name));
+    await fieldValue(page, input, 'Unsaved group name');
+    await page('document.querySelectorAll(".chat-role-shortcuts button")[1].click()');
+    await untilPage(page, editor + '?.querySelector("h2").textContent.startsWith(' + JSON.stringify(role.name) + ')');
+    assert(await page(editor + '.scrollWidth <= ' + editor + '.clientWidth'));
+    const model = portrait ? 'mobile-group-model' : '';
+    await untilPage(page, '!!document.querySelector(".chat-role-settings .model-picker input")');
+    await fieldValue(page, '.chat-role-settings .model-picker input', model);
+    await page('document.querySelector(".chat-role-settings button[type=submit]").click()');
+    await untilPage(page, '!' + editor);
+    assert.equal(group.roleSettings[id].model, model);
+    assert.equal(role.model, original);
+    assert.equal(await page('document.querySelector("' + input + '").value'), 'Unsaved group name');
+    await page('document.querySelector("dialog[open] .workspace-dialog-close").click()');
+    await untilPage(page, '!document.querySelector("dialog[open]")');
+  }
+  phone.setContentSize(390, 844);
+  await untilPage(page, 'innerWidth === 390');
+  await select(source);
+}
+
+async function verifyMobileTools(page) {
+  const toggle = 'document.querySelector(".titlebar > :last-child.mobile-tools-slot > button:only-child")';
   const drawer = 'document.querySelector(".tools-drawer")';
-  const choices = 'document.querySelector(".landscape-tools")';
+  const choices = 'document.querySelector(".mobile-tools")';
   await untilPage(page, toggle + '?.querySelector(".lucide-chevrons-left") && !document.querySelector(".tools-buttons, .tools-drawer")');
   assert(await page(toggle + '.offsetWidth >= 44 && ' + toggle + '.offsetHeight >= 44'));
+  assert(await page('document.querySelector(".title-chat h1").clientWidth >= 70 && document.querySelector(".mobile-chat-model").clientWidth >= 50'));
+  assert(await page('document.querySelector(".titlebar").scrollWidth <= document.querySelector(".titlebar").clientWidth'));
   assert(await page('document.querySelector(".chat-main").offsetWidth === document.querySelector(".workspace").clientWidth'));
   assert.equal(await page('getComputedStyle(document.querySelector(".chat-scroll")).paddingTop'), '0px');
   await page(toggle + '.click()');
@@ -630,9 +696,10 @@ async function verifyLandscapeTools(page) {
     assert(await page(drawer + '.offsetHeight === document.querySelector(".chat-main").offsetHeight'));
     if (name === '工作流') assert(await page('!!document.querySelector(".workflow-drawer-body")'));
   }
-  await page('document.querySelector(".tools-wide-toggle").click()');
+  const canExpand = await page('document.querySelector(".tools-wide-toggle").offsetWidth > 0');
+  if (canExpand) await page('document.querySelector(".tools-wide-toggle").click()');
   await untilPage(page, drawer + '.offsetWidth === document.querySelector(".workspace").clientWidth');
-  await page('document.querySelector(".tools-wide-toggle").click()');
+  if (canExpand) await page('document.querySelector(".tools-wide-toggle").click()');
   await page(toggle + '.click()');
   await untilPage(page, '!' + drawer);
   await page(toggle + '.click()');
@@ -662,7 +729,6 @@ async function verifyPhonePresentation(phone, page) {
   assert.equal(await page('document.activeElement?.getAttribute("aria-label")'), '阅读模式');
 
   const landscapeButton = 'document.querySelector(".rail > .rail-landscape")';
-  const toolbar = 'document.querySelector(".tools-buttons")';
   assert(await page(landscapeButton + ' === ' + nav + '.lastElementChild'));
   assert(await page('!' + main + '.querySelector(".titlebar .rail-landscape")'));
   await untilPage(page, landscapeButton + '.querySelector("img").naturalWidth === 24');
@@ -672,7 +738,7 @@ async function verifyPhonePresentation(phone, page) {
   const svgPaths = text => [...text.matchAll(/<path d=["']([^"']+)["']/g)].map(match => match[1]);
   assert.deepEqual(svgPaths(icon), svgPaths(legacyIcon));
   assert.equal(await page('getComputedStyle(' + landscapeButton + '.querySelector("img")).transform'), 'matrix(0, 1, -1, 0, 0, 0)');
-  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'row');
+  await verifyMobileTools(page);
 
   // Exercise the simulated branch used when the device cannot lock rotation.
   await page('(() => { Object.defineProperty(screen.orientation, "lock", { configurable: true, value: undefined }); })()');
@@ -682,23 +748,25 @@ async function verifyPhonePresentation(phone, page) {
   assert(rotated[0] > rotated[1], 'expected wide landscape layout, got ' + rotated.join('×'));
   assert.equal(await page(landscapeButton + '.getAttribute("aria-pressed")'), 'true');
   assert.equal(await page('getComputedStyle(' + landscapeButton + '.querySelector("img")).transform'), 'none');
-  await verifyLandscapeTools(page);
+  await verifyMobileTools(page);
   await page(landscapeButton + '.click()');
   await untilPage(page, '!document.body.classList.contains("mobile-force-landscape")');
-  assert.equal(await page('getComputedStyle(' + toolbar + ').flexDirection'), 'row');
+  await untilPage(page, '!!document.querySelector(".mobile-tools-slot button")');
 
   // Physical viewport rotation should use the same picker without the fallback class.
   phone.setContentSize(844, 390);
   await untilPage(page, 'innerWidth === 844 && matchMedia("(orientation: landscape)").matches');
-  await verifyLandscapeTools(page);
+  await verifyMobileTools(page);
   phone.setContentSize(568, 320);
   await untilPage(page, 'innerWidth === 568');
-  await verifyLandscapeTools(page);
-  await page('document.querySelector(".landscape-tools-slot button").click()');
+  await verifyMobileTools(page);
+  await page('document.querySelector(".mobile-tools-slot button").click()');
   await untilPage(page, '!!document.querySelector(".tools-drawer[data-choosing]")');
 
   phone.setContentSize(320, 700);
-  await untilPage(page, 'innerWidth === 320 && !document.querySelector(".tools-drawer, .landscape-tools-slot") && !!' + toolbar);
+  await untilPage(page, 'innerWidth === 320 && !!document.querySelector(".tools-drawer[data-choosing]")');
+  await page('document.querySelector(".mobile-tools-slot button").click()');
+  await verifyMobileTools(page);
   assert(await page(main + '.scrollWidth <= 320'));
   assert(await page('document.querySelector(".composer-send").getBoundingClientRect().right <= 320'));
   await verifyUserMessageActions(page, '.reading-column .message-user:has(footer > button + button)');
@@ -715,7 +783,8 @@ async function verifyPhonePresentation(phone, page) {
   phone.setContentSize(390, 844);
   await untilPage(page, 'innerWidth === 390');
 
-  await page('document.querySelector(".tools-buttons button[aria-label=项目终端]").click()');
+  await page('document.querySelector(".mobile-tools-slot button").click()');
+  await page('[...document.querySelectorAll(".mobile-tools button")].find(b => b.textContent === "项目终端").click()');
   await untilPage(page, '!!document.querySelector(".tools-drawer")');
   const project = await page('window.desk.snapshot().then(value => value.projects.find(item => item.name === "幻想乡 ARPG").id)');
   const term = await page('window.desk["terminal-open"](' + JSON.stringify(project) + ', 0)');
@@ -730,7 +799,7 @@ async function verifyPhonePresentation(phone, page) {
   } finally {
     await page('window.desk["terminal-close"](' + JSON.stringify(term) + ')');
   }
-  await page('document.querySelector(".tools-buttons button[aria-label=收起工具面板]").click()');
+  await page('document.querySelector(".mobile-tools-slot button[aria-label=收起工具面板]").click()');
   await untilPage(page, '!document.querySelector(".tools-drawer")');
 }
 
@@ -1151,9 +1220,9 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
     await verifyCacheExpiry(page, store, emit, chat, false);
     await verifyPersistentMode(page, store, emit, chat);
     await verifyQuickDefaultReplies(page, store, emit, chat);
+    await verifyMobileRoleSettings(page, store, chat, phone, emit);
     await verifyPhonePresentation(phone, page);
-    await verifyTools(page);
-    await verifyWorkflowEntry(page);
+    await verifyWorkflowEntry(page, true);
     await verifyProjectSettings(page, true);
     await verifyProjectUnread(page, store, emit, chat, crossChat, true);
     await verifyPhoneSidebars(phone, page);

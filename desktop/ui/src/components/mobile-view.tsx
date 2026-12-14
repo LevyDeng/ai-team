@@ -12,25 +12,18 @@ declare global {
   }
 }
 
-function isMobileLandscape() {
-  return !!desk?.isMobileWeb && window.matchMedia('(max-width: 960px)').matches &&
-    (window.matchMedia('(orientation: landscape)').matches || window.aiTeamMobileView?.landscape() === true)
-}
+const compactViewport = window.matchMedia('(max-width: 960px)')
 
-export function useMobileLandscape() {
-  const [landscape, setLandscape] = useState(isMobileLandscape)
+export function useMobileLayout() {
+  const [compact, setCompact] = useState(compactViewport.matches)
   useLayoutEffect(() => {
     if (!desk?.isMobileWeb) return
-    const sync = () => setLandscape(isMobileLandscape())
-    window.addEventListener('resize', sync)
-    window.addEventListener('ai-team-landscape', sync)
+    const sync = () => setCompact(compactViewport.matches)
+    compactViewport.addEventListener('change', sync)
     sync()
-    return () => {
-      window.removeEventListener('resize', sync)
-      window.removeEventListener('ai-team-landscape', sync)
-    }
+    return () => compactViewport.removeEventListener('change', sync)
   }, [])
-  return landscape
+  return !!desk?.isMobileWeb && compact
 }
 
 export function MobileLandscapeButton() {
@@ -61,8 +54,7 @@ export function useMobileSidebar(id: string) {
   useLayoutEffect(() => {
     if (!open || !desk?.isMobileWeb) return
     const panel = document.getElementById(id)
-    const compact = window.matchMedia('(max-width: 960px)')
-    if (!compact.matches || !panel?.parentElement) {
+    if (!compactViewport.matches || !panel?.parentElement) {
       setOpen(false)
       return
     }
@@ -74,9 +66,9 @@ export function useMobileSidebar(id: string) {
     for (const node of covered) node.inert = true
     panel.focus({ preventScroll: true })
     const close = () => setOpen(false)
-    compact.addEventListener('change', close)
+    compactViewport.addEventListener('change', close)
     return () => {
-      compact.removeEventListener('change', close)
+      compactViewport.removeEventListener('change', close)
       for (const node of covered) node.inert = false
       if (panel.contains(document.activeElement) || document.activeElement === document.body) {
         trigger.current?.focus({ preventScroll: true })

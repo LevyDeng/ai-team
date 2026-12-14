@@ -444,7 +444,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           drag.current = null
         }} />}
       <header>
-        {toolsSlot ? <nav className="landscape-tools" aria-label="选择项目工具">
+        {toolsSlot ? <nav className="mobile-tools" aria-label="选择项目工具">
           {available.map(({ id, label, Icon }, index) => <Button key={id} variant="ghost" size="sm"
             autoFocus={choosing && index === 0} aria-pressed={mode === id} onClick={() => setMode(id)}>
             {choosing && <Icon aria-hidden="true" />}{label}{choosing && <ChevronRight aria-hidden="true" />}

@@ -15,7 +15,7 @@ import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
-import { MobileLandscapeButton, useMobileLandscape, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
+import { MobileLandscapeButton, useMobileLayout, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
 import { WorkflowPanel } from '@/components/chat/workflows'
 import { ChatRoleEditor } from '@/components/chat/chat-role-settings'
 import { Composer, readComposerDraft, supportsQuickModel } from '@/components/chat/composer'
@@ -70,7 +70,7 @@ function App() {
   const [login, setLogin] = useState<LoginResult>()
   const [mobilePhoneKey, setMobilePhoneKey] = useState<{ expiring?: boolean; expiresAt?: number } | null>(null)
   const showingChat = page === 'projects'
-  const landscape = useMobileLandscape()
+  const mobileLayout = useMobileLayout()
   const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null)
   const pageLabel = pages.find(item => item.id === page)!.label
   const sidebarLabel = showingChat ? '会话列表' : pageLabel + '列表'
@@ -79,9 +79,17 @@ function App() {
   const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
   const cliUpdateAvailable = !desk?.isMobileWeb && snapshot?.cliUpdates?.reminders !== false && (snapshot?.cliUpdates?.count || 0) > 0
   const settingsHasUpdate = sourceUpdateAvailable || cliUpdateAvailable
-  const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'chat-role-settings' | 'skill-handoff' | 'usage'>()
+  const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'skill-handoff' | 'usage'>()
   const [messageJump, setMessageJump] = useState<MessageJump>()
   const [chatRoleId, setChatRoleId] = useState('')
+  const roleDialog = useRef<HTMLDialogElement>(null)
+  function closeRoleDialog() {
+    roleDialog.current?.close()
+    setChatRoleId('')
+  }
+  useEffect(() => {
+    if (chatRoleId) roleDialog.current?.showModal()
+  }, [chatRoleId])
   const [activityRequest, setActivityRequest] = useState<{ chatId: string; roleId: string; messageId?: string; sequence: number }>()
   const [restoreRequest, setRestoreRequest] = useState<{ chatId: string; messageId: string; sequence: number }>()
   const [quoteRequest, setQuoteRequest] = useState<{ chatId: string; path: string; messageId?: string; sequence: number }>()
@@ -146,9 +154,9 @@ function App() {
     }
   }
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
-  const mobileRole = desk?.isMobileWeb && !chat?.disbandedAt && participants.length === 1 &&
-    supportsQuickModel(participants[0].engine) ? participants[0] : undefined
-  const mobileModel = mobileRole && (chat?.roleSettings?.[mobileRole.id]?.model || mobileRole.model)
+  const mobileRole = participants.length === 1 ? participants[0] : undefined
+  const roleShortcut = !mobileRole ? participants.length + ' 位角色' : supportsQuickModel(mobileRole.engine)
+    ? chat?.roleSettings?.[mobileRole.id]?.model || mobileRole.model || '选择模型' : '角色设置'
   const chatRole = participants.find(role => role.id === chatRoleId) || snapshot?.roles.find(role => role.id === chatRoleId)
   const currentActivityRequest = activityRequest?.chatId === chat?.id ? activityRequest : undefined
 
@@ -256,7 +264,7 @@ function App() {
     setSendShortcut(value)
   }
 
-  const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'chat-role-settings': '本对话角色设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
+  const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
 
   const runningByProject = new Map<string, number>()
   const totalRunning = Object.keys(snapshot?.running || {}).length
@@ -302,10 +310,10 @@ function App() {
       <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
       <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pageLabel}</h1>
-        {showingChat && mobileRole && <button type="button" className="mobile-chat-model" aria-haspopup="dialog"
-          aria-label={mobileRole.name + ' · 本对话模型设置，' + (mobileModel || '跟随角色')}
-          onClick={() => { setChatRoleId(mobileRole.id); setDialog('chat-role-settings') }}>
-          <span>{mobileModel || '选择模型'}</span>
+        {mobileLayout && showingChat && !chat?.disbandedAt && !!participants.length && <button type="button" className="mobile-chat-model" aria-haspopup="dialog"
+          aria-label={(mobileRole ? mobileRole.name + ' · ' : '') + roleShortcut + ' · 本对话角色设置'}
+          onClick={() => mobileRole ? setChatRoleId(mobileRole.id) : setDialog('chat-settings')}>
+          <span>{roleShortcut}</span>
         </button>}
         {showingChat && !!participants.length && <div className="participants" aria-label={participants.map((role) => role.name).join('、')}>
           {participants.map((role) => {
@@ -313,7 +321,7 @@ function App() {
             return <button key={role.id} type="button" className={'chat-role-trigger' + (meter ? ' context-ring' : '')}
               title={meter ? role.name + ' · 上下文 ' + meter.percent + '%（基准 ' + meter.limit.toLocaleString('zh-CN') + ' tokens）' : role.name + ' · 本对话设置'}
               aria-label={role.name + ' · 本对话设置'} aria-haspopup="dialog" disabled={!!chat?.disbandedAt}
-              onClick={() => { setChatRoleId(role.id); setDialog('chat-role-settings') }}
+              onClick={() => setChatRoleId(role.id)}
               style={meter ? { background: 'conic-gradient(var(--brand) ' + meter.fill + '%, var(--border-default) 0)' } : undefined}>
               <Avatar role={role} />
             </button>
@@ -328,7 +336,7 @@ function App() {
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
         onClick={() => { setSidebarOpen(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
-      {landscape && showingChat && <div className="landscape-tools-slot" ref={setToolsSlot} inert={sidebarOpen} />}
+      {mobileLayout && showingChat && <div className="mobile-tools-slot" ref={setToolsSlot} inert={sidebarOpen} />}
     </header>
     <nav className="rail" aria-label="工作区">
       {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
@@ -358,7 +366,7 @@ function App() {
     </div>}
     {!showingChat && !snapshot && <main className="management-workspace"><p role="status">
       {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}
-    <div className="project-workspace" hidden={!showingChat} data-landscape={landscape || undefined}>
+    <div className="project-workspace" hidden={!showingChat} data-mobile-tools={mobileLayout || undefined}>
     <aside className="projects" id="chat-sidebar" aria-label="会话列表" tabIndex={-1} data-mobile-open={showingChat && sidebarOpen}>
       <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={openNewChat}><Plus /></Button></header>
       <div className="drawer-project-picker">{projectPicker}</div>
@@ -402,7 +410,7 @@ function App() {
           onRestore={message => setRestoreRequest(current => ({ chatId: chat.id, messageId: message.id, sequence: (current?.sequence || 0) + 1 }))}
           onHandoff={message => { setHandoffMessage(message); setDialog('skill-handoff') }}
           onQuotePath={(filePath, messageId) => setQuoteRequest(current => ({ chatId: chat.id, path: filePath, messageId, sequence: (current?.sequence || 0) + 1 }))}
-          onOpenRoleSettings={roleId => { setChatRoleId(roleId); setDialog('chat-role-settings') }}
+          onOpenRoleSettings={setChatRoleId}
           onLoginRole={roleId => {
             void desk?.['role-login'](roleId).then(result => {
               if (result?.terminalId) void openLogin(result)
@@ -418,7 +426,7 @@ function App() {
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
       roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
       loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
-      toolsSlot={toolsSlot} startCollapsed={startWithChat || landscape} workflow={workflow}
+      toolsSlot={toolsSlot} startCollapsed={startWithChat || mobileLayout} workflow={workflow}
       workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}
@@ -445,17 +453,26 @@ function App() {
         preferredRecipients={handoffMessage.handoff.recipientIds} back={closeWorkspaceDialog}
         open={async result => { closeWorkspaceDialog(); await openChatSelection(result) }} />}
       {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} focusRole={usageFocus} chatRoleIds={chat?.roleIds} close={closeWorkspaceDialog} />}
-      {dialog === 'chat-role-settings' && chat && project && chatRole && <ChatRoleEditor key={chat.id + ':' + chatRole.id}
-        chat={chat} project={project} role={chatRole} close={closeWorkspaceDialog} openOutput={() => {
-          closeWorkspaceDialog()
-          setActivityRequest(previous => ({ chatId: chat.id, roleId: chatRole.id, sequence: (previous?.sequence || 0) + 1 }))
-        }} />}
       {(dialog === 'new' || dialog === 'chat-settings') && project && snapshot && <NewChat
         project={project} roles={snapshot.roles} snapshot={snapshot} chat={dialog === 'chat-settings' ? chat : undefined}
+        onOpenRoleSettings={desk?.isMobileWeb ? setChatRoleId : undefined}
         initialRoleId={dialog === 'new' ? trialRole : undefined} close={closeWorkspaceDialog}
         onOpenChat={openChatSelection} onRemoved={id => { if (id === chat?.id) setChat('') }}
         getDraft={chat ? () => readComposerDraft(chat) : undefined}
         onCreated={id => { setFilter('all'); setQuery(''); setChat(id); setSidebarOpen(false) }} />}
+    </dialog>}
+    {chat && project && chatRole && <dialog ref={roleDialog} className="workspace-dialog" aria-label="本对话角色设置"
+      onClose={event => { if (event.currentTarget === roleDialog.current) setChatRoleId('') }}>
+      <div className="workspace-dialog-controls">
+        <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
+          aria-label="关闭弹窗" title="关闭" onClick={closeRoleDialog}><X aria-hidden="true" /></Button>
+      </div>
+      <ChatRoleEditor key={chat.id + ':' + chatRole.id} chat={chat} project={project} role={chatRole}
+        close={closeRoleDialog} openOutput={() => {
+          closeRoleDialog()
+          closeWorkspaceDialog()
+          setActivityRequest(previous => ({ chatId: chat.id, roleId: chatRole.id, sequence: (previous?.sequence || 0) + 1 }))
+        }} />
     </dialog>}
   </div>
 }

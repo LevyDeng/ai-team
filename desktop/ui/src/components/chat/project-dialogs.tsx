@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Settings2 } from 'lucide-react'
 import { actionError, desk, type Chat, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -20,9 +21,10 @@ function handoffText(text: string, chat: Chat, project: Project, roles: Role[]) 
 }
 
 
-export function NewChat({ project, roles, onCreated, close, chat, initialRoleId, snapshot, onOpenChat, onRemoved, getDraft }: {
+export function NewChat({ project, roles, onCreated, close, chat, initialRoleId, snapshot, onOpenChat, onOpenRoleSettings, onRemoved, getDraft }: {
   project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void; chat?: Chat; initialRoleId?: string
   snapshot?: WorkspaceSnapshot; onOpenChat?: (result: ChatDestination) => void | Promise<void>
+  onOpenRoleSettings?: (roleId: string) => void
   onRemoved?: (id: string) => void; getDraft?: () => string
 }) {
   const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? (initialRoleId ? [initialRoleId] : []))
@@ -92,6 +94,18 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
     }, chat ? '无法保存对话设置。' : '无法创建对话。')
   }}>
     <h2>{chat?.disbandedAt ? '群聊已解散' : chat ? '对话设置' : '新建对话'}</h2>
+    {chat && !chat.disbandedAt && onOpenRoleSettings && <section className="chat-settings-section">
+      <h3>本对话角色设置</h3>
+      <div className="chat-settings-actions chat-role-shortcuts">
+        {chat.roleIds.map(id => {
+          const role = roles.find(item => item.id === id)
+          return role && <Button key={id} type="button" size="sm" variant="outline" disabled={pending}
+            aria-haspopup="dialog" aria-label={role.name + ' · 本对话设置'} onClick={() => onOpenRoleSettings(id)}>
+            <Settings2 aria-hidden="true" /><span>{role.name}</span>
+          </Button>
+        })}
+      </div>
+    </section>}
     {chat && <div className="chat-settings-actions">
       <Button type="button" size="sm" variant="outline" disabled={pending || !firstSpeaker} onClick={() => setAction('branch')}>新建会话分支</Button>
       <Button type="button" size="sm" variant="outline" disabled={pending || !targets.length} onClick={() => setAction('handoff')}>转交任务</Button>
