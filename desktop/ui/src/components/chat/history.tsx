@@ -154,6 +154,9 @@ function resolveMessageNote(message: RuntimeMessage): string {
   if (message.errorCode === 'CLI_SHUTDOWN_STALLED') {
     note = '模型已发出结束事件，但 CLI 进程未能正常关闭。已有回复保留，程序没有自动重跑任务，请检查本次进程状态。'
   }
+  if (message.status === 'running' && message.activity === 'Waiting for background commands' && message.activityDetail) {
+    note = [note, '已收到回复正文，但仍有后台工具尚未结束：' + message.activityDetail + '。如不再需要，可点击“强制结束”保留当前回复。'].filter(Boolean).join('\n')
+  }
   if (message.timedOut) {
     note = '本次步骤已超时停止。' + (message.stopConfirmed === false ? ' 尚未确认相关进程已停止。' : '')
   }

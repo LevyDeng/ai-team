@@ -320,6 +320,58 @@ test('Antigravity reports missing command exit results at the background wait de
   await assert.rejects(waiting,error=>error.code==='AGY_BACKGROUND_TIMEOUT');
   assert.equal(acp.backgroundWaiter,null);
 });
+test('ACP retains early running tools past 80 calls and surfaces stalled background tool status after reply', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const child=new EventEmitter();
+  child.stdout=new PassThrough();
+  child.stdin=new PassThrough();
+  const writes=[];
+  child.stdin.write=chunk=>{ writes.push(JSON.parse(String(chunk))); return true; };
+  const state={text:'',activity:'Running agent'};
+  let updates=0;
+  const acp=new AcpClient(child,state,()=>{ updates++; },{engine:'antigravity'});
+  acp.sessionId='fixture-session';
+  t.after(()=>acp.close());
+  const emit=msg=>child.stdout.emit('data',Buffer.from(JSON.stringify({jsonrpc:'2.0',...msg})+'\n'));
+  const pendingPrompt=acp.prompt('Run checks');
+  assert.equal(writes[0].method,'session/prompt');
+
+  emit({method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'task-28',title:'Get-ChildItem D:\\Android -Depth 2',status:'in_progress'}}});
+  emit({method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'daemon-1',title:'dev-server',status:'in_progress',rawInput:{IsDaemon:true}}}});
+  for(let i=0;i<90;i++){
+    emit({method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'done-'+i,title:'step-'+i,status:'completed'}}});
+  }
+  assert.equal(state.activities.length,80);
+  assert.equal(state.activities[0].id,'task-28');
+  assert.equal(state.activities[0].status,'running');
+
+  emit({method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Final reply ready.'}}}});
+  assert.equal(state.activity,'Running agent');
+  assert.equal(state.activityDetail,undefined);
+
+  const beforeTick=updates;
+  t.mock.timers.tick(15 * 1000);
+  assert.equal(state.activity,'Waiting for background commands');
+  assert.equal(state.activityDetail,'Get-ChildItem D:\\Android -Depth 2');
+  assert.match(state.terminal,/\[等待后台任务\].*Get-ChildItem D:\\Android -Depth 2/);
+  assert.ok(updates>beforeTick);
+
+  // Completing the stalled non-daemon tool restores the activity state and clears the transient hint.
+  emit({method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call_update',toolCallId:'task-28',status:'completed'}}});
+  assert.equal(state.activity,'Running agent');
+  assert.equal(state.activityDetail,undefined);
+  assert.equal(state.activities.find(item=>item.id==='task-28')?.status,'complete');
+
+  // A daemon tool alone must not trigger the stalled background hint.
+  t.mock.timers.tick(20 * 1000);
+  assert.equal(state.activity,'Running agent');
+  assert.equal(state.activityDetail,undefined);
+
+  emit({id:writes[0].id,result:{stopReason:'end_turn'}});
+  await pendingPrompt;
+  assert.equal(state.completed,true);
+  assert.equal(state.activityDetail,undefined);
+});
 test('Antigravity uses explicit ACP model/effort/mode settings and rejects unavailable selections',async t=>{
   const {acp}=client(t);acp.role={engine:'antigravity',model:'fixture-model',effort:'high',permission:'read-only'};await acp.initialize();const session=await acp.session(process.cwd(),{});const calls=[],call=acp.call.bind(acp);acp.call=(method,params,...rest)=>{calls.push({method,params});return call(method,params,...rest);};await acp.configure(session);assert.deepEqual(calls.map(x=>[x.method,x.params.configId||x.params.modeId,x.params.value]),[['session/set_config_option','model','fixture-model'],['session/set_config_option','thought_level','high'],['session/set_mode','plan',undefined]]);
   acp.role.model='unavailable-model';await assert.rejects(acp.configure(session),/did not offer/);acp.role.model='';acp.role.effort='xhigh';await assert.rejects(acp.configure(session),/does not offer/);acp.role.effort='';await assert.rejects(acp.configure({}),/cannot enforce/);

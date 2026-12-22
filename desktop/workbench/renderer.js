@@ -585,7 +585,7 @@ function renderMessages() {
     const diagnostic=element.querySelector('.diagnostic-copy');if(diagnostic)diagnostic.hidden=!m.diagnostics||m.status==='running';
     if(m.kind==='assistant')window.deskMessageImages.render(element.querySelector('.message-images'),m,{chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),preview:file=>previewReplyImage(c,m,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:m.id}),copy:text=>api.copy(text),copyImage:replyImageCopy(c,m),error:e=>toast(uiError(e)),layout:follow=>{if(chatId!==c.id)return false;if(follow==='before')return list.scrollHeight-list.scrollTop-list.clientHeight<100;if(follow)requestAnimationFrame(()=>{if(chatId===c.id)list.scrollTop=list.scrollHeight;});}});
     const timedOut = isWorkflowStepTimeout(c, m);
-    const key = m.text + '\0' + m.status + '\0' + m.activity + '\0' + m.note + '\0' + m.errorCode + '\0' + m.warningCode + '\0' + JSON.stringify(m.contextTransfer) + '\0' + JSON.stringify(m.cliShutdown) + '\0' + timedOut;
+    const key = m.text + '\0' + m.status + '\0' + m.activity + '\0' + m.activityDetail + '\0' + m.note + '\0' + m.errorCode + '\0' + m.warningCode + '\0' + JSON.stringify(m.contextTransfer) + '\0' + JSON.stringify(m.cliShutdown) + '\0' + timedOut;
     if (element._key !== key) {
       element._key = key;
       const body = element.querySelector('.message-bubble');
@@ -616,6 +616,10 @@ function renderMessages() {
       if(m.errorCode==='CODEX_CAPACITY'){note.hidden=false;note.textContent='Codex 明确报告模型容量或路由暂不可用。可稍后重试，或手动选择其他模型；已有结果保留，程序不会自动换模型。';}
       if(m.warningCode==='CODEX_SHUTDOWN_WARNING'){note.hidden=false;const shutdown=m.cliShutdown;if(shutdown?.reason==='cleanup_timeout')note.textContent='回复已完成。CLI 在 '+Math.ceil(shutdown.graceMs/1000)+' 秒收尾等待内未退出，已回收该进程；这不表示回答失败，任务没有重新执行。';else if(shutdown?.reason==='nonzero_exit')note.textContent='回复已完成；随后 CLI 以非零退出码 '+shutdown.exitCode+' 结束。回答已保留，任务没有重新执行。';else if(shutdown?.reason==='signal_exit')note.textContent='回复已完成；随后 CLI 收到 '+shutdown.exitSignal+' 信号而结束。回答已保留，任务没有重新执行。';else if(shutdown)note.textContent='回复已完成；CLI 已结束，但退出状态不足以判断原因。回答已保留，任务没有重新执行。';else note.textContent='回复已完成，CLI 已回收，任务没有重新执行。旧记录未区分超时回收与异常退出，不能仅凭此提示判断 CLI 崩溃。';}
       if(m.errorCode==='CLI_SHUTDOWN_STALLED'){note.hidden=false;note.textContent='模型已发出结束事件，但 CLI 进程未能正常关闭。已有回复保留，程序没有自动重跑任务，请检查本次进程状态。';}
+      if (m.status === 'running' && m.activity === 'Waiting for background commands' && m.activityDetail) {
+        note.hidden = false;
+        note.textContent = [note.textContent, '已收到回复正文，但仍有后台工具尚未结束：' + m.activityDetail + '。如不再需要，可点击“强制结束”保留当前回复。'].filter(Boolean).join('\n');
+      }
       if (timedOut) {
         note.hidden = false;
         note.textContent = workflowStepTimeoutText + (m.stopConfirmed === false ? ' 尚未确认相关进程已停止。' : '');
@@ -736,12 +740,16 @@ function renderMessageSupplement(element,chatId,message) {
 }
 function renderMessageTools(tools, id, message) {
   tools.hidden = !message.activityCount;
+  const summary = tools.querySelector('summary');
+  if (summary && message.status !== 'running') summary.textContent = '工具活动';
   async function load() {
     if (!tools.open || tools.hidden || tools._message === message) return;
     tools._message = message;
     try {
       const items = await api['message-details'](id, message.id, 'activities');
       if (tools._message !== message || !tools.isConnected) return;
+      const runningCount = message.status === 'running' ? items.filter(item => item.status === 'running').length : 0;
+      if (summary) summary.textContent = runningCount ? `工具活动（${runningCount} 项运行中）` : '工具活动';
       tools.querySelector('ul').innerHTML = items.map(item => `<li><span>${esc(({ running:'运行中', failed:'失败', interrupted:'中断', complete:'完成' })[item.status] || item.status)}</span>${esc(item.title)}</li>`).join('');
     } catch {
       if (tools._message !== message) return;
@@ -3459,7 +3467,9 @@ function renderWorkflowChatMessage(view, message) {
   const avatarMarkup=user?'<img class="user-icon" src="icons/user.svg" alt="我">':
     message.roleId?avatar(role(message.roleId),'',false):group();
   const timedOut=isWorkflowStepTimeout(c,message);
-  const note=timedOut?workflowStepTimeoutText+(message.stopConfirmed===false?' 尚未确认相关进程已停止。':''):message.note;
+  const backgroundNote = message.status === 'running' && message.activity === 'Waiting for background commands' && message.activityDetail
+    ? '已收到回复正文，但仍有后台工具尚未结束：' + message.activityDetail + '。如不再需要，可点击“强制结束”保留当前回复。' : '';
+  const note=[timedOut?workflowStepTimeoutText+(message.stopConfirmed===false?' 尚未确认相关进程已停止。':''):message.note, backgroundNote].filter(Boolean).join('\n');
   article.innerHTML=avatarMarkup+'<div class="message-content">'+
     (user?'':'<div class="message-meta"><b>'+esc(speaker)+'</b><span></span></div>')+
     (path?'<p class="workflow-message-label hint">'+esc(path)+'</p>':'')+

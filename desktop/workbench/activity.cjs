@@ -1,4 +1,13 @@
 const limit = (value, size) => String(value || '').slice(-size);
+const maxActivities = 80;
+function trimActivities(activities, size = maxActivities) {
+  if (!Array.isArray(activities) || activities.length <= size) return activities;
+  const running = activities.filter(item => item?.status === 'running').slice(-size);
+  const finishedSlots = Math.max(0, size - running.length);
+  const finished = finishedSlots ? activities.filter(item => item?.status !== 'running').slice(-finishedSlots) : [];
+  const kept = new Set([...running, ...finished]);
+  return activities.filter(item => kept.has(item));
+}
 function terminal(state, text) { state.terminal = limit((state.terminal || '') + text, 128 * 1024); }
 function thinking(state, id, text, append = false, complete = false) {
   state.thinkingParts ||= {};
@@ -16,7 +25,7 @@ function activity(state, id, title, status, paths) {
   const files = paths?.filter(value => typeof value === 'string' && value.length <= 4096).slice(0, 32);
   if (files?.length) details.paths = files;
   if (item) Object.assign(item, details); else state.activities.push({ id, ...details });
-  state.activities = state.activities.slice(-80);
+  state.activities = trimActivities(state.activities);
 }
 function textContent(content) {
   if (typeof content === 'string') return limit(content, 32000);
@@ -73,4 +82,4 @@ function parseActivity(engine, event, state) {
   if (engine === 'opencode' && event.part?.type === 'reasoning' && event.part.text) { thinking(state, event.part.id || 'reasoning', event.part.text); changed = true; }
   return changed;
 }
-module.exports = { parseActivity, terminal };
+module.exports = { parseActivity, terminal, trimActivities };

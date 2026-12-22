@@ -395,6 +395,8 @@ class Agents {
       message.text = redact(invitation.text);
       if (complete && view.vote) message.discussionVote = {decision: view.vote.decision, reason: redact(view.vote.reason)};
       message.note = redact(message.note); message.activity = state.activity; message.thinking = redact(state.thinking);
+      if (message.status === 'running' && state.activityDetail) message.activityDetail = redact(state.activityDetail);
+      else delete message.activityDetail;
       const terminalView = discussion.project(state.terminal || '', context.discussion).text;
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
       message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));

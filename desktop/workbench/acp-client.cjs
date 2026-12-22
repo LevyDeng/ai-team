@@ -1,6 +1,6 @@
 const { StringDecoder } = require('node:string_decoder');
 const { addAbortListener } = require('node:events');
-const { terminal } = require('./activity.cjs');
+const { terminal, trimActivities } = require('./activity.cjs');
 const { parseCursorModel, formatCursorModel } = require('./chat-settings.js');
 function reasoningOption(options) {
   const selects = (Array.isArray(options) ? options : []).filter(option => Array.isArray(option?.options));
@@ -17,6 +17,7 @@ function requestTimeout(engine, method) {
 
 const maxBackgroundContinuations = 3;
 const backgroundWaitTimeoutMs = 30 * 60 * 1000;
+const idleBackgroundHintMs = 15 * 1000;
 const workflowCommandInstructions = [
   'Before finishing this workflow step, wait for all required finite commands, such as builds and tests, to exit.',
   'Inspect their actual exit codes and output. If a command runs in the background, use its status or wait tool before reporting completion.',
@@ -50,6 +51,7 @@ function applyAntigravityUsage(state, turns) {
 class AcpClient {
   constructor(child, state, update, role) {
     Object.assign(this,{child,state,update,role});this.pending=new Map();this.nextId=1;this.buffer='';this.decoder=new StringDecoder('utf8');
+    this.activeTools=new Map();this.idleBackgroundTimer=null;this.idleBackgroundHintActive=false;this.idleBackgroundHintKey='';this.idleBackgroundHintMs=idleBackgroundHintMs;this.activityBeforeIdleHint=undefined;this.promptActive=false;this.turnOutputReceived=false;
     child.stdout.on('data',chunk=>this.consume(chunk));
     child.once('error',()=>this.close(new Error(role.engine==='custom-acp'?'无法启动 ACP Agent。请检查启动命令、参数和环境变量。':'Could not start the official agent runtime.')));
     child.once('exit',code=>this.close(new Error(role.engine==='custom-acp'
@@ -132,18 +134,29 @@ class AcpClient {
           this.state.contextUsage={lastContextTokens:item.used,contextKind:'acp_window',contextWindowTokens:item.size};
         return;
       }
-      if(kind==='agent_message_chunk' && item.content?.type==='text'){this.state.text+=item.content.text || '';terminal(this.state,item.content.text || '');}
-      else if(kind==='agent_thought_chunk' && item.content?.type==='text'){this.state.thinking=((this.state.thinking || '')+(item.content.text || '')).slice(-65536);}
+      if(kind==='agent_message_chunk' && item.content?.type==='text'){
+        if(item.content.text){this.turnOutputReceived=true;if(this.idleBackgroundHintActive)this.clearIdleBackgroundHint(true);}
+        this.state.text+=item.content.text || '';terminal(this.state,item.content.text || '');
+      }
+      else if(kind==='agent_thought_chunk' && item.content?.type==='text'){
+        if(item.content.text && this.idleBackgroundHintActive)this.clearIdleBackgroundHint(true);
+        this.state.thinking=((this.state.thinking || '')+(item.content.text || '')).slice(-65536);
+      }
       else if(kind==='tool_call' || kind==='tool_call_update'){
         if (this.role.modelFingerprint) { this.stopFingerprint(); return; }
-        if(!message.params.sessionId || message.params.sessionId===this.sessionId)this.trackBackgroundCommand(item);
+        if(!message.params.sessionId || message.params.sessionId===this.sessionId){
+          this.trackBackgroundCommand(item);
+          this.trackActiveTool(item);
+        }
         this.state.activities ||= [];let tool=this.state.activities.find(tool=>tool.id===item.toolCallId);
         if(!tool){tool={id:item.toolCallId,title:item.title || item.kind || 'Tool',status:'running'};this.state.activities.push(tool);}
-        if(item.title)tool.title=item.title;if(item.status)tool.status=({pending:'running',in_progress:'running',completed:'complete',failed:'failed'})[item.status] || item.status;
-        this.state.activities=this.state.activities.slice(-80);
+        if(item.title)tool.title=item.title;if(item.status)tool.status=({pending:'running',in_progress:'running',completed:'complete',failed:'failed',cancelled:'interrupted'})[item.status] || item.status;
+        this.state.activities=trimActivities(this.state.activities);
+        if(this.idleBackgroundHintActive && (kind==='tool_call' || !this.pendingBackgroundTools().length))this.clearIdleBackgroundHint(true);
         const output=(Array.isArray(item.content)?item.content:[]).filter(block=>block.type==='content' && block.content?.type==='text').map(block=>block.content.text).join('\n');
         terminal(this.state,'\r\n['+tool.title+' · '+tool.status+']\r\n'+output.slice(-32000)+'\r\n');
       }
+      this.scheduleIdleBackgroundHint();
       this.update();return;
     }
     if(message.id!==undefined)this.send({id:message.id,error:{code:-32601,message:'ai-team does not provide this client operation.'}});
@@ -386,6 +399,60 @@ class AcpClient {
     terminal(this.state, '\r\n[Cursor confirmed session model] ' + formatCursorModel(confirmed.id, confirmed.parameters) + '\r\n');
     this.update();
   }
+  trackActiveTool(item) {
+    const { toolCallId } = item;
+    if (!toolCallId) return;
+    if (['completed', 'failed', 'cancelled'].includes(item.status)) {
+      this.activeTools.delete(toolCallId);
+      return;
+    }
+    const previous = this.activeTools.get(toolCallId);
+    const input = { ...item.args, ...item.rawInput };
+    this.activeTools.set(toolCallId, {
+      id: toolCallId,
+      title: item.title || previous?.title || item.kind || 'Tool',
+      persistent: input.IsDaemon ?? input.RunPersistent ?? previous?.persistent,
+    });
+  }
+  pendingBackgroundTools() {
+    return [...this.activeTools.values()].filter(tool => tool.persistent !== true);
+  }
+  clearIdleBackgroundHint(restoreActivity = false) {
+    clearTimeout(this.idleBackgroundTimer);
+    this.idleBackgroundTimer = null;
+    if (!this.idleBackgroundHintActive) return;
+    if (restoreActivity && this.state.activity === 'Waiting for background commands') {
+      this.state.activity = this.activityBeforeIdleHint;
+    }
+    delete this.state.activityDetail;
+    this.idleBackgroundHintActive = false;
+  }
+  scheduleIdleBackgroundHint() {
+    clearTimeout(this.idleBackgroundTimer);
+    this.idleBackgroundTimer = null;
+    if (this.closed || !this.promptActive || !this.turnOutputReceived) return;
+    if (!this.pendingBackgroundTools().length) return;
+    this.idleBackgroundTimer = setTimeout(() => {
+      this.idleBackgroundTimer = null;
+      if (this.closed || !this.promptActive || !this.turnOutputReceived) return;
+      const pending = this.pendingBackgroundTools();
+      if (!pending.length) return;
+      const titles = pending.slice(0, 3)
+        .map(tool => String(tool.title || 'Tool').replace(/\s+/g, ' ').trim().slice(0, 160))
+        .filter(Boolean);
+      const summary = (titles.join('；') || '后台工具') + (pending.length > 3 ? ` 等 ${pending.length} 项` : '');
+      if (!this.idleBackgroundHintActive) this.activityBeforeIdleHint = this.state.activity;
+      this.idleBackgroundHintActive = true;
+      this.state.activity = 'Waiting for background commands';
+      this.state.activityDetail = summary;
+      const key = pending.map(tool => tool.id).join(',');
+      if (this.idleBackgroundHintKey !== key) {
+        this.idleBackgroundHintKey = key;
+        terminal(this.state, `\r\n[等待后台任务] 已收到回复正文，但仍有 ${pending.length} 项未结束的工具调用阻塞回合结束：${summary}。如不再需要，可点击“强制结束”保留当前回复。\r\n`);
+      }
+      this.update();
+    }, this.idleBackgroundHintMs);
+  }
   trackBackgroundCommand(item) {
     const commands = this.backgroundCommands;
     const { toolCallId } = item;
@@ -471,9 +538,16 @@ class AcpClient {
   }
   async promptTurn(text) {
     this.contextPromptActive=true;
+    this.promptActive=true;
+    this.turnOutputReceived=false;
+    this.idleBackgroundHintKey='';
     let result;
     try{ result=await this.call('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text}]},0); }
-    finally{this.contextPromptActive=false;}
+    finally{
+      this.contextPromptActive=false;
+      this.promptActive=false;
+      this.clearIdleBackgroundHint(true);
+    }
     const meta=result?._meta || {};
     if(meta['codebuddy.ai/errorMessage']||/^FAILED_/.test(meta['codebuddy.ai/outcome'] || '')){
       const raw=meta['codebuddy.ai/errorMessage'];let detail;try{detail=typeof raw==='string'?JSON.parse(raw):raw;}catch{}
@@ -486,7 +560,7 @@ class AcpClient {
       : 'Agent stopped before completing its turn: ')+(result?.stopReason || 'unknown'));
     return result;
   }
-  close(error=new Error('Agent protocol closed.')){if(this.closed)return;this.closed=true;this.closeError=error;this.backgroundWaiter?.reject(error);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();}
+  close(error=new Error('Agent protocol closed.')){if(this.closed)return;this.closed=true;this.closeError=error;this.clearIdleBackgroundHint(false);this.backgroundWaiter?.reject(error);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();}
 }
 // Fingerprint probes use their own empty workspace plus Antigravity's terminal sandbox.
 const fingerprintAcpFlags = role => role.modelFingerprint && role.engine === 'antigravity'

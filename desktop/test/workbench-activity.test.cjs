@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseEvent } = require('../workbench/agents.cjs');
-const { terminal } = require('../workbench/activity.cjs');
+const { terminal, trimActivities } = require('../workbench/activity.cjs');
 const emit = ()=>{};
 test('Codex exposes only supplied summaries and captures command output deltas once', () => {
   const state = {text:''};
@@ -29,4 +29,21 @@ test('MCP text results and tool failures are visible; output buffers stay bounde
   parseEvent('codex',{type:'item.completed',item:{id:'mcp',type:'mcp_tool_call',server:'fixture',tool:'probe',status:'failed',result:{content:[{type:'text',text:'Tool failed'}]}}},state,emit);
   assert.equal(state.activities[0].status,'failed'); assert(state.terminal.includes('Tool failed'));
   terminal(state,'x'.repeat(200000)); assert.equal(state.terminal.length,128*1024);
+});
+test('Activity trimming keeps still-running tools when later calls exceed the 80-item cap', () => {
+  const state = { text: '' };
+  parseEvent('codex', { type: 'item.started', item: { id: 'early-bg', type: 'command_execution', command: 'long-scan', aggregated_output: '' } }, state, emit);
+  for (let i = 0; i < 95; i++) {
+    parseEvent('codex', { type: 'item.completed', item: { id: 'done-' + i, type: 'command_execution', command: 'step-' + i, aggregated_output: '', exit_code: 0 } }, state, emit);
+  }
+  assert.equal(state.activities.length, 80);
+  assert.equal(state.activities[0].id, 'early-bg');
+  assert.equal(state.activities[0].status, 'running');
+  assert.equal(state.activities[1].id, 'done-16');
+  assert.equal(state.activities.at(-1).id, 'done-94');
+
+  const manyRunning = Array.from({ length: 100 }, (_, i) => ({ id: 'run-' + i, title: 'cmd-' + i, status: 'running' }));
+  const trimmed = trimActivities(manyRunning);
+  assert.equal(trimmed.length, 80);
+  assert.equal(trimmed[0].id, 'run-20');
 });
