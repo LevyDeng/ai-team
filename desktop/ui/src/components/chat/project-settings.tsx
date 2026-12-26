@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { desk, type Project, type WorkspaceSnapshot } from '@/api/desk'
 import type { Location, RoleSettings } from '@/api/management'
 import { Feedback, useManagementAction } from '@/components/manage/shared'
+import { useRoleFilter } from '@/components/manage/role-tree'
 import { Button } from '@/components/ui/button'
 import './project-settings.css'
 
@@ -17,7 +18,8 @@ const dutyExamples = [
   ['资料整理', '收集并核对资料，整理结论和出处。'],
 ]
 
-export function ProjectSettings({ project, roles, locations, settings, close, onCreated }: {
+export function ProjectSettings({ project, roles, folders, locations, settings, close, onCreated }: {
+  folders?: WorkspaceSnapshot['roleFolders']
   project?: Project; roles: RoleSettings[]; locations: Location[]; settings?: WorkspaceSnapshot['settings']; close: () => void
   onCreated?: (id: string) => void
 }) {
@@ -39,8 +41,9 @@ export function ProjectSettings({ project, roles, locations, settings, close, on
   const action = useManagementAction()
   const member = roles.find(role => role.id === focused && members.includes(role.id))
   const overriding = Boolean(member && Object.hasOwn(duties, member.id))
-  const roleCandidates = roles.filter(role => (role.enabled !== false || members.includes(role.id)) &&
-    [role.name, role.description, role.model, role.engine, role.provider]
+  const filter = useRoleFilter(folders)
+  const roleCandidates = roles.filter(role => filter.matches(role) && (role.enabled !== false || members.includes(role.id)) &&
+    [role.name, filter.path(role.folderId), role.description, role.model, role.engine, role.provider]
       .filter(Boolean).join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const effectiveAllowed = inviteAllowed === '' ? (settings?.aiInvites?.allowed ?? false) : inviteAllowed === 'true'
   const effectiveLimit = inviteLimit === '' ? (settings?.aiInvites?.limit ?? 2) : Number(inviteLimit)
@@ -144,6 +147,7 @@ export function ProjectSettings({ project, roles, locations, settings, close, on
         <div className="project-settings-actions"><h3>项目成员</h3><Button type="button" size="sm" variant="outline"
           aria-expanded={pickerOpen} aria-controls="project-settings-role-picker" onClick={() => setPickerOpen(value => !value)}>添加或移除角色</Button></div>
         <div id="project-settings-role-picker" hidden={!pickerOpen}>
+          {filter.control}
           <label>搜索角色<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
           {roleCandidates.map(role => <label key={role.id} className="check-row">
             <input type="checkbox" checked={members.includes(role.id)} onChange={event => toggleMember(role.id, event.target.checked)} />{role.name}{role.enabled === false && '（已禁用）'}

@@ -243,6 +243,14 @@ function renderSidebar() {
   } else {
     const title = page === 'roles' ? '角色' : page==='skills'?'技能': page === 'locations' ? '位置' : '设置';
     $('sidebar-top').innerHTML = `<div class="sidebar-title"><h2>${title}</h2>${page === 'skills' ? `<button id="skill-sources" class="icon-button" title="技能来源" aria-label="技能来源">${icon('settings')}</button>` : ''}${page !== 'settings' ? `<button id="entry-new" class="icon-button" title="新建${title}">${icon('plus')}</button>` : ''}</div>${page !== 'settings' ? searchMarkup('搜索' + title + '…') : ''}`;
+    if (page === 'roles') {
+      $('entry-new').insertAdjacentHTML('beforebegin', `<button type="button" id="new-role-folder" class="icon-button" title="新建角色文件夹" aria-label="新建角色文件夹">${icon('folder')}</button>`);
+      $('new-role-folder').onclick = () => {
+        $('search').value = query = '';
+        renderList();
+        window.deskRoleTree.edit(window.deskRoleTree.index(state.roleFolders));
+      };
+    }
     if ($('skill-sources')) $('skill-sources').onclick = openSkillSources;
     if ($('entry-new')) $('entry-new').onclick = () => page === 'roles' ? editRole() : page==='skills'?action(()=>editSkill()):editLocation();
   }
@@ -320,7 +328,39 @@ function renderList() {
     }).join('') || `<p class="hint" style="padding:18px 9px">${q ? '没有匹配的会话。' : '还没有对话，点击上方加号开始。'}</p>`;
     document.querySelectorAll('[data-chat]').forEach(b => { b.onclick = () => { saveDraftNow(); chatId = b.dataset.chat; autoBottom = true; renderList(); activateChat(); }; });
   } else if (page === 'roles') {
-    $('sidebar-list').innerHTML = `<button type="button" id="role-priorities-open" class="list-row ${refreshPriorityView ? 'active' : ''}">${icon('checks')}角色优先级</button>` + state.roles.filter(r => (r.name + r.description).toLowerCase().includes(q)).map(r => `<button data-role="${r.id}" class="list-row ${!refreshPriorityView && r.id === roleId ? 'active' : ''}">${avatar(r)}<div class="row-text"><div class="row-title">${esc(r.name)}${r.enabled === false ? '<span class="pill role-disabled-badge">已禁用</span>' : ''}</div><p>${esc(r.description || engineLabel(r.engine) + ' · ' + locationOf(r.locationId)?.name)}</p>${r.enabled === false ? '' : `<small class="role-usage-summary">${esc(window.deskUsage.summary(state.accountUsage?.find(e=>e.roleIds.includes(r.id))))}</small>`}</div></button>`).join('');
+    const tree = window.deskRoleTree.index(state.roleFolders);
+    const rows = tree.rows(state.roles, q, r => engineLabel(r.engine));
+    const root = tree.list.length ? '<li class="role-tree-root" data-folder-target="">移动到根目录</li>' : '';
+    const list = rows.map(row => {
+      const indent = Math.min(row.depth, 5) * 12;
+      if (row.folder) {
+        const { id, name } = row.folder;
+        return `<li class="role-tree-row" style="padding-inline-start:${indent}px" draggable="true" data-role-entry="${esc(id)}" data-folder-target="${esc(id)}">
+          <button type="button" class="folder-toggle" aria-expanded="${row.open}" title="${esc(tree.path(id))}">${icon(row.open ? 'chevron-down' : 'chevron-right')}${icon('folder')}<strong>${esc(name)}</strong><small>${row.count}</small></button>
+          <button type="button" class="tree-action" title="管理文件夹" aria-label="管理文件夹 ${esc(name)}">${icon('dots')}</button></li>`;
+      }
+      const r = row.role;
+      const button = `<button data-role="${esc(r.id)}" class="list-row ${!refreshPriorityView && r.id === roleId ? 'active' : ''}">${avatar(r)}<div class="row-text"><div class="row-title">${esc(r.name)}${r.enabled === false ? '<span class="pill role-disabled-badge">已禁用</span>' : ''}</div><p>${esc(r.description || engineLabel(r.engine) + ' · ' + locationOf(r.locationId)?.name)}</p>${r.enabled === false ? '' : `<small class="role-usage-summary">${esc(window.deskUsage.summary(state.accountUsage?.find(e=>e.roleIds.includes(r.id))))}</small>`}</div></button>`;
+      const move = tree.list.length ? `<button type="button" class="tree-action" title="移动角色" aria-label="移动角色 ${esc(r.name)}">${icon('folder')}</button>` : '';
+      return `<li class="role-tree-row" style="padding-inline-start:${indent}px" draggable="${!!tree.list.length}" data-role-entry="${esc(r.id)}">${button}${move}</li>`;
+    }).join('');
+    $('sidebar-list').innerHTML = `<button type="button" id="role-priorities-open" class="list-row ${refreshPriorityView ? 'active' : ''}">${icon('checks')}角色优先级</button>
+      <ul class="role-tree">${root}${list}</ul>${rows.length ? '' : '<p class="hint">没有匹配的角色或文件夹。</p>'}`;
+    const host = $('sidebar-list').querySelector('.role-tree');
+    window.deskRoleTree.bindDrag(host, () => tree, toast);
+    host.onclick = event => {
+      const row = event.target.closest('[data-role-entry]');
+      if (!row) return;
+      const id = row.dataset.roleEntry;
+      if (event.target.closest('.folder-toggle')) {
+        window.deskRoleTree.toggle(id);
+        $('search').value = query = '';
+        renderList();
+      } else if (event.target.closest('.tree-action')) {
+        const folder = tree.list.find(item => item.id === id);
+        window.deskRoleTree.edit(tree, folder ? { folder } : { role: role(id) });
+      }
+    };
     $('role-priorities-open').onclick = openRolePriorities;
     document.querySelectorAll('[data-role]').forEach(b => { b.onclick = () => editRole(role(b.dataset.role)); });
   } else if(page==='skills'){
@@ -1783,7 +1823,7 @@ function openProject(p) {
       },
     });
   }
-  window.createRolePicker($('p-role-picker'), {roles:inviteRoles, selected, projectRoleIds:selected,
+  window.createRolePicker($('p-role-picker'), {roles:inviteRoles, folders:state.roleFolders, selected, projectRoleIds:selected,
     locationName:id=>locationOf(id)?.name, selectionHint:'选择要加入项目的角色。', inputName:'project-role', onChange(ids) {
       selected = ids;
       if (!selected.includes(focused)) focused = selected[0];
@@ -2408,7 +2448,7 @@ function openChat(c, preferredRole, onCreated) {
   let moderatorConfigured=false;
   const refreshModerator=ids=>{refreshDefaults(ids);const selected=moderatorConfigured?$('c-moderator').value:c?.moderatorRoleId||'';moderatorConfigured=true;const eligible=ids.filter(id=>!usesExternalConversation(role(id)?.engine));$('c-moderator').innerHTML=options([['','不指定（各角色共同判断）'],...eligible.map(id=>[id,(role(id)?.name||id)+(roleEnabled(id)?'':'（已禁用）')])],eligible.includes(selected)?selected:'');$('chat-moderator-settings').hidden=ids.length<2||!eligible.length;$('c-ai-invites').hidden=ids.length<2||Boolean(c?.workflow);$('c-moderator-compression').disabled=!$('c-moderator').value;};
   $('c-moderator').onchange=()=>{$('c-moderator-compression').disabled=!$('c-moderator').value;};
-  picker = window.createRolePicker($('chat-role-picker'), { roles: selectableRoles, selected: c?.roleIds || (roleEnabled(preferredRole) ? [preferredRole] : []), projectRoleIds: project().roleIds, locationName: id => locationOf(id)?.name, onChange: ids => { $('dialog-submit').disabled = ids.length === 0;const order=orderPicker.selected().filter(id=>ids.includes(id));for(const id of ids)if(!order.includes(id))order.push(id);orderPicker.set(order);$('chat-speaking-settings').hidden=ids.length<2;refreshModerator(order); } });
+  picker = window.createRolePicker($('chat-role-picker'), { roles: selectableRoles, folders: state.roleFolders, selected: c?.roleIds || (roleEnabled(preferredRole) ? [preferredRole] : []), projectRoleIds: project().roleIds, locationName: id => locationOf(id)?.name, onChange: ids => { $('dialog-submit').disabled = ids.length === 0;const order=orderPicker.selected().filter(id=>ids.includes(id));for(const id of ids)if(!order.includes(id))order.push(id);orderPicker.set(order);$('chat-speaking-settings').hidden=ids.length<2;refreshModerator(order); } });
   if (c) {
     const group=c.roleIds.length>1;
     $('dialog-body').insertAdjacentHTML('beforeend',`<section class="destructive-settings"><h3>危险操作</h3>
@@ -2468,6 +2508,10 @@ function editRole(r) {
       throw new Error('请检查 ACP 启动参数和环境变量的 JSON 格式。');
     }
   };
+  if (!r && state.roleFolders?.length) {
+    const folders = window.deskRoleTree.index(state.roleFolders).list;
+    $('r-default-duty').insertAdjacentHTML('beforebegin', `<label class="field"><span>角色文件夹</span><select id="r-folder">${options([['', '根目录'], ...folders.map(item => [item.id, item.path])], '')}</select></label>`);
+  }
   let savedRoleId = r?.id;
   const loginSource = () => $('r-login-source').disabled ? 'isolated' : $('r-login-source').value;
   const refreshLoginSource = () => {
@@ -2678,9 +2722,11 @@ function editRole(r) {
     assertEffort(editorOffering(),effort);
     const slack = useSlack() ? {slackChannel:$('r-slack-channel').value, slackToken:$('r-slack-token').value} : {};
     const next = await api['role-save']({ ...catalogDraft(), ...slack, name: $('r-name').value, avatar: selectedAvatar, avatarId: selectedAvatarId, persona: $('r-persona').value, examples: $('r-examples').value, defaultDuty:readDefaultDuty(), model: picker.value(), effort, description: $('r-description').value, permission: $('r-permission').value, codexDesktopTools:$('r-desktop-tools').checked, allowLocationTools: $('r-location-tools').checked, promptCacheTtl:$('r-cache-ttl').value,
+      ...(!savedRoleId && {folderId:$('r-folder')?.value}),
       ...(!$('r-codex-speed-field').hidden && {codexSpeed:$('r-codex-speed').value}),
       ...(!$('r-native-compact-field').hidden && {nativeCompactTokens:readNativeCompactionField('r-native-compact')}) }, { syncModel });
     $('r-slack-token').value='';
+    window.deskRoleTree.index(state.roleFolders).reveal(next.folderId);
     savedRoleId = next.id;
     roleId = next.id;
     roleCatalogs.delete(next.id);

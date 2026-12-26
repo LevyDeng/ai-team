@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { switchToLegacy } from '@/components/workbench-menu'
 import { createModelPicker, roleRules } from './role-controls'
 import { RolePriorities } from './role-priorities'
-import { Feedback, ManagementList, Section, useManagementAction } from './shared'
+import { Feedback, Section, useManagementAction } from './shared'
+import { RoleList } from './role-tree'
 
 const engines = [
   ['codex', 'Codex CLI'], ['claude', 'Claude Code CLI'], ['antigravity', 'Antigravity'],
@@ -47,21 +48,23 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
   }
   const role = selected === '' ? undefined : snapshot.roles.find((item) => item.id === selected) || snapshot.roles[0]
   return <>
-    <ManagementList title="角色" searchable selected={role?.id} choose={choose} items={snapshot.roles.map((item) => ({
-      id: item.id, label: item.name, detail: item.enabled === false ? '已禁用' : engineLabel(item.engine),
-      searchText: item.description, portrait: <Avatar role={item} />,
-    }))}><Button variant="ghost" size="sm" onClick={() => setPriorities(true)}>角色优先级</Button>
-    <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button></ManagementList>
+    <RoleList snapshot={snapshot} selected={priorities ? undefined : role?.id} choose={choose}
+      describe={item => item.enabled === false ? '已禁用' : engineLabel(item.engine)}>
+      <Button variant="ghost" size="sm" onClick={() => setPriorities(true)}>角色优先级</Button>
+      <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button>
+    </RoleList>
     {priorities ? <RolePriorities snapshot={snapshot} close={() => setPriorities(false)} /> :
-      <RoleEditor key={editorVersion} role={role} chats={snapshot.chats} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
+      <RoleEditor key={editorVersion} role={role} folders={snapshot.roleFolders} chats={snapshot.chats} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
   </>
 }
 
-function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLogin, openUsage, startTrial }: {
+function RoleEditor({ role, folders, chats, locations, select, saved: selectSaved, openLogin, openUsage, startTrial }: {
   chats: WorkspaceSnapshot['chats']
+  folders: WorkspaceSnapshot['roleFolders']
   role?: RoleSettings; locations: WorkspaceSnapshot['locations']; select: (id?: string) => void; saved: (id: string) => void; openLogin: (result: LoginResult) => void; openUsage?: (roleName: string) => void;
   startTrial?: (roleId: string) => Promise<void>
 }) {
+  const tree = window.deskRoleTree.index(folders)
   const [name, setName] = useState(role?.name ?? '')
   const [examples, setExamples] = useState(role?.examples ?? '')
   const [duty, setDuty] = useState(role?.defaultDuty ?? '')
@@ -177,7 +180,7 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
       if (login && engine === 'gemini-web') { await desk!['gemini-web-open'](); return }
       const connection = connectionDraft(form)
       const saved = await desk!['role-save']({
-        ...connection, name, examples,
+        ...connection, name, examples, ...(!role && { folderId: field('folderId') }),
         avatar: role?.avatar, avatarId: portrait?.id || role?.avatarId || '',
         description: field('description'), persona: field('persona'), defaultDuty: field('defaultDuty'),
         model: selectedModel, effort: roleRules.supportsEffort(engine) ? field('effort') : '', permission: field('permission'),
@@ -190,6 +193,7 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
       for (const input of form.querySelectorAll<HTMLInputElement>('input[type=password]')) input.value = ''
       setApiKey('')
       setClearApiKey(false)
+      tree.reveal(saved.folderId)
       selectSaved(saved.id)
       if (syncModel) { action.setNotice('角色已保存，模型已同步到所有项目。'); return }
       if (submitAction === 'trial' && startTrial) { await startTrial(saved.id); return }
@@ -234,6 +238,10 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
           </div>}
           <div className="management-fields">
             <label>昵称<input name="name" placeholder="给角色起个名字" required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} /></label>
+            {!!tree.list.length && !role && <label>角色文件夹<select name="folderId" defaultValue="">
+              <option value="">根目录</option>
+              {tree.list.map(item => <option key={item.id} value={item.id}>{item.path}</option>)}
+            </select></label>}
           </div>
         </Section>
         <Section title="连接与权限">

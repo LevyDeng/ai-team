@@ -551,6 +551,10 @@ handle('role-enabled', (id, enabled) => {
   emit();
   return role;
 });
+handle('role-folder', command => {
+  store.updateRoleFolders(command);
+  emit();
+});
 handle('role-clone', id => {
   const role = store.cloneRole(id);
   emit();

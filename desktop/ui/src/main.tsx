@@ -354,7 +354,7 @@ function App() {
       onClick={() => setSidebarOpen(false)} />}
     {!showingChat && snapshot && <div className="management-workspace" data-mobile-open={sidebarOpen}
       onClick={event => {
-        if (sidebarOpen && (event.target as Element).closest('.management-list button')) setSidebarOpen(false)
+        if (sidebarOpen && (event.target as Element).closest('.management-list button:not(.role-tree-control)')) setSidebarOpen(false)
       }}>
       {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} />}
       {page === 'skills' && <SkillsPage snapshot={snapshot} />}
@@ -441,7 +441,7 @@ function App() {
       {dialog === 'import' && <ImportProjects locations={snapshot?.locations || []} roles={snapshot?.roles || []} close={() => setDialog(undefined)} onImported={(id) => void chooseProject(id)} />}
       {(dialog === 'project-settings' || dialog === 'new-project') && snapshot && (project || dialog === 'new-project') && <ProjectSettings
         key={dialog === 'new-project' ? 'new-project' : project?.id} project={dialog === 'new-project' ? undefined : project}
-        roles={snapshot.roles} locations={snapshot.locations} settings={snapshot.settings}
+        roles={snapshot.roles} folders={snapshot.roleFolders} locations={snapshot.locations} settings={snapshot.settings}
         close={closeWorkspaceDialog} onCreated={id => void chooseProject(id)} />}
       {dialog === 'message-search' && chat && snapshot && <MessageSearch chat={chat} snapshot={snapshot}
         onJump={jumpToMessage} close={closeWorkspaceDialog} />}

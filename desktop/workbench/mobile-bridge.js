@@ -433,7 +433,7 @@
   }
 
   const allMethods = [
-    'snapshot', 'role-save', 'role-enabled', 'role-clone', 'avatar-list', 'avatar-upload', 'role-delete', 'role-login',
+    'snapshot', 'role-save', 'role-folder', 'role-enabled', 'role-clone', 'avatar-list', 'avatar-upload', 'role-delete', 'role-login',
     'agent-info', 'agent-guide', 'agent-install', 'location-save', 'location-proxy-save', 'location-test',
     'location-setup-ssh-key', 'location-mcp-start', 'location-mcp-stop', 'location-mcp-revoke-directories',
     'location-mcp-revoke-commands', 'location-delete', 'project-save', 'project-move', 'project-delete',

@@ -967,6 +967,7 @@ async function verifyPhoneSidebars(phone, page) {
     await checkOpen();
     assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
     if (title === '角色') {
+      await require('./role-folders-smoke.cjs').verify(page, untilPage, fieldValue, false);
       await fieldValue(page, '.management-list-search input', 'missing-role-fixture');
       assert.equal(await page('document.querySelectorAll(".management-list li").length'), 0);
       await checkOpen();
@@ -1070,6 +1071,7 @@ async function verifyLegacyPhoneSidebars(phone, page, chat, crossChat) {
     await click(toggle);
     await check(true);
     if (name === 'roles') {
+      await require('./role-folders-smoke.cjs').verify(page, untilPage, fieldValue, true);
       await fieldValue(page, '#search', 'missing-role-fixture');
       await check(true);
       await fieldValue(page, '#search', '');
@@ -1573,6 +1575,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await verifyQuickDefaultReplies(evaluate, store, emit, chat);
     await until('Boolean(document.querySelector("[data-page=settings]"))');
     await evaluate('document.querySelector("[data-page=roles]").click()');
+    await require('./role-folders-smoke.cjs').verify(evaluate, untilPage, fieldValue, true);
     await verifyModelSync(evaluate, store, 'legacy-sync-model');
     if (process.argv.includes('--mac-source-update-smoke')) {
       await until('window.desk.snapshot().then(value => value.sourceAppUpdate?.status === "available")');
@@ -1640,6 +1643,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     modelCatalogs.request = async () => ({ models: [{ id: 'fixture-model', label: 'Fixture Model', efforts: ['low', 'high'] }], updatedAt: Date.now() });
     await verifyRolePersona(evaluate, true);
     await evaluate('document.querySelector(".rail button[title=角色]").click()');
+    await require('./role-folders-smoke.cjs').verify(evaluate, untilPage, fieldValue, false);
     await verifyModelSync(evaluate, store, 'v2-sync-model');
     await until('[...document.querySelectorAll(".management-list button")].some(button => button.textContent === "角色优先级")');
     await evaluate('[...document.querySelectorAll(".management-list button")].find(button => button.textContent === "角色优先级").click()');

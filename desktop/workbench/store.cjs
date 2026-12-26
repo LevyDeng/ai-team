@@ -10,6 +10,7 @@ const {isVendor,supportsRemote,customSettings}=require('./vendor-agents.cjs');
 const {engine:geminiWebEngine}=require('./gemini-web.cjs');
 const {engine:slackChatEngine, conversationId:slackConversationId}=require('./slack-chat.cjs');
 const workflowPriorities = require('./workflow-ratings.js');
+const roleFolders = require('./role-folders.cjs');
 const collaboration = require('./collaboration.js');
 const themes = require('./themes.js');
 const { WorkspaceDatabase, messageView } = require('./workspace-db.cjs');
@@ -270,6 +271,13 @@ class Store {
     if (!item) throw new Error('The selected item no longer exists.');
     return item;
   }
+  updateRoleFolders(command) {
+    const previous = { roleFolders: this.state.roleFolders, roles: this.state.roles };
+    const next = roleFolders.change(this.state, command, id);
+    Object.assign(this.state, next);
+    try { this.save(); }
+    catch (error) { Object.assign(this.state, previous); throw error; }
+  }
   saveRole(value, { syncModel = false } = {}) {
     const previous = value.id ? this.get('roles', value.id) : { id: id() };
     const isGeminiWeb = value.engine === geminiWebEngine;
@@ -295,6 +303,10 @@ class Store {
     const avatarId = value.avatarId === undefined ? (previous.avatarId || '') : value.avatarId;
     if (typeof avatarId !== 'string' || (avatarId && !/^(?:[a-f0-9]{32}|preset-[a-z0-9-]{1,40})$/.test(avatarId))) throw new Error('Choose a valid local avatar.');
     const next = { ...previous, name: text(value.name, 60), description: text(value.description), avatar: Math.max(0, Math.min(2, Number(value.avatar) || 0)), persona: text(value.persona, 30000), examples: text(value.examples, 30000), engine: value.engine, provider: value.provider, locationId: location.id, model: text(value.model), effort: text(value.effort, 32), executable, baseUrl: text(value.baseUrl, 2000), permission: value.engine === 'codex' ? permission : 'acceptEdits' };
+    if (!value.id && value.folderId) {
+      roleFolders.checkParent(this.state.roleFolders || [], value.folderId);
+      next.folderId = value.folderId;
+    }
     if(value.engine==='claude'||isVendor(value.engine))next.permission=permission;
     if(['cursor','zcode'].includes(value.engine))next.effort='';
     if(value.engine==='zcode')next.model='';

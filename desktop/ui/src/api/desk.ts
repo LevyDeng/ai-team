@@ -20,7 +20,8 @@ export interface Project {
   id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[]
   roleDuties?: Record<string, string>; allowGuestMentions?: boolean; aiInvites?: InvitePolicy
 }
-export interface Role { id: string; name: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
+export interface Role { id: string; name: string; folderId?: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
+export interface RoleFolder { id: string; name: string; parentId: string }
 export interface Attachment { id: string; name?: string; path: string; thumbnail?: string }
 export interface ChatRoleSettings {
   model: string; effort: string; codexSpeed?: string; promptCacheTtl?: string
@@ -108,6 +109,7 @@ export interface WorkspaceSnapshot {
   workflowTemplates?: WorkflowDefinition[]
   chats: Chat[]
   roles: RoleSettings[]
+  roleFolders?: RoleFolder[]
   locations: Location[]
   skills: Skill[]
   skillSources?: SkillSource[]

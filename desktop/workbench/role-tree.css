@@ -1,0 +1,89 @@
+/* Shared role tree and folder dialogs. */
+.role-browser header { flex-wrap: wrap; }
+.management-list.role-browser header { gap: 2px; }
+.management-list.role-browser header h2 { margin-inline-end: auto; }
+.role-browser header button[data-size=sm] { padding-inline: 6px; }
+.role-tree, .role-folder-dialog {
+  --tree-line: var(--border-default, var(--line));
+  --tree-muted: var(--text-muted, var(--muted));
+  --tree-accent: var(--focus-ring, var(--green-dark));
+  --tree-highlight: var(--accent-soft, var(--selected));
+}
+ul.role-tree { padding: 0; list-style: none; margin: 0; min-width: 0; }
+.role-tree .role-tree-row { display: flex; align-items: center; min-width: 0; gap: 2px; border-radius: 8px; }
+.role-tree .role-tree-row > button:first-child { flex: 1; min-width: 0; }
+.role-tree .role-tree-row img { -webkit-user-drag: none; }
+.role-tree .role-tree-row[draggable=true] { user-select: none; }
+.role-tree .role-tree-row .folder-toggle,
+.role-tree .role-tree-row .tree-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 7px 5px;
+  min-height: 36px;
+}
+.role-tree .folder-toggle strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role-tree .folder-toggle small { margin-left: auto; color: var(--tree-muted); font-variant-numeric: tabular-nums; }
+.role-tree .folder-toggle > :first-child { width: 14px; }
+.role-tree .folder-toggle svg:nth-child(2) { color: var(--tree-accent); }
+.role-tree .role-tree-row .tree-action { width: 30px; justify-content: center; color: var(--tree-muted); }
+.role-tree .role-tree-row button:is(.folder-toggle, .tree-action):is(:hover, :focus-visible) { background: var(--tree-highlight); }
+.role-tree .role-tree-root { display: none; }
+.role-tree.moving-role .role-tree-root {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: center;
+  border: 1px dashed var(--tree-accent);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--bg-sidebar, var(--surface));
+}
+.role-tree .role-drop-target { outline: 2px solid var(--tree-accent); outline-offset: -2px; background: var(--tree-highlight); }
+.role-tree img { width: 17px; height: 17px; flex: none; }
+.role-tree .avatar img { width: 100%; height: 100%; }
+.role-tree .list-row { overflow: hidden; }
+.role-tree .list-row .row-text { min-width: 0; }
+.role-tree .list-row .row-title { overflow-wrap: anywhere; }
+select.role-folder-filter { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.role-folder-dialog {
+  width: min(390px, 92vw);
+  max-height: 90dvh;
+  margin: auto;
+  border-radius: 14px;
+  border: 1px solid var(--tree-line);
+  padding: 20px;
+  background: var(--bg-elevated, var(--surface));
+  color: var(--text-primary, var(--ink));
+}
+.role-folder-dialog::backdrop { background: rgb(0 0 0 / .42); }
+.role-folder-dialog form { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.role-folder-dialog h2 { font-size: 17px; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
+.role-folder-dialog label:not([hidden]) { display: grid; gap: 6px; font-size: 13px; margin: 0; }
+.role-folder-dialog :is(input, select) {
+  width: 100%; min-width: 0; height: 38px; font-size: 14px; padding-inline: 10px;
+  border-radius: 7px; border: 1px solid var(--tree-line); background: var(--bg-surface, var(--canvas)); color: inherit;
+}
+.role-folder-dialog footer, .role-folder-dialog .folder-actions:not([hidden]) { display: flex; gap: 8px; justify-content: flex-end; }
+.role-folder-dialog .folder-actions:not([hidden]) { justify-content: space-between; }
+.role-folder-dialog button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--tree-line); border-radius: 8px; cursor: pointer; }
+.role-folder-dialog button.primary { color: var(--accent-fg, white); background: var(--brand, var(--green)); border-color: transparent; }
+.role-folder-dialog .folder-actions button { font-size: 13px; border: 0; padding-inline: 0; color: var(--tree-accent); background: none; }
+.role-folder-dialog .folder-actions button[data-delete], .role-folder-dialog [role=alert] { color: var(--danger, #bc3939); }
+.role-folder-dialog button:disabled { opacity: .55; }
+@media (max-width: 960px) {
+  .role-tree .role-tree-row :is(.tree-action, .folder-toggle), .role-folder-dialog button { min-height: 44px; }
+  .role-tree .role-tree-row .tree-action { width: 40px; }
+  .role-folder-dialog :is(input, select) { font-size: 16px; height: 44px; }
+}
+@media (orientation: portrait) {
+  body.mobile-force-landscape .role-folder-dialog { max-height: 92vw; width: min(390px, 92dvh); }
+}

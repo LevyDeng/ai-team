@@ -1,5 +1,5 @@
 (() => {
-  function createRolePicker(container, { roles, selected = [], projectRoleIds = [], locationName, selectionHint = '从下方选择参与这次对话的角色', inputName, onChange }) {
+  function createRolePicker(container, { roles, folders = [], selected = [], projectRoleIds = [], locationName, selectionHint = '从下方选择参与这次对话的角色', inputName, onChange }) {
     const available = new Map(roles.map(role => [role.id, role]));
     const chosen = new Set(selected.filter(id => available.has(id)));
     const members = new Set(projectRoleIds);
@@ -53,10 +53,21 @@
       const membership = document.createElement('span'); membership.className = 'role-option-membership'; membership.textContent = role.enabled === false ? '已禁用' : members.has(role.id) ? '项目成员' : '可添加';
       element.append(input, portrait(role), info, membership); list.append(element); rows.push({ element, input, role });
     }
-    container.querySelector('input[type=search]').oninput = event => {
-      const query = event.target.value.trim().toLocaleLowerCase(); let visible = 0;
+    const search = container.querySelector('input[type=search]');
+    const tree = window.deskRoleTree.index(folders);
+    const filter = document.createElement('select');
+    if (tree.list.length) {
+      filter.className = 'role-folder-filter';
+      filter.setAttribute('aria-label', '按文件夹筛选角色');
+      filter.add(new Option('全部角色文件夹', ''));
+      filter.add(new Option('仅根目录', 'root'));
+      for (const item of tree.list) filter.add(new Option(item.path, item.id));
+      container.querySelector('.role-picker-search').before(filter);
+    }
+    search.oninput = filter.onchange = () => {
+      const query = search.value.trim().toLocaleLowerCase(); let visible = 0;
       for (const row of rows) {
-        const match = [row.role.name, row.role.description, row.role.model, row.role.provider, row.role.engine, locationName?.(row.role.locationId)].join('\n').toLocaleLowerCase().includes(query);
+        const match = tree.matches(row.role, filter.value) && [row.role.name, tree.path(row.role.folderId), row.role.description, row.role.model, row.role.provider, row.role.engine, locationName?.(row.role.locationId)].join('\n').toLocaleLowerCase().includes(query);
         row.element.hidden = !match; if (match) visible++;
       }
       container.querySelector('.role-picker-empty').hidden = visible !== 0;

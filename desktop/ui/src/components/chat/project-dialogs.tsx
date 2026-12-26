@@ -3,6 +3,7 @@ import { LoaderCircle, Settings2 } from 'lucide-react'
 import { actionError, desk, type Chat, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useRoleFilter } from '@/components/manage/role-tree'
 import { ChatAction, handoffTargets, SpeakingOrder, type ChatDestination } from './chat-actions'
 import '../../../../workbench/mentions.js'
 
@@ -44,9 +45,11 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
   const eligible = selected.filter(id => !['gemini-web', 'slack-chat'].includes(roles.find(role => role.id === id)?.engine || ''))
   const options = roles.filter(role => role.enabled !== false || chat?.roleIds.includes(role.id))
     .sort((a, b) => Number(project.roleIds.includes(b.id)) - Number(project.roleIds.includes(a.id)))
+  const folders = useRoleFilter(snapshot?.roleFolders)
   const rows = options.filter(role => {
+    if (!folders.matches(role)) return false
     const profile = snapshot?.roles.find(p => p.id === role.id)
-    return [role.name, profile?.description, role.model, role.engine, profile?.provider,
+    return [role.name, folders.path(role.folderId), profile?.description, role.model, role.engine, profile?.provider,
       snapshot?.locations.find(location => location.id === profile?.locationId)?.name]
       .join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   })
@@ -122,6 +125,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
           {selected.map(id => <Button key={id} type="button" size="sm" variant="outline" aria-label={'移除' + roleName(id)}
             onClick={() => choose(selected.filter(value => value !== id))}>{roleName(id)} ×</Button>)}
         </div>
+        {folders.control}
         <input type="search" aria-label="搜索可选角色" placeholder="搜索角色名称、简介或模型" value={query}
           onChange={event => setQuery(event.currentTarget.value)} />
         <div className="chat-role-choices" role="group" aria-label="可选角色">{rows.map(role => <label key={role.id} className="check-row">
