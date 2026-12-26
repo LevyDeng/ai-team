@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Settings2 } from 'lucide-react'
+import { LoaderCircle, Settings2 } from 'lucide-react'
 import { actionError, desk, type Chat, type ImportProject, type Project, type Role, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -36,6 +36,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
   const [limit, setLimit] = useState(String(chat?.aiInvites?.limit ?? ''))
   const [query, setQuery] = useState('')
   const [pending, setPending] = useState(false)
+  const submitting = useRef(false)
   const [error, setError] = useState('')
   const [action, setAction] = useState<'branch' | 'handoff'>()
   const roleName = (id: string) => roles.find(role => role.id === id)?.name || id
@@ -64,11 +65,12 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
     setModerator(value => next.includes(value) ? value : '')
   }
   async function perform(run: () => Promise<void>, fallback: string) {
-    if (pending || !desk) return
+    if (submitting.current || !desk) return
+    submitting.current = true
     setPending(true); setError('')
     try { await run() }
     catch (reason) { setError(actionError(reason, fallback)) }
-    finally { setPending(false) }
+    finally { submitting.current = false; setPending(false) }
   }
 
   if (chat && action) return <ChatAction key={action} action={action} source={chat} targets={targets} roles={roles}
@@ -196,7 +198,9 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
     </section>}
     {error && <p role="alert">{error}</p>}
     <footer><Button type="button" variant="ghost" onClick={close}>{chat?.disbandedAt ? '关闭' : '取消'}</Button>
-      {!chat?.disbandedAt && <Button type="submit" disabled={!selected.length || pending}>{chat ? '保存设置' : '创建对话'}</Button>}</footer>
+      {!chat?.disbandedAt && <Button type="submit" disabled={!selected.length || pending} aria-busy={!chat && pending}>
+        {chat ? '保存设置' : pending ? <><LoaderCircle className="working" aria-hidden="true" />创建中…</> : '创建对话'}
+      </Button>}</footer>
   </form>
 }
 

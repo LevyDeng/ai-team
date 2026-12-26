@@ -2327,6 +2327,29 @@ function addChatActions(source) {
   $('chat-branch').onclick=()=>{$('dialog').close();openBranch(source);};
   $('chat-handoff').onclick=()=>{$('dialog').close();openHandoff(source);};
 }
+async function createChatFromDialog(value) {
+  const modal = $('dialog'), body = $('dialog-body'), button = $('dialog-submit');
+  const label = button.textContent;
+  button.disabled = $('dialog-cancel').disabled = $('dialog-close').disabled = true;
+  body.inert = true;
+  modal.closedBy = 'none';
+  button.setAttribute('aria-busy', 'true');
+  button.innerHTML = '<img class="spinner" src="icons/refresh.svg" alt="">创建中…';
+  let result;
+  try {
+    result = await api['chat-add'](value);
+    state = await api.snapshot();
+    chatId = result.id;
+  } finally {
+    // Once committed, a failed refresh must not offer to create the same chat again.
+    if (result) modal.close();
+    button.textContent = label;
+    button.removeAttribute('aria-busy');
+    button.disabled = $('dialog-cancel').disabled = $('dialog-close').disabled = false;
+    body.inert = false;
+    modal.removeAttribute('closedby');
+  }
+}
 function openChat(c, preferredRole, onCreated) {
   if(c?.disbandedAt){
     dialog('<h2>群聊已解散</h2><p>聊天记录仍可查看。</p><button type="button" class="quiet" id="remove-disbanded-chat">移出列表并存入归档</button>',()=>{},'关闭');
@@ -2345,20 +2368,20 @@ function openChat(c, preferredRole, onCreated) {
   let picker,orderPicker;
   let defaultReplies = new Set(c?.defaultReplyRoleIds || []);
   dialog(`<h2>${c ? '对话设置' : '新建对话'}</h2><label>对话名称<input id="c-name" value="${esc(c?.name || '')}" placeholder="可留空，使用角色名或项目讨论组"></label><div class="role-picker-heading"><h3>选择参与角色</h3><span class="hint">选一位单聊，选多位群聊</span></div><div id="chat-role-picker"></div>`, async () => {
+    if ($('dialog-submit').disabled) return false;
     const selected = orderPicker.selected();
     const defaults = selected.filter(id => defaultReplies.has(id));
     const value = { id: c?.id, projectId: targetProjectId, name: $('c-name').value, roleIds: selected, defaultReplyRoleIds: defaults,moderatorRoleId:$('c-moderator').value,moderatorCompression:$('c-moderator-compression').checked,aiInvites:readPolicy() };
     if (c) await api['chat-save'](value);
     else {
-      const result = await api['chat-add'](value);
-      state = await api.snapshot();
-      chatId = result.id;
+      await createChatFromDialog(value);
       if (onCreated) {
         filter='all';
         onCreated(chat());
       }
     }
     renderSidebar(); activateChat();
+    if (!c) return false;
   }, c ? '保存' : '创建对话');
   $('dialog').classList.add('role-selection-dialog');
   if(c)addChatActions(c);

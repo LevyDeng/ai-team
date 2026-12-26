@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { verifyChoiceRows } = require('./dialogs-smoke.cjs');
+const { verifyChoiceRows, verifyChatCreation } = require('./dialogs-smoke.cjs');
 const { setTimeout: wait } = require('node:timers/promises');
 
 async function untilPage(evaluate, expression) {
@@ -289,7 +289,7 @@ async function fieldValue(page, selector, value) {
     JSON.stringify(value) + '); input.dispatchEvent(new Event("input", {bubbles:true})); input.dispatchEvent(new Event("change", {bubbles:true})); })()')
 }
 
-async function verifyProjectParity(page, appRoot) {
+async function verifyProjectParity(page, appRoot, store) {
   const picker = '.title-project-picker .project-picker select'
   const original = await page('document.querySelector(' + JSON.stringify(picker) + ').value')
   await page('document.querySelector(".title-project-picker button[aria-label=新建项目]").click()')
@@ -299,6 +299,11 @@ async function verifyProjectParity(page, appRoot) {
   await page('document.querySelector("dialog[open] .project-settings footer button[type=submit]").click()')
   await untilPage(page, '!document.querySelector("dialog[aria-label=新建项目]")')
   await untilPage(page, 'document.querySelector(".title-project-picker select")?.selectedOptions[0]?.textContent === "手动新建项目 · 验证"')
+  await page('document.querySelector("button[aria-label=新建对话]").click()')
+  await untilPage(page, '!!document.querySelector(".chat-role-choices [role=checkbox]")')
+  await page('document.querySelector(".chat-role-choices [role=checkbox]").click()')
+  await untilPage(page, 'document.querySelector(".chat-settings-form button[type=submit]")?.disabled === false')
+  await verifyChatCreation(page, store, '.chat-settings-form button[type=submit]')
   await fieldValue(page, '.project-order-controls select', 'name')
   await untilPage(page, 'window.desk.snapshot().then(state => state.settings.projectOrder === "name")')
   await page('document.querySelector(".project-order-controls button").click()')
@@ -1672,7 +1677,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     await until('[...document.querySelectorAll(".about-v2 img")].some(img => img.alt === "支付宝收钱码" && img.naturalWidth === 480)');
     await evaluate('document.querySelector(".rail button[title=项目]").click()');
     await until('!document.querySelector(".project-workspace").hidden');
-    const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'));
+    const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'), store);
     const crossChat = store.state.chats.find(item => item.name === '跨项目检索对话');
     await verifySendParity(evaluate, store, crossChat.id);
     await fieldValue(evaluate, '.title-project-picker select', projectId);

@@ -15,6 +15,36 @@ async function verifyChoiceRows(page, selector, expected) {
   assert.deepEqual(rows, Array(expected).fill(true), 'Align each choice with its first line: ' + selector);
 }
 
+async function verifyChatCreation(page, store, selector) {
+  const button = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const before = store.state.chats.length;
+  const create = store.createChat;
+  let calls = 0;
+  store.createChat = function(value) {
+    if (++calls === 1) throw new Error('请重试。');
+    return create.call(this, value);
+  };
+  try {
+    for (const retry of [false, true]) {
+      assert.deepEqual(await page(`(async () => {
+        const button = ${button};
+        button.click();
+        button.click();
+        button.form.requestSubmit();
+        await Promise.resolve();
+        return [button.disabled, button.getAttribute('aria-busy'), button.textContent,
+          !!button.querySelector('.spinner, .working')];
+      })()`), [true, 'true', '创建中…', true]);
+      const ready = retry ? `!${button}?.closest('dialog')?.open` : `${button}?.disabled === false && ${button}.textContent === '创建对话'`;
+      for (let i = 0; i < 100 && !await page(ready); i++) await wait(25);
+      assert(await page(ready));
+      assert.equal(calls, retry ? 2 : 1);
+      assert.equal(store.state.chats.length, before + Number(retry));
+    }
+  } finally {
+    store.createChat = create;
+  }
+}
 async function assertPinnedSave(js) {
   const position = await js(`(() => {
     const modal=$('dialog'), button=$('dialog-submit'), close=$('dialog-close');
@@ -116,7 +146,7 @@ async function run({window,store,app,directory,services,js,errors}){
   assert.deepEqual(await js(`[...document.querySelectorAll('.role-option input')].map(input=>input.value)`),[...invited.map(role=>role.id),uninvited.id]);
   await js(`(()=>{const search=document.querySelector('.role-picker-search input');search.value=${JSON.stringify(uninvited.name)};search.dispatchEvent(new Event('input'));document.querySelector('.role-option:not([hidden]) input').click();})()`);
   assert.equal(await js(`document.querySelector('.role-option:not([hidden]) input:checked')?.value`),uninvited.id);
-  await js('document.querySelector("#dialog-close").click()');
+  await verifyChatCreation(js, store, '#dialog-submit');
   const [keptRole, hiddenRole] = store.state.roles;
   store.get('projects', other.id).roleIds = [keptRole.id];
   store.get('roles', keptRole.id).enabled = false;
@@ -184,4 +214,4 @@ async function run({window,store,app,directory,services,js,errors}){
   await assertEditorSave(js,'skill-editor');
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(directory,'dialog-close-checks.json'),JSON.stringify({passed:true,checks:['single chat settings entry','participant selection retained','shared top-right close button','close discards unsaved form','project and role and order and usage dialogs','close remains accessible when scrolled','save still works'],consoleErrors:errors},null,2));app.exit(0);
 }
-module.exports={run,verifyChoiceRows};
+module.exports={run,verifyChoiceRows,verifyChatCreation};
