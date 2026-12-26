@@ -724,9 +724,9 @@ async function verifyMobileTools(page) {
   assert.equal(await page('getComputedStyle(document.querySelector(".chat-scroll")).paddingTop'), '0px');
   await page(toggle + '.click()');
   await untilPage(page, drawer + '?.dataset.choosing === "true" && !!' + toggle + '.querySelector(".lucide-chevrons-right")');
-  assert.deepEqual(await page('Array.from(' + choices + '.children, b => b.textContent)'), ['项目终端', '任务输出', '项目文件', '工作流']);
+  assert.deepEqual(await page('Array.from(' + choices + '.children, b => b.textContent)'), ['项目终端', '任务输出', '项目文件', 'Git', '工作流']);
   assert(await page(drawer + '.scrollHeight <= ' + drawer + '.clientHeight && !document.querySelector(".tools-drawer .tool-controls, .tools-wide-toggle")'));
-  for (const name of ['项目文件', '工作流', '项目终端', '任务输出']) {
+  for (const name of ['项目文件', 'Git', '工作流', '项目终端', '任务输出']) {
     await page('Array.from(' + choices + '.children).find(b => b.textContent === "' + name + '").click()');
     await untilPage(page, choices + '?.querySelector("[aria-pressed=true]")?.textContent === "' + name + '"');
     assert(await page(choices + '.scrollWidth <= ' + choices + '.clientWidth'));
@@ -1530,12 +1530,16 @@ async function verifyOverview(page, mode, store, fixture) {
   console.log('Workspace overview settings smoke passed (' + mode + ')');
 }
 
-async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan }) {
+async function run(window, { mode, store, emit, phoneBridge, agents, interactiveAgents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression).catch(error => {
     throw new Error('Renderer evaluation failed: ' + expression, { cause: error });
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--git-only')) {
+    modelCatalogs.request = async () => ({models:[],updatedAt:Date.now(),cached:true});
+    return require('./git-smoke.cjs').run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,evaluate,until});
+  }
   if (process.argv.includes('--overview-only')) {
     const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
     emit();

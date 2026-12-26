@@ -203,7 +203,8 @@ function persistDraft(chatId: string, value: string) {
   return next
 }
 
-export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequest, quoteRequest }: {
+export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequest, quoteRequest, reviewDraft, reviewInserted }: {
+  reviewDraft?: string; reviewInserted?: () => void
   chat: ComposerChat; snapshot: WorkspaceSnapshot; shortcut: SendShortcut; changeShortcut: (mode: SendShortcut) => void
   restoreRequest?: { messageId: string; sequence: number }
   quoteRequest?: { path: string; messageId?: string; sequence: number }
@@ -506,6 +507,16 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       }).catch(() => setError('草稿保存失败，文字仍保留在输入框。'))
     }, 300)
   }
+
+  useEffect(() => {
+    if (!reviewDraft || chat.disbandedAt || chat.workflow) return
+    reviewInserted?.()
+    if (text.trim() && !confirm('输入框已有草稿，将审查请求追加到末尾？请在发送前核对所有点名角色。')) return
+    const next = text.trim() ? text + '\n\n' + reviewDraft : reviewDraft
+    if (next.length > 150000) { setError('草稿过长，无法追加审查请求，请先整理输入框内容。'); return }
+    edit(next)
+    requestAnimationFrame(() => input.current?.focus())
+  }, [reviewDraft])
 
   async function act(action: () => Promise<unknown>, fallback: string) {
     if (request.current || mobileSends.has(chat.id)) return

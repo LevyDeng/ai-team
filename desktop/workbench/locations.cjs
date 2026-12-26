@@ -131,7 +131,7 @@ class Locations {
       return await execOn(client, command, 20000);
     } finally { client.end(); }
   }
-  async ensureProjectDirectory(id, folder, home) {
+  async ensureProjectDirectory(id, folder, home, existing = false) {
     if (typeof folder !== 'string' || !/^(?:\/|~\/)/.test(folder) || /[\0\r\n]/.test(folder)) {
       throw new Error('VPS 项目目录必须以 / 或 ~/ 开头。');
     }
@@ -143,16 +143,18 @@ class Locations {
     const target = useHome ? home.replace(/\/$/, '') + '/' + folder.slice(2) : folder;
     const quotedTarget = shellQuote(target);
     try {
-      await this.exec(id, `umask 077; mkdir -p -- ${quotedTarget} && test -x ${quotedTarget}`);
+      await this.exec(id, existing ? `test -d ${quotedTarget} && test -x ${quotedTarget}` :
+        `umask 077; mkdir -p -- ${quotedTarget} && test -x ${quotedTarget}`);
     } catch (error) {
+      if (existing) throw new Error('无法访问绑定的工作树，请检查远程路径或重新绑定。', {cause:error});
       throw new Error(`无法在 ${location.name} 创建或访问项目目录 ${folder}。请检查路径及 SSH 用户的目录权限。`, { cause: error });
     }
     return target;
   }
-  async runner(id, projectDirectory) {
+  async runner(id, projectDirectory, worktree) {
     const client = await this.connect(id);
     const home = (await this.exec(id, 'printf %s "$HOME"')).trim();
-    const cwd = await this.ensureProjectDirectory(id, projectDirectory, home);
+    const cwd = await this.ensureProjectDirectory(id, projectDirectory, home, Boolean(worktree));
     const directory = home + '/.local/share/relay-desk';
     await this.exec(id, `umask 077; mkdir -p ${shellQuote(directory)}`);
     const sftp = await new Promise((resolve, reject) => client.sftp((e, s) => e ? reject(e) : resolve(s)));

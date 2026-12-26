@@ -3,6 +3,8 @@ import { actionError, desk, type Chat, type Project, type Role } from '@/api/des
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import './chat-actions.css'
+import type { GitChoice } from '@/api/git'
+import { WorktreeChooser } from '@/components/tools/git-choice'
 
 export type ChatDestination = { id: string; projectId: string }
 
@@ -47,6 +49,7 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
     ? preferredRecipients.filter(id => eligible(initial).includes(id)) : defaultRecipients(initial))
   const [prompt, setPrompt] = useState(initialText)
   const [name, setName] = useState(source.name.slice(0, 94) + ' · 分支')
+  const [gitChoices, setGitChoices] = useState<GitChoice[]>([])
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const target = targets.find(chat => chat.id === targetId)
@@ -59,7 +62,7 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
     if (!desk || pending || !valid) return
     setPending(true); setError('')
     try {
-      const result = branch ? await desk['chat-branch'](source.id, name) :
+      const result = branch ? await desk['chat-branch'](source.id, name, gitChoices) :
         await desk['chat-handoff'](source.id, targetId, current, prompt)
       await open(result)
     } catch (reason) { setError(actionError(reason, branch ? '无法创建会话分支。' : '无法转交任务。')) }
@@ -70,6 +73,7 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
       <label className="dialog-field">分支名称<input maxLength={100} required value={name}
         onChange={event => setName(event.currentTarget.value)} /></label>
       <p className="tool-empty">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。</p>
+      <WorktreeChooser project={projects.find(p => p.id === source.projectId)} source={source} choices={gitChoices} onChange={setGitChoices} />
     </> : <>
       <label className="dialog-field">目标会话<select value={target?.id || ''} required onChange={event => {
         const id = event.currentTarget.value

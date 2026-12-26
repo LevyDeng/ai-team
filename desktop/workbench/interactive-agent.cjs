@@ -46,7 +46,8 @@ class InteractiveAgents {
   active(chatId) { return [...this.entries.values()].some(e => (!chatId || e.info.chatId === chatId) && ['opening','ready'].includes(e.info.state)); }
   async open(chatId, roleId) {
     if (this.closed) throw new Error('ai-team is closing.');
-    const chat = this.store.get('chats', chatId), project = this.store.get('projects', chat.projectId);
+    const chat = this.store.get('chats', chatId);
+    const project = require('./project-directories.cjs').projectForChat(this.store.get('projects', chat.projectId),chat);
     if (!chat.roleIds.includes(roleId)) throw new Error('Choose a participant in this chat.');
     const existing = [...this.entries.values()].find(e => e.info.chatId === chatId && e.info.roleId === roleId && e.info.state !== 'ended');
     if (existing) return existing.info.id;
@@ -134,7 +135,7 @@ class InteractiveAgents {
           const memory=Number((await this.locations.exec(location.id,"awk '/MemAvailable:/ {print $2}' /proc/meminfo")).trim());
           if (!Number.isFinite(memory)||memory<700*1024) throw new Error('The server has less than 700 MiB available. End an idle agent first.');
         }
-        const remote = await this.locations.runner(location.id, directory.path);
+        const remote = await this.locations.runner(location.id, directory.path, directory.gitWorktree);
         if (entry.info.state === 'ended' || this.closed) throw new Error('Interactive terminal was closed during startup.');
         const mcpTargets = role.allowLocationTools === false ? [] : project.directories.map(d=>this.store.get('locations',d.locationId)).filter(l=>l.control==='windows-mcp').map(l=>({url:l.mcpUrl,token:this.vault.get('mcp:'+l.id)}));
         if (role.allowLocationTools !== false && !location.managed && location.os === 'linux' && this.agents?.mcpTunnels) {
@@ -171,7 +172,7 @@ class InteractiveAgents {
             return result;
           }};
         entry.secrets = mcpTargets.map(t=>t.token).filter(Boolean);
-        stream.write(JSON.stringify({interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,promptCacheTtl:role.promptCacheTtl,nativeCompactTokens:nativeCompactionTokens(role),managed:Boolean(location.managed),mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
+        stream.write(JSON.stringify({interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,promptCacheTtl:role.promptCacheTtl,nativeCompactTokens:nativeCompactionTokens(role),managed:Boolean(location.managed),gitWorktree:directory.gitWorktree,gitReadOnly:role.permission==='read-only',mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
       }
       if (entry.info.state !== 'ended') { entry.info.state='ready';notify(); }
       return id;
@@ -209,7 +210,12 @@ class InteractiveAgents {
       if(entry.screenText)this.screen(entry.info.id,entry.screenText);
       if(['completed','interrupted','failed'].includes(event.state))for(const item of entry.logical)if(item.message.kind==='assistant'&&item.message.status==='running'){item.message.status=event.state==='completed'?'complete':event.state==='failed'?'failed':'interrupted';this.message({chatId:entry.info.chatId,message:item.message});}
       if(event.state==='completed')entry.nativeSession.endInteractive('completed');this.store.scheduleSave();this.emit({type:'state',info:{...entry.info}});
-      if(event.state==='completed'&&previous!=='completed'&&entry.logical.some(item=>item.message.kind==='assistant'&&item.turn===entry.turn))this.completed(entry.info.chatId);
+      if(event.state==='completed'&&previous!=='completed'&&entry.logical.some(item=>item.message.kind==='assistant'&&item.turn===entry.turn)){
+        const last = entry.logical.findLast(item => item.message.kind === 'assistant' && item.turn === entry.turn);
+        if (entry.gitStart) this.onTurnFinished?.(entry.info.chatId,entry.gitStart,last.message);
+        delete entry.gitStart;
+        this.completed(entry.info.chatId);
+      }
     }
     entry.records.add(fingerprint);
   }
@@ -226,7 +232,7 @@ class InteractiveAgents {
       entry.info.inputReady=idle;entry.info.steerReady=steerReady;this.emit({type:'state',info:{...entry.info}});
     }
   }
-  submit(chatId,roleId,{text,wireText=text,attachments=[],settings,inputQueueId,steer=false}){
+  submit(chatId,roleId,{text,wireText=text,attachments=[],settings,inputQueueId,steer=false,gitStart}){
     const entry=[...this.entries.values()].find(e=>e.info.chatId===chatId&&e.info.roleId===roleId&&e.info.state==='ready');
     if(!entry)throw new Error('The interactive terminal is not connected.');
     if(settings&&((settings.model||'')!==(entry.role.model||'')||(settings.effort||'')!==(entry.role.effort||'')))throw new Error('模型或推理设置已改变。请重新建立交互连接以应用新设置，或直接在终端使用原生命令修改；当前输入已保留。');
@@ -242,6 +248,7 @@ class InteractiveAgents {
     }else if(!entry.info.inputReady||['running','waiting'].includes(entry.info.taskState))throw new Error('终端尚未就绪、正在运行或等待确认。请先在交互终端完成操作，输入内容已保留。');
     if(typeof wireText!=='string'||wireText.length>100000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(wireText))throw new Error('Invalid interactive message.');
     if(/^\s*\//.test(wireText)||steer&&/^\s*!/.test(wireText))throw new Error('原生命令请直接在交互终端输入。');
+    if (!steer) entry.gitStart = gitStart;
     const message=this.store.message(chatId,{kind:'user',text,attachments,status:'submitting',nativeTerminalId:entry.info.id,inputQueueId});
     if(entry.skillScope&&!steer)entry.skillScope.taskId=message.id;
     entry.pending||=[];entry.pending.push({message,wireText,steer,confirmed:false});this.message({chatId,message});

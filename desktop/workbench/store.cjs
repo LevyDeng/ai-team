@@ -518,8 +518,13 @@ class Store {
     const directories = value.directories.map(d => {
       const location = this.get('locations', d.locationId); const folder = text(d.path, 2000);
       if (!folder || /[\0\r\n]/.test(folder) || (location.type === 'local' && !path.isAbsolute(folder)) || (location.type === 'ssh' && location.os === 'linux' && !/^(?:\/|~\/)/.test(folder))) throw new Error('Enter an absolute project directory for each location.');
-      return { locationId: location.id, path: folder };
+      const prior = previous.directories?.find(dir => dir.locationId === location.id && dir.path === folder);
+      return { locationId: location.id, path: folder, ...require('./project-directories.cjs').gitDirectorySettings(d, location, prior) };
     });
+    if (this.state.chats.some(chat => chat.projectId === previous.id && !chat.disbandedAt && chat.gitWorktrees?.some(binding =>
+      !directories.some(dir => dir.locationId === binding.locationId && dir.path === binding.projectPath)))) {
+      throw new Error('有对话绑定了该目录的工作树，请先在 Git 面板解除绑定，再修改或移除目录。');
+    }
     const next = { ...previous, name, directories,
       allowGuestMentions: value.allowGuestMentions ?? previous.allowGuestMentions ?? true,
       overviewPrivate: value.overviewPrivate ?? previous.overviewPrivate ?? false,

@@ -282,10 +282,10 @@ class Agents {
   }
   async run(chatId, role, project, signal, summary = false, context = {}) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
-    const detached = ['workflow-plan', 'model-fingerprint', 'memory'].includes(moderation?.kind) && chatId === null;
+    const detached = ['workflow-plan', 'model-fingerprint', 'memory', 'git-message'].includes(moderation?.kind) && chatId === null;
     if (moderation?.kind === 'model-fingerprint') role = {...role, modelFingerprint:true};
     const goalTask = moderation?.diagnosticKind === 'goal-brief' ? 'brief' : moderation?.goalPhase;
-    if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint','memory'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
+    if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint','memory','git-message'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
     const location = this.store.get('locations', role.locationId);
     const directory = project.directories.find(d => d.locationId === location.id);
     if (!directory) throw new Error(formatMissingProjectDirectories(project, [role], () => location.name || location.id));
@@ -644,7 +644,7 @@ class Agents {
         if (role.engine === 'zcode') throw new Error('ZCode 角色目前只支持在本机运行。');
         if (location.os !== 'linux') throw new Error('Remote agent execution currently requires Linux. Windows locations can be used as MCP targets.');
         if (role.provider !== 'native') throw new Error('Remote API-provider adapters are not enabled. Use a local role or a native remote agent.');
-        const remote = await waitForRemotePreparation(() => this.locations.runner(location.id, directory.path), signal);
+        const remote = await waitForRemotePreparation(() => this.locations.runner(location.id, directory.path, directory.gitWorktree), signal);
         if (signal.aborted) throw new Error('Cancelled before the agent started.');
         reportGoalProgress('starting');
         const remoteAcp = vendors.supportsRemote(role.engine, location);
@@ -714,7 +714,7 @@ class Agents {
         this.jobs.set(jobId, transport); stream.on('data', consume); stream.stderr.on('data', consumeError);
         for (const target of mcpTargets) if (target.token) secrets.push(target.token);
         const completion=waitForRemoteExit(stream,()=>state.error||state.warning||errors,{signal:stop.signal});
-        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, nativeCompactTokens:moderation?0:nativeCompactionTokens(role), managed: Boolean(location.managed), mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
+        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, nativeCompactTokens:moderation?0:nativeCompactionTokens(role), managed: Boolean(location.managed), gitWorktree:directory.gitWorktree, gitReadOnly:role.permission==='read-only', mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
         catch(error){attemptError=error;shutdownConfirmed=stop.signal.aborted?error.exitCode===130:Number.isInteger(error.exitCode)&&error.exitCode!==137;throw error;}
         finally{diagnostics?.end(attemptError,state,observedExitCode);stream.removeListener('data',consume);stream.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);}
         if(state.error)throw new Error(state.error);

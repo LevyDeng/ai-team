@@ -126,7 +126,7 @@ function deliveryContext(chat,flow,attempt) {
   return {messages:[background,...shipped],historyArchive:archive,workflowDeliveryBrief:boundary};
 }
 
-function publish(store, chat, flow) {
+function publish(store, chat, flow, gitChanges) {
   if (!publishedStatuses.has(flow.status)) return false;
   const summary=summaryDelivery(flow), previouslyPublished=flow.publishedAt;
   if (summary&&flow.id) {
@@ -175,7 +175,7 @@ function publish(store, chat, flow) {
   delete flow.batchSessions;
   try {
     store.message(chat.id, {kind:'assistant',roleName:flow.type==='goal'?'目标模式结果':'工作流结果',status:'complete',text,at:flow.publishedAt,
-      workflowRunId:flow.id,workflowResult:true,workflowTitle:flow.title});
+      workflowRunId:flow.id,workflowResult:true,workflowTitle:flow.title,...(gitChanges?.length && {gitChanges})});
   } catch (error) {
     if (previouslyPublished) flow.publishedAt=previouslyPublished;
     else delete flow.publishedAt;

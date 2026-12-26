@@ -58,7 +58,7 @@ class MessageImages{
     const chat = this.store.get('chats', chatId);
     const message = chat.messages.find(item => item.id === messageId && ['assistant', 'skill'].includes(item.kind));
     if (!message) throw new Error('找不到这条图片回复。');
-    const project = this.store.get('projects', chat.projectId);
+    const project = require('./project-directories.cjs').projectForChat(this.store.get('projects', chat.projectId), chat);
     const roots = project.directories.filter(directory => directory.locationId === 'local').map(directory => directory.path);
     const activities = readMessageDetail(message, 'activities') || [];
     const references = message.kind === 'skill' ? (message.files || []).map(file => imagePath(file.path)).filter(Boolean)

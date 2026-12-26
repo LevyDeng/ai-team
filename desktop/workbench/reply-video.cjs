@@ -34,7 +34,7 @@ function source(store, chatId, messageId) {
   const message = chat?.messages.find(row => row.id === messageId && ['assistant', 'skill'].includes(row.kind));
   const project = message && store.state.projects.find(row => row.id === chat.projectId);
   if (!project) throw problem();
-  const roots = (project.directories || []).filter(row => row.locationId === 'local').map(row => row.path);
+  const roots = (require('./project-directories.cjs').projectForChat(project,chat).directories || []).filter(row => row.locationId === 'local').map(row => row.path);
   return { roots, references: replyReferences(message) };
 }
 

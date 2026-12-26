@@ -22,6 +22,7 @@ let refreshPriorityView;
 let exitMobileReading;
 let settingsSection = 'general';
 let fileView, fileRequest = 0;
+let toolTree;
 const terminalViews = new Map();
 const agentTerminalViews=new Map();let agentTerminals=[],activityMode='log';
 const terminalConnectPending=new Set();
@@ -417,7 +418,7 @@ function showPage(next) {
   document.body.classList.toggle('editor-mode', page !== 'projects');
   document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $('chat-view').hidden = page !== 'projects'; $('editor-view').hidden = page === 'projects'; $('tools-rail').hidden = page !== 'projects';
-  if (page !== 'projects') hideToolsPanel();
+  if (page !== 'projects') { hideToolsPanel(); window.deskGit.updateChat(null,null,state); }
   renderSidebar();
   if (page === 'projects') activateChat();
   else if (page === 'roles') editRole(role(roleId) || state.roles[0]);
@@ -540,6 +541,7 @@ function activateChat({ targetMessageId } = {}) {
     }
   } else refreshMessagePage();
   renderMessages(); quickSettings(); renderToolDirectory();
+  syncToolWorkspace();
   if (page === 'projects' && (changedProject || !api.isMobileWeb)) restoreToolsPanel();
 }
 function renderMessages() {
@@ -628,6 +630,25 @@ function renderMessages() {
     }
     const diagnostic=element.querySelector('.diagnostic-copy');if(diagnostic)diagnostic.hidden=!m.diagnostics||m.status==='running';
     if(m.kind==='assistant')window.deskMessageImages.render(element.querySelector('.message-images'),m,{chatId:c.id,load:(id,messageId)=>api['message-images'](id,messageId),preview:file=>previewReplyImage(c,m,file),open:file=>openPathReference(file,c.projectId,{chatId:c.id,messageId:m.id}),copy:text=>api.copy(text),copyImage:replyImageCopy(c,m),error:e=>toast(uiError(e)),layout:follow=>{if(chatId!==c.id)return false;if(follow==='before')return list.scrollHeight-list.scrollTop-list.clientHeight<100;if(follow)requestAnimationFrame(()=>{if(chatId===c.id)list.scrollTop=list.scrollHeight;});}});
+    if (m.gitChanges?.length && !element.querySelector('.git-message-change')) {
+      const footer = element.querySelector('.message-footer');
+      for (const change of m.gitChanges) {
+        const row = document.createElement('div');
+        row.className = 'git-message-change';
+        row.textContent = '任务期间的变更 · ' + (change.branch || change.head.slice(0,8)) + ' · ' + change.files +
+          ' 个已跟踪文件 · +' + change.added + ' −' + change.removed + ' · ' + change.count + ' 次提交' +
+          (change.untracked ? ' · 另有 ' + change.untracked + ' 个未跟踪' : '') + (change.initialDirty ? ' · 含起始时的修改' : '');
+        const button = document.createElement('button');
+        button.type = 'button';button.className = 'quiet';button.textContent = '查看变更';
+        button.onclick = () => action(async () => {
+          const directory = project().directories.findIndex(d=>d.locationId===change.locationId && d.path===change.projectPath);
+          if (directory < 0) throw new Error('此任务的项目目录已移除，请检查项目设置。');
+          await openTools('git',directory,{initial:{directory,messageId:m.id}});
+        });
+        row.append(button);
+        footer?.before(row);
+      }
+    }
     const timedOut = isWorkflowStepTimeout(c, m);
     const key = m.text + '\0' + m.status + '\0' + m.activity + '\0' + m.activityDetail + '\0' + m.note + '\0' + m.errorCode + '\0' + m.warningCode + '\0' + JSON.stringify(m.contextTransfer) + '\0' + JSON.stringify(m.cliShutdown) + '\0' + timedOut;
     if (element._key !== key) {
@@ -1518,6 +1539,11 @@ function workflowScheduleOptions(container) {
   };
   return ()=>mode.value==='scheduled' ? read() : undefined;
 }
+function workflowCreationOptions(container, activeProject) {
+  const readSchedule=workflowScheduleOptions(container);
+  const choices=window.deskGit.picker(container.querySelector('.workflow-start-options'),activeProject,null,state.interfaceMode?.v2Available);
+  return ()=>({startAt:readSchedule(),gitChoices:choices()});
+}
 function closeSendOptions() {
   $('send-options-menu').hidden=true;
   $('send-options').setAttribute('aria-expanded','false');
@@ -1752,7 +1778,12 @@ async function openAvatarPicker(current, select) {
   render();
 }
 function directoryRows(entries) {
-  return entries.map(d => `<div class="directory-row"><select class="dir-location" aria-label="目录所在位置">${options(state.locations.map(l => [l.id, l.name]), d.locationId)}</select><input class="dir-path" value="${esc(d.path)}" aria-label="项目目录路径" required><button type="button" class="directory-browse">浏览…</button><button type="button" class="icon-button remove-directory" title="移除目录">${icon('x')}</button></div>`).join('');
+  return entries.map(d => `<div class="directory-row"><select class="dir-location" aria-label="目录所在位置">${options(state.locations.map(l => [l.id, l.name]), d.locationId)}</select><input class="dir-path" value="${esc(d.path)}" aria-label="项目目录路径" required><button type="button" class="directory-browse">浏览…</button><button type="button" class="icon-button remove-directory" title="移除目录">${icon('x')}</button>
+    <details class="dir-git"><summary>工作树设置（可选）</summary>
+      <input class="dir-git-root" aria-label="工作树根目录" value="${esc(d.worktreeRoot || '')}" placeholder="工作树根目录，默认放在仓库同级" maxlength="2000">
+      <input class="dir-git-setup" aria-label="工作树初始化命令" value="${esc(d.worktreeSetup || '')}" placeholder="初始化命令，例如 npm ci" maxlength="1000">
+      <p class="hint">仅在 Git 面板确认后运行，请勿在命令中保存密钥。</p>
+    </details></div>`).join('');
 }
 function bindDirectoryButtons() {
   document.querySelectorAll('#directory-rows .directory-row').forEach(row=>{
@@ -1795,7 +1826,10 @@ function openProject(p) {
     </section>`, async () => {
     const result = await api['project-save']({ id: p?.id, name: $('p-name').value,
       allowGuestMentions: $('p-guest-mentions').checked, overviewPrivate: $('p-overview-private').checked, aiInvites: readPolicy(), roleDuties: duties,
-      directories: [...$('directory-rows').querySelectorAll('.directory-row')].map(row => ({ locationId: row.querySelector('select').value, path: row.querySelector('input').value })), roleIds: selected });
+      directories: [...$('directory-rows').querySelectorAll('.directory-row')].map(row => ({
+        locationId: row.querySelector('select').value, path: row.querySelector('.dir-path').value,
+        worktreeRoot:row.querySelector('.dir-git-root').value,worktreeSetup:row.querySelector('.dir-git-setup').value,
+      })), roleIds: selected });
     state = await api.snapshot();
     projectId = result.id; if (chat()?.projectId !== result.id) chatId = chats()[0]?.id; renderSidebar(); activateChat();
   });
@@ -1971,7 +2005,7 @@ function openWorkflow(existing,{groupTarget,definition}={}){
           criteria:$('wf-criteria').value,limit:$('wf-limit').valueAsNumber,teams,moderatorRoleId,roleSessionMode:$('wf-reuse').value});
         return saved?undefined:false;
       }
-      const result=await invokeWorkflow('create',{projectId:activeProject.id,goal:$('wf-goal').value,criteria:$('wf-criteria').value,limit:Number($('wf-limit').value),teams,moderatorRoleId,roleSessionMode:$('wf-reuse').value,startAt:readSchedule()});
+      const result=await invokeWorkflow('create',{projectId:activeProject.id,goal:$('wf-goal').value,criteria:$('wf-criteria').value,limit:Number($('wf-limit').value),teams,moderatorRoleId,roleSessionMode:$('wf-reuse').value,...readSchedule()});
       await openConversationResult(result);filter='workflow';renderSidebar();
     }catch(error){
       feedback.textContent = error.message;
@@ -1980,7 +2014,7 @@ function openWorkflow(existing,{groupTarget,definition}={}){
       return false;
     }finally{submit.disabled=false;}
   },existing||groupTarget?'保存工作流':'创建并排队');
-  if(!existing&&!groupTarget) readSchedule=workflowScheduleOptions($('dialog-body'));
+  if(!existing&&!groupTarget) readSchedule=workflowCreationOptions($('dialog-body'),activeProject);
   function render(stage){
     const group=$('wf-'+stage),team=teams[stage];
     group.replaceChildren();
@@ -2043,7 +2077,7 @@ function openGraphWorkflow(activeProject,{goal='',draft}={}) {
   </div>`,async()=>{
     if (busy) return false;
     return perform(async()=>{
-      const result=await invokeWorkflow('create',{...value(),type:'graph',projectId:activeProject.id,goal:$('graph-goal').value,startAt:readSchedule()});
+      const result=await invokeWorkflow('create',{...value(),type:'graph',projectId:activeProject.id,goal:$('graph-goal').value,...readSchedule()});
       await openConversationResult(result);
       filter='workflow';renderSidebar();
     });
@@ -2051,7 +2085,7 @@ function openGraphWorkflow(activeProject,{goal='',draft}={}) {
   const modal=$('dialog');
   modal.classList.add('graph-workflow-dialog');
   const root=$('graph-workflow-editor'), feedback=$('graph-feedback');
-  const readSchedule=workflowScheduleOptions(root);
+  const readSchedule=workflowCreationOptions(root,activeProject);
   const templates=[...(state.workflowTemplates || [])];
   const picker=$('graph-template-select'), load=$('graph-template-load');
   const starter=$('graph-starter'), title=$('graph-title');
@@ -2146,7 +2180,7 @@ function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,group
         if(!await saveGroupWorkflow(groupTarget,definition?.id,value))return false;
       } else if (editing) await invokeWorkflow('generated-update',existing.id,value);
       else {
-        const result=await invokeWorkflow('create',{...value,startAt:readSchedule()});
+        const result=await invokeWorkflow('create',{...value,...readSchedule()});
         await openConversationResult(result);filter='workflow';renderSidebar();
       }
     } catch(error) {
@@ -2159,7 +2193,7 @@ function openGeneratedWorkflow(activeProject,{goal='',existing,rerun=false,group
   },editing?'保存设置':rerun?'创建并排队':structured?'生成画板':'生成预览');
   root=$('wf-plan-form');feedback=$('wf-plan-error');target=$('dialog');submit=$('dialog-submit');goalInput=$('wf-plan-goal');plannerField=$('wf-plan-planner-field');
   if (!structured && !editing) $('wf-plan-preview').insertAdjacentHTML('afterbegin',workflowReuseField('wf-plan-reuse',flow,Boolean(groupTarget)));
-  if(!editing&&!groupTarget)readSchedule=workflowScheduleOptions($('wf-plan-preview'));
+  if(!editing&&!groupTarget)readSchedule=workflowCreationOptions($('wf-plan-preview'),activeProject);
   function showPreview(plan,moderatorId) {
     feedback.hidden=true;goalInput.readOnly=true;
     if (plannerField) plannerField.hidden=true;
@@ -2331,9 +2365,10 @@ function renderWorkflowStatus(c){
 
 function openBranch(source) {
   dialog(`<h2>新建会话分支</h2><label>分支名称<input id="branch-name" maxlength="100" required value="${esc(source.name.slice(0,94)+' · 分支')}"></label><p class="hint">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。</p>`,async()=>{
-    const result=await api['chat-branch'](source.id,$('branch-name').value);
+    const result=await api['chat-branch'](source.id,$('branch-name').value,choices());
     await openConversationResult(result);
   },'创建分支');
+  const choices=window.deskGit.picker($('branch-name').parentElement,project(),source,state.interfaceMode?.v2Available);
 }
 function renderCacheBadge(meta, message) {
   let badge = meta.querySelector('.message-cache-usage');
@@ -2441,6 +2476,8 @@ function openChat(c, preferredRole, onCreated) {
     if (c) await api['chat-save'](value);
     else {
       if ($('c-no-memory')?.checked) value.withoutMemory=true;
+      const gitChoices=choices();
+      if (gitChoices.length) value.gitChoices=gitChoices;
       await createChatFromDialog(value);
       if (onCreated) {
         filter='all';
@@ -2450,6 +2487,9 @@ function openChat(c, preferredRole, onCreated) {
     renderSidebar(); activateChat();
     if (!c) return false;
   }, c ? '保存' : '创建对话');
+  const choices=c?null:window.deskGit.picker($('c-name').parentElement,project(),null,state.interfaceMode?.v2Available);
+  if (c?.gitWorktrees?.length) $('c-name').parentElement.insertAdjacentHTML('afterend',
+    '<p class="hint">已绑定工作树。删除对话会保留工作树和分支，可在 Git 面板管理。</p>');
   if (api.memory && !api.isMobileWeb) {
     const field = $('c-name').parentElement;
     if (!c) field.insertAdjacentHTML('afterend','<label class="check"><input type="checkbox" id="c-no-memory">无记忆会话（不读取、不整理）</label>');
@@ -3426,7 +3466,65 @@ function renderUpdateCenter() {
     }
   }).catch(() => {});
 }
-function renderToolDirectory() { const select = $('tool-directory'); const previous = select.value; select.innerHTML = options((project()?.directories || []).map((d,i) => [i, (locationOf(d.locationId)?.name || d.locationId) + ' · ' + d.path]), previous || 0); }
+function toolDirectories(view = false) {
+  return (project()?.directories || []).map((directory,index) => {
+    if (view && toolTree?.directory === index) return {...directory,path:toolTree.path};
+    const binding = chat()?.gitWorktrees?.find(item => item.locationId === directory.locationId && item.projectPath === directory.path);
+    return binding ? {...directory,path:binding.path} : directory;
+  });
+}
+function renderToolDirectory() {
+  const select = $('tool-directory'), previous = select.value;
+  select.innerHTML = options(toolDirectories(true).map((d,i) => [i, (locationOf(d.locationId)?.name || d.locationId) + ' · ' + d.path]), previous || 0);
+}
+function loadGit(initial) {
+  const directory = Number($('tool-directory').value);
+  const source = chat(), currentProject = project(), config = currentProject.directories[directory];
+  const target = {projectId,chatId:source?.id,directory};
+  return window.deskGit.render($('git-tools'),api,target,source,config,{
+    enabled:state.interfaceMode?.v2Available,project:currentProject,roles:state.roles,initial,
+    openChat:(id,projectId)=>action(()=>openConversationResult({id,projectId})),
+    openTree:async (tree,next) => {
+      const command = config.worktreeSetup;
+      if (next === 'setup' && (!command || !confirm('确认在新终端运行初始化命令？\n' + tree.path + '\n\n' + command))) return;
+      if (next !== 'files') {
+        const id = await api['terminal-open'](target.projectId,directory,target.chatId,tree.root);
+        if (next === 'setup') {
+          const session = (await api.terminals()).find(item=>item.id===id);
+          if (session?.state !== 'ready') throw new Error('新终端未就绪，初始化命令未发送。');
+          await api['terminal-input'](id,command + '\r');
+        }
+        terminalId=id;
+      }
+      if (projectId === target.projectId && chat()?.id === target.chatId)
+        await openTools(next==='files'?'files':'terminal',directory,{tree:{...tree,directory}});
+    },
+    insertReview:text=>{
+      if (source?.id !== chatId) return;
+      const input=$('input');
+      if (input.value.trim() && !confirm('将审查请求追加到现有草稿？发送前请检查所有点名角色。')) return;
+      const value=input.value.trim()?input.value+'\n\n'+text:text;
+      if (value.length>150000) return toast('草稿过长，请先整理现有内容。');
+      input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));
+      if (api.isMobileWeb || toolPanelWide) $('tools-close').click();
+      input.focus();
+    },
+  });
+}
+let toolWorkspaceKey;
+function syncToolWorkspace() {
+  window.deskGit.updateChat(page === 'projects' ? project() : null,chat(),state,
+    initial => action(() => openTools('git',initial.directory,{initial})));
+  const key = JSON.stringify([projectId,chatId,toolDirectories()]);
+  if (key === toolWorkspaceKey) return;
+  toolWorkspaceKey = key;
+  toolTree = undefined;
+  renderToolDirectory();
+  if ($('tools-panel').hidden) return;
+  if (toolMode === 'files') action(loadFiles);
+  if (toolMode === 'git') action(loadGit);
+  if (toolMode === 'terminal') refreshTerminalTabs();
+}
 let groupWorkflowEditor;
 const groupWorkflowSelection = new Map();
 
@@ -4107,9 +4205,9 @@ function renderGoalRun(c, run, active) {
   for (const button of panel.querySelectorAll('[data-goal-artifact]')) button.onclick=()=>action(async()=>{
     const {messageId,locationId,artifactPath}=evidence(button.dataset.goalArtifact);
     if (locationId==='local') return openPathReference(artifactPath,c.projectId,{chatId:c.id,messageId});
-    const index=project().directories.findIndex(d=>d.locationId===locationId&&artifactPath.startsWith(d.path.replace(/\/+$/,'')+'/'));
+    const index=toolDirectories().findIndex(d=>d.locationId===locationId&&artifactPath.startsWith(d.path.replace(/\/+$/,'')+'/'));
     if (index<0) throw new Error('产物所在的远端目录已不在当前项目中。');
-    const relative=artifactPath.slice(project().directories[index].path.replace(/\/+$/,'').length+1).split('/');
+    const relative=artifactPath.slice(toolDirectories()[index].path.replace(/\/+$/,'').length+1).split('/');
     await openTools('files',index);
     await loadFiles('list',relative.slice(0,-1));
   });
@@ -4306,7 +4404,7 @@ function loadToolsPanelState() {
   try {
     saved = api.isMobileWeb ? mobileTools.get(projectId) : JSON.parse(localStorage.getItem(toolPanelStorageKey(projectId)));
   } catch {}
-  toolMode = ['terminal', 'files', 'activity', 'workflow'].includes(saved?.mode) ? saved.mode : 'terminal';
+  toolMode = ['terminal', 'files', 'activity', 'workflow', 'git'].includes(saved?.mode) ? saved.mode : 'terminal';
   toolPanelExpanded = saved?.expanded === true;
   toolPanelWide = saved?.wide === true;
   $('tool-directory').selectedIndex = 0;
@@ -4326,6 +4424,7 @@ function setToolsWide(wide) {
   $('tools-wide').textContent = wide ? '还原' : '展开';
 }
 function hideToolsPanel() {
+  window.deskGit.close();
   $('tools-panel').hidden = true;
   $('tools-rail').hidden = page !== 'projects';
   setToolsWide(false);
@@ -4335,8 +4434,10 @@ function restoreToolsPanel() {
     if ($('tools-panel').hidden) action(() => openTools(toolMode, undefined, { restoring: true }));
   } else hideToolsPanel();
 }
-async function openTools(mode, directoryIndex, { restoring = false } = {}) {
+async function openTools(mode, directoryIndex, { restoring = false, tree, initial } = {}) {
   if (!project()) return;
+  window.deskGit.close();
+  toolTree = tree;
   exitMobileReading?.();
   const wasHidden = $('tools-panel').hidden;
   toolMode = mode;
@@ -4347,16 +4448,19 @@ async function openTools(mode, directoryIndex, { restoring = false } = {}) {
   if (wasHidden && !api.isMobileWeb) setToolsWide(toolPanelWide);
   $('terminal-tools').hidden = mode !== 'terminal';
   $('file-tools').hidden = mode !== 'files';
+  $('git-tools').hidden = mode !== 'git';
   $('activity-tools').hidden = mode !== 'activity';
   $('workflow-tools').hidden = mode !== 'workflow';
   $('tool-directory').hidden = mode === 'activity' || mode === 'workflow';
-  $('tools-title').textContent = ({terminal:'项目终端',files:'项目文件',activity:'对话任务输出',workflow:'群聊工作流'})[mode];
+  $('tools-title').textContent = ({terminal:'项目终端',files:'项目文件',activity:'对话任务输出',workflow:'群聊工作流',git:'Git'})[mode];
   if (mode === 'workflow') {
     if (directoryIndex && chat()) groupWorkflowSelection.set(chat().id,directoryIndex);
     renderGroupWorkflows();
     return;
   }
   renderToolDirectory();
+  if (directoryIndex !== undefined) $('tool-directory').value = String(directoryIndex);
+  if (mode === 'git') return loadGit(initial);
   if (mode === 'files') {
     if (directoryIndex !== undefined) $('tool-directory').value = String(directoryIndex);
     await loadFiles();
@@ -4475,7 +4579,8 @@ function renderAgentTerminal(){
 }
 async function refreshTerminals() { terminals = await api.terminals(); refreshTerminalTabs(); }
 function refreshTerminalTabs() {
-  const list = terminals.filter(t => t.projectId === projectId);
+  const list = terminals.filter(t => t.projectId === projectId && (!t.workspacePath ||
+    toolDirectories(true).some(d => d.locationId === t.locationId && d.path === t.workspacePath)));
   if (!list.some(t => t.id === terminalId)) terminalId = list[0]?.id;
   $('terminal-list').innerHTML = options(list.map(t => [t.id, (t.kind === 'local' ? '本机' : 'Linux') + ' ' + t.number + (t.state === 'ended' ? ' · 已结束' : '')]), terminalId);
   for (const info of list) ensureTerminal(info);
@@ -4496,7 +4601,9 @@ async function loadFiles(operation = 'list', parts) {
   const request = ++fileRequest;
   const targetProject = projectId;
   const directoryIndex = Number($('tool-directory').value);
-  const directory = project()?.directories[directoryIndex];
+  const targetChat = chat()?.id;
+  const directory = toolDirectories(true)[directoryIndex];
+  const treeRoot = toolTree?.root;
   if (!fileView || fileView.projectId !== targetProject || fileView.directoryIndex !== directoryIndex ||
       fileView.directory.path !== directory?.path || fileView.directory.locationId !== directory?.locationId) {
     fileView = undefined;
@@ -4508,12 +4615,12 @@ async function loadFiles(operation = 'list', parts) {
   }
   if (!directory) return;
   const targetParts = parts ?? fileView?.parts ?? [];
-  const result = await api.files(targetProject, directoryIndex, targetParts, operation);
-  if (request !== fileRequest || projectId !== targetProject) return;
+  const result = await api.files(targetProject, directoryIndex, targetParts, operation, targetChat,treeRoot);
+  if (request !== fileRequest || projectId !== targetProject || targetChat !== chat()?.id) return;
 
   const listing = operation === 'list';
   const local = directory.locationId === 'local';
-  const explore = relativeParts => action(() => api['file-explorer'](targetProject, directoryIndex, relativeParts));
+  const explore = relativeParts => action(() => api['file-explorer'](targetProject, directoryIndex, relativeParts, targetChat,treeRoot));
   fileView = {projectId:targetProject, directoryIndex, directory, parts:targetParts, operation};
   $('file-path').textContent = result.path;
   $('file-list').hidden = !listing;
@@ -4523,7 +4630,7 @@ async function loadFiles(operation = 'list', parts) {
   $('file-explorer').onclick = () => explore(targetParts);
   $('file-open').textContent = local ? '系统打开' : '复制远端路径';
   $('file-open').onclick = () => action(async () => {
-    if (local) await openPathReference(result.path, targetProject);
+    if (local) await openPathReference(result.path, targetProject, {chatId:targetChat});
     else { await api.copy(result.path); toast('已复制远端路径'); }
   });
   if (!listing) {
@@ -4545,6 +4652,23 @@ async function loadFiles(operation = 'list', parts) {
   for (const button of list.querySelectorAll('[data-reveal-file]')) {
     const entry = entries[Number(button.dataset.revealFile)];
     button.onclick = () => explore([...targetParts, entry.name]);
+  }
+  if (!treeRoot && state.interfaceMode?.v2Available) {
+    void api.git({projectId:targetProject,chatId:targetChat,directory:directoryIndex,action:'status',passive:true}).then(status => {
+      if (status.statusError || request !== fileRequest || projectId !== targetProject || targetChat !== chat()?.id) return;
+      const changed = new Map(status.files.map(file => [file.path,file]));
+      for (const row of list.querySelectorAll('[data-file]')) {
+        const entry = entries[Number(row.dataset.file)];
+        const file = changed.get([status.relative,...targetParts,entry.name].filter(Boolean).join('/'));
+        if (!file) continue;
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'quiet git-file-state';
+        button.textContent = file.conflict ? '冲突' : file.untracked ? '新增' : '差异';
+        button.title = '查看差异 ' + entry.name;
+        button.onclick = () => action(() => openTools('git',directoryIndex,{initial:{directory:directoryIndex,file}}));
+        row.after(button);
+      }
+    }).catch(()=>{});
   }
   if (result.truncated) toast('目录文件较多，仅显示前 600 项');
 }
@@ -4675,6 +4799,7 @@ $('attach').onclick = () => action(chooseFiles); $('paste-image').onclick = () =
 $('messages').onscroll = markReadAtBottom; window.addEventListener('focus', markReadAtBottom);
 $('toggle-tools').onclick = () => action(() => openTools(toolMode));
 $('tool-terminal').onclick = () => action(() => openTools('terminal')); $('tool-files').onclick = () => action(() => openTools('files'));
+$('tool-git').onclick = () => action(() => openTools('git'));
 $('tools-panel').append($('workflow-tools'));
 if (api.isMobileWeb) installMobileReading($('chat-view'), $('messages'));
 else installToolsPanelResize();
@@ -4805,8 +4930,8 @@ $('tools-wide').onclick = () => {
     requestAnimationFrame(()=>groupWorkflowEditor?.read.fit());
   } else fitTerminal();
 };
-$('tool-directory').onchange = () => { if (toolMode === 'files') action(loadFiles); };
-$('terminal-new').onclick = () => action(async () => { terminalId = await api['terminal-open'](projectId,Number($('tool-directory').value)); await refreshTerminals(); });
+$('tool-directory').onchange = () => { toolTree=undefined;renderToolDirectory();if (toolMode === 'files') action(loadFiles); if (toolMode === 'git') action(loadGit); if (toolMode==='terminal') refreshTerminalTabs(); };
+$('terminal-new').onclick = () => action(async () => { terminalId = await api['terminal-open'](projectId,Number($('tool-directory').value),chat()?.id,toolTree?.root); await refreshTerminals(); });
 $('terminal-list').onchange = e => { terminalId = e.target.value; refreshTerminalTabs(); terminalViews.get(terminalId)?.term.focus(); };
 $('terminal-copy').onclick = () => action(() => api.copy(terminalViews.get(terminalId)?.term.getSelection() || ''));
 $('terminal-end').onclick = () => action(() => api['terminal-close'](terminalId));
@@ -4870,6 +4995,7 @@ api.on('state', value => {
       renderAttachments();
     }
     workflowRecordView?.syncRun();
+    syncToolWorkspace();
   }
   renderWorkbenchFooter();
   renderProjectNotifications();

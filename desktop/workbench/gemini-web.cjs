@@ -105,7 +105,8 @@ class GeminiWeb {
 
   async run(chat, role, signal, context, summary) {
     if (signal.aborted) return {status:'cancelled'};
-    const prompt = promptFor(chat, role, this.store.get('projects', chat.projectId), context, summary);
+    const project = require('./project-directories.cjs').projectForChat(this.store.get('projects', chat.projectId),chat);
+    const prompt = promptFor(chat, role, project, context, summary);
     const message = this.store.message(chat.id, {
       kind:'assistant', roleId:role.id, roleName:role.name, locationId:'local',
       geminiWeb:true, text:'', status:'running'

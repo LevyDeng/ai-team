@@ -90,7 +90,8 @@ export function ProjectSettings({ project, roles, folders, locations, settings, 
     await action.run(async () => {
       const saved = await projectApi!['project-save']({
         id: project?.id, name: name.trim(), allowGuestMentions, overviewPrivate, roleIds: members,
-        directories: directories.map(({ locationId, path }) => ({ locationId, path: path.trim() })),
+        directories: directories.map(({ locationId, path, worktreeRoot, worktreeSetup }) =>
+          ({ locationId, path: path.trim(), worktreeRoot, worktreeSetup })),
         roleDuties: Object.fromEntries(members.filter(id => Object.hasOwn(duties, id)).map(id => [id, duties[id]])),
         aiInvites: { ...(inviteAllowed && { allowed: inviteAllowed === 'true' }), ...(inviteLimit && { limit: Number(inviteLimit) }) },
       })
@@ -135,6 +136,16 @@ export function ProjectSettings({ project, roles, folders, locations, settings, 
               action.setNotice('项目顺序已更新。')
             }, '无法调整项目顺序。')}>{offset === -1 ? '上移项目' : '下移项目'}</Button>)}
         </div>
+        {desk?.git && <details className="git-chooser"><summary>工作树设置<small>可选</small></summary>
+          {directories.map(row => <div className="git-fields" key={row.key}>
+            <bdi>{row.path || '请先填写项目工作目录'}</bdi>
+            <label>工作树根目录<input value={row.worktreeRoot || ''} maxLength={2000} placeholder="留空使用仓库同级的「仓库名-worktrees」"
+              onChange={event => updateDirectory(row.key, { worktreeRoot:event.target.value })} /></label>
+            <label>初始化命令<input value={row.worktreeSetup || ''} maxLength={1000} placeholder="例如 npm ci"
+              onChange={event => updateDirectory(row.key, { worktreeSetup:event.target.value })} /></label>
+            <p>需在 Git 面板确认后才会在工作树终端执行。请勿在命令中保存密钥。</p>
+          </div>)}
+        </details>}
         {project && <section className="project-settings-archive"><h3>危险操作</h3>
           <p>项目和聊天将移出列表并存入本机归档。工作目录和磁盘文件会保留。{desk?.isMobileWeb && '需要在电脑上确认。'}</p>
           <Button type="button" size="sm" variant="destructive" onClick={() => void action.run(async () => {

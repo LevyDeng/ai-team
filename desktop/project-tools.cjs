@@ -113,6 +113,7 @@ class ProjectTerminals {
     const id = crypto.randomUUID();
     const number = 1 + Math.max(0, ...existing.map((item) => item.info.number));
     const info = { id, projectId: project.id, kind: entry.kind, cwd, number, state: 'opening' };
+    if (entry.workspacePath) Object.assign(info,{workspacePath:entry.workspacePath,locationId:entry.locationId,chatId:entry.chatId});
     const item = { info, sequence: 0, output: '', pending: '', timer: null, transport: null };
     this.entries.set(id, item);
     const publish = () => this.emit({ type: 'state', info: { ...info } });

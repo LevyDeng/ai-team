@@ -7,8 +7,12 @@ import { useSessions, type TerminalChannel } from './terminal'
 import type { MessageCache, TerminalInfo } from '@/api/desk'
 import { CacheUsageDetails } from '@/components/chat/cache-usage'
 import stripAnsi from 'strip-ansi'
+import { GitBranch } from 'lucide-react'
+import { fileScope, useGitStatus, workingPath, type GitFile, type GitOpen, type GitRequest } from '@/api/git'
+import { changeCode, changeText, type OpenTree } from './git-model'
 
 const TerminalView = lazy(() => import('./terminal-view'))
+const GitPanel = lazy(() => import('./git-panel').then(module => ({default:module.GitPanel})))
 
 function SessionView({ session, channel }: { session: TerminalInfo; channel: TerminalChannel }) {
   return <Suspense fallback={<p role="status">正在加载终端…</p>}>
@@ -20,6 +24,7 @@ const modes = [
   { id: 'terminal', label: '项目终端', Icon: TerminalSquare },
   { id: 'activity', label: '任务输出', Icon: Activity },
   { id: 'files', label: '项目文件', Icon: Folder },
+  { id: 'git', label: 'Git', Icon: GitBranch },
   { id: 'workflow', label: '工作流', Icon: Workflow },
 ] as const
 type Mode = typeof modes[number]['id']
@@ -74,17 +79,22 @@ function runOptionLabel(chat: Chat, run: RunMessage) {
   return [new Date(run.at).toLocaleTimeString('zh-CN'), stage, status].filter(Boolean).join(' · ')
 }
 
-function ProjectTerminals({ project, directory, initialTerminalId }: { project: Project; directory: number; initialTerminalId?: string }) {
+function ProjectTerminals({ project, directory, initialTerminalId, chat, treeRoot, treePath }: {
+  project: Project; directory: number; initialTerminalId?: string; chat?: Chat; treeRoot?: string; treePath?: string
+}) {
   const { sessions, error } = useSessions('terminal')
   const [selected, setSelected] = useState(initialTerminalId || '')
   const [problem, setProblem] = useState('')
   const [pending, setPending] = useState(false)
-  const list = sessions.filter((item) => item.projectId === project.id)
+  const path = workingPath(project,chat,directory)
+  const list = sessions.filter(item => item.projectId === project.id && (
+    (item.locationId === project.directories[directory]?.locationId && item.workspacePath === (treePath || path)) ||
+    (!treeRoot && !chat?.gitWorktrees?.length && (!item.workspacePath || item.id === initialTerminalId))))
   const current = list.find((item) => item.id === selected) || list[0]
   async function open() {
     if (!desk || pending) return
     setPending(true); setProblem('')
-    try { setSelected(await desk['terminal-open'](project.id, directory)) }
+    try { setSelected(await desk['terminal-open'](project.id, directory, chat?.id, treeRoot)) }
     catch (reason) { setProblem(actionError(reason, '无法打开项目终端。')) }
     finally { setPending(false) }
   }
@@ -267,27 +277,41 @@ function ActivityPane({ chat, roles, initialRoleId, initialMessageId, runningRol
   </>
 }
 
-function FilesPane({ project, directory }: { project: Project; directory: number }) {
+function FilesPane({ project, directory, chat, treeRoot, showDiff }: {
+  project: Project; directory: number; chat?: Chat; treeRoot?: string; showDiff: (file:GitFile)=>void
+}) {
   const [parts, setParts] = useState<string[]>([])
   const [operation, setOperation] = useState<'list' | 'read'>('list')
   const [result, setResult] = useState<FileResult>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
+  const [filter,setFilter] = useState('')
   const local = !desk?.isMobileWeb && project.directories?.[directory]?.locationId === 'local'
+  const {data:gitState} = useGitStatus({projectId:project.id,chatId:chat?.id,directory},workingPath(project,chat,directory),!treeRoot,String(refresh))
+  const tracked = new Map(gitState?.files.map(file => [file.path,file]))
+  const fileAt = (names:string[]) => tracked.get([gitState?.relative,...names].filter(Boolean).join('/'))
+  const current = fileAt(parts)
+  function diffButton(file?:GitFile) {
+    if (!file) return null
+    const label = changeText(file,fileScope(file) === 'staged') + ' · 查看差异'
+    return <button type="button" className="git-file-diff" title={label} aria-label={label + ' ' + file.path}
+      data-code={changeCode(file)} onClick={() => showDiff(file)}>{operation === 'read' ? label : changeCode(file)}</button>
+  }
 
   useEffect(() => {
     if (!desk || !project.directories?.length) return
     let active = true
-    void desk.files(project.id, directory, parts, operation).then((value) => {
+    void desk.files(project.id, directory, parts, operation, chat?.id, treeRoot).then((value) => {
       if (active) setResult(value)
     }).catch((reason) => {
       if (active) setError(actionError(reason, '无法读取此目录或文件。'))
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [project.id, project.directories?.length, directory, parts, operation, refresh])
+  }, [project.id, project.directories?.length, directory, parts, operation, refresh,chat?.id,treeRoot])
 
   function load(next: string[], mode: 'list' | 'read' = 'list') {
+    if (next.join('/') !== parts.join('/')) setFilter('')
     setLoading(true); setResult(undefined); setError(''); setParts(next); setOperation(mode); setRefresh((value) => value + 1)
   }
   if (!project.directories?.length) return <p className="tool-empty">请先为项目配置目录。</p>
@@ -297,33 +321,37 @@ function FilesPane({ project, directory }: { project: Project; directory: number
       <Button variant="ghost" size="sm" disabled={!parts.length} onClick={() => load(parts.slice(0, -1))}><FolderUp data-icon="inline-start" aria-hidden="true" />上一级</Button>
       <Button variant="ghost" size="sm" onClick={() => load(parts, operation)}><RefreshCw data-icon="inline-start" aria-hidden="true" />刷新</Button>
       {result && local && operation === 'read' && <Button variant="ghost" size="sm" onClick={async () => {
-        try { await desk!.open(result.path, project.id) }
+        try { await desk!.open(result.path, project.id,{chatId:chat?.id}) }
         catch (reason) { setError(actionError(reason, '无法使用系统默认方式打开文件。')) }
       }}><ExternalLink data-icon="inline-start" aria-hidden="true" />系统打开</Button>}
       {result && <Button variant="ghost" size="sm" onClick={async () => {
         try {
-          if (local) await desk!['file-explorer'](project.id, directory, parts)
+          if (local) await desk!['file-explorer'](project.id, directory, parts, chat?.id, treeRoot)
           else await desk!.copy(result.path)
         } catch (reason) { setError(actionError(reason, '无法处理文件路径。')) }
       }}>{local ? <FolderOpen data-icon="inline-start" aria-hidden="true" /> : <Copy data-icon="inline-start" aria-hidden="true" />}
         {local ? '在系统中显示' : '复制路径'}</Button>}
     </div>
     {result && <div className="tool-path" title={result.path}>{result.path}</div>}
+    {operation === 'read' && diffButton(current)}
+    {operation === 'list' && <input type="search" aria-label="筛选当前目录" placeholder="筛选当前目录" value={filter} onChange={e => setFilter(e.target.value)} />}
     {loading && <p role="status">正在读取…</p>}
     {error && <p role="alert">{error}</p>}
     {result?.truncated && <p className="tool-empty">仅显示部分内容。</p>}
     {operation === 'read' && result && <pre className="tool-output">{result.binary ? '此文件为二进制格式。' : result.text}</pre>}
     {operation === 'list' && result?.entries && <ul className="project-files">
-      {[...result.entries].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((entry) =>
+      {result.entries.filter(entry => entry.name.toLowerCase().includes(filter.trim().toLowerCase()))
+        .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((entry) =>
         <li key={entry.name} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <button type="button" style={{ flex: 1, minWidth: 0 }} onClick={() => load([...parts, entry.name], entry.directory ? 'list' : 'read')}>
             {entry.directory ? <Folder size={14} /> : <File size={14} />}<span>{entry.name}</span><ChevronRight size={12} />
           </button>
+          {diffButton(fileAt([...parts,entry.name]))}
           {local && <button type="button" style={{ width: 'auto', flex: 'none', padding: '5px' }}
             title="在系统中显示" aria-label={'在系统中显示 ' + entry.name}
             onClick={(event) => {
               event.stopPropagation()
-              void desk!['file-explorer'](project.id, directory, [...parts, entry.name])
+              void desk!['file-explorer'](project.id, directory, [...parts, entry.name], chat?.id, treeRoot)
                 .catch((reason) => setError(actionError(reason, '无法在系统中显示此项目。')))
             }}><FolderOpen size={14} aria-hidden="true" /></button>}
         </li>)}
@@ -331,7 +359,9 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   </>
 }
 
-export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, toolsSlot, workflow, workflowRequest, activityRequest }: {
+export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, loginTerminalId, toolsSlot, workflow, workflowRequest, activityRequest,
+  gitRequest, openChat, insertReview }: {
+  gitRequest?: GitRequest; openChat: (id:string,projectId:string)=>void; insertReview?: (text:string)=>void
   project?: Project; chat?: Chat; roles: Role[]; locations?: { id: string; name: string }[]; runningRoleId?: string
   loginTerminalId?: string; workflow?: ReactNode; workflowRequest?: number
   toolsSlot: HTMLDivElement | null
@@ -344,7 +374,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   const [wide, setWide] = useState(() => !loginTerminalId && initial.wide === true)
   const [width, setWidth] = useState(() => clampWidth(initial.width))
   const lastAvailable = last === 'workflow' && !workflow ? 'terminal' : last
-  const available = modes.filter(({ id }) => id !== 'workflow' || workflow)
+  const available = modes.filter(({ id }) => (id !== 'workflow' || workflow) && (id !== 'git' || desk?.git))
   const choosing = !!toolsSlot && panel === 'choose'
   const mode = panel === 'tool' ? lastAvailable : undefined
   const isWide = !!mode && wide
@@ -375,6 +405,8 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   }, [workflowRequest])
 
   function setMode(next?: Mode) {
+    setTree(undefined)
+    setGitFocus(undefined)
     setPanel(next ? 'tool' : 'closed')
     if (next) setLast(next)
     saveStoredTools(project?.id, { mode: next || last, expanded: !!next })
@@ -393,8 +425,46 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   }, [activityRequest?.sequence])
 
   const [directory, setDirectory] = useState(0)
+  const [gitFocus,setGitFocus] = useState<(GitOpen & {path?:string;chatId?:string})>()
+  const [tree,setTree] = useState<{root:string;treePath:string;terminalId?:string;chatId?:string;path?:string}>()
+  const handledGit = useRef<number | undefined>(undefined)
+  function showGit(request: GitOpen) {
+    setMode('git')
+    setDirectory(request.directory)
+    setGitFocus({...request,chatId:chat?.id,path:project && workingPath(project,chat,request.directory)})
+  }
+  useEffect(() => {
+    if (gitRequest && handledGit.current !== gitRequest.sequence) {
+      handledGit.current = gitRequest.sequence
+      showGit(gitRequest)
+    }
+  }, [gitRequest?.sequence])
   const drag = useRef<{ x: number; width: number; latest: number; moved: boolean } | null>(null)
   const selection = Math.min(directory, Math.max(0, (project?.directories?.length || 0) - 1))
+  const selectedPath = project && workingPath(project,chat,selection)
+  const focus = gitFocus && gitFocus.path === selectedPath && gitFocus.chatId === chat?.id ? gitFocus : undefined
+  const activeTree = tree && tree.chatId === chat?.id && tree.path === selectedPath ? tree : undefined
+  useEffect(() => {
+    setTree(previous => previous?.chatId === chat?.id && previous?.path === selectedPath ? previous : undefined)
+    setGitFocus(previous => previous?.chatId === chat?.id && previous?.path === selectedPath ? previous : undefined)
+  }, [chat?.id,selectedPath])
+  const scopeKey = JSON.stringify([project?.id,chat?.id,selection,selectedPath,activeTree?.root])
+  const openTree: OpenTree = async (item,next) => {
+    if (!project || !desk) return
+    let terminalId: string | undefined
+    const command = project.directories[selection].worktreeSetup
+    if (next === 'setup' && (!command || !confirm('将在新终端中执行以下初始化命令，请先确认目录和内容。\n' + item.path + '\n\n' + command))) return
+    if (next !== 'files') {
+      terminalId = await desk['terminal-open'](project.id,selection,chat?.id,item.root)
+      if (next === 'setup' && command) {
+        const session = (await desk.terminals()).find(t => t.id === terminalId)
+        if (session?.state !== 'ready') throw new Error('新终端未就绪，初始化命令未发送。')
+        await desk['terminal-input'](terminalId,command + '\r')
+      }
+    }
+    setMode(next === 'files' ? 'files' : 'terminal')
+    setTree({root:item.root,treePath:item.path,terminalId,chatId:chat?.id,path:selectedPath})
+  }
   const resize = (target: number, persist = false) => {
     const next = clampWidth(target)
     setWidth(next)
@@ -458,16 +528,26 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           aria-label={isWide ? '还原' : '展开'} title={isWide ? '还原' : '展开'}
           onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>}
       </header>
-      {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
-        disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
+      {(mode === 'files' || mode === 'terminal' || mode === 'git') && <select aria-label="工具项目目录" value={selection}
+        disabled={!project.directories?.length} onChange={(event) => { setTree(undefined);setGitFocus(undefined);setDirectory(Number(event.target.value)) }}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
         {project.directories?.map((item, index) => {
           const locationName = locations?.find((location) => location.id === item.locationId)?.name
-          return <option key={index} value={index}>{locationName ? `${locationName} · ${item.path}` : item.path}</option>
+          const path = activeTree && index === selection ? activeTree.treePath : workingPath(project,chat,index)
+          return <option key={index} value={index}>{locationName ? `${locationName} · ${path}` : path}</option>
         })}
       </select>}
-      {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
-      {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
+      {activeTree && <div className="git-row"><small>仅查看工作树，对话目录未改变</small>
+        <Button size="sm" variant="ghost" onClick={() => showGit({directory:selection,page:'trees'})}>返回工作树</Button></div>}
+      {mode === 'terminal' && <ProjectTerminals key={scopeKey} project={project} directory={selection} chat={chat} treeRoot={activeTree?.root} treePath={activeTree?.treePath}
+        initialTerminalId={activeTree?.terminalId || loginTerminalId} />}
+      {mode === 'files' && <FilesPane key={scopeKey} project={project} directory={selection} chat={chat} treeRoot={activeTree?.root}
+        showDiff={file => showGit({directory:selection,file})} />}
+      {mode === 'git' && <Suspense fallback={<p role="status">正在加载 Git 面板…</p>}>
+        <GitPanel key={scopeKey + JSON.stringify(focus)} project={project} chat={chat} roles={roles} directory={selection} initial={focus}
+          openTree={openTree} openChat={(id,projectId) => { if (toolsSlot) setMode();openChat(id,projectId) }}
+          insertReview={insertReview && (text => { if (toolsSlot || wide) setMode();insertReview(text) })} />
+      </Suspense>}
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles}
         runningRoleId={runningRoleId} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}

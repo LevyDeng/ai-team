@@ -429,7 +429,11 @@ export function Avatar({ role, fallback }: { role?: Role; fallback?: string }) {
     ? <img src={role.avatarUrl} alt="" /> : (role?.name || fallback || 'AI').slice(0, 2)}</span>
 }
 
+import { GitCards, type OpenChange } from '@/components/tools/git-chat'
+
 interface MessageActions {
+  onGitChange?: OpenChange
+  allowGitReview?: boolean
   onWorkflowProposal?: (message: Message) => void
   onWorkflowRun?: (id: string) => void
   onTaskOutput?: (message: Message) => void
@@ -519,7 +523,7 @@ function SpecialMessage({ chatId, projectId, message, role, highlight, onTaskOut
 }
 
 export function MessageRow({
-  chatId, projectId, message: rawMessage, role, onWorkflowProposal, onWorkflowRun,
+  chatId, projectId, message: rawMessage, role, onWorkflowProposal, onWorkflowRun, onGitChange, allowGitReview,
   onTaskOutput, onRestore, onHandoff, onQuotePath, onOpenRoleSettings, onLoginRole, highlight, disbanded, currentSessionId,
 }: MessageActions & {
   chatId: string; projectId: string; message: Message; role?: Role; highlight?: boolean; disbanded?: boolean; currentSessionId?: string
@@ -676,6 +680,7 @@ export function MessageRow({
           onClick={() => void handleSessionReset()}>重新建立原生会话</Button>}
       </div>}
       {actionStatus && <p role="status">{actionStatus}</p>}
+      {assistant && onGitChange && !!message.gitChanges?.length && <GitCards message={message} open={onGitChange} canReview={!!allowGitReview} />}
       {assistant && (message.persistent || message.nativeSession || message.cacheUsage || message.cacheRequests?.length) ? <div className="message-diagnostics">
         {message.persistent && <small>∞ 持续模式</small>}
         {message.nativeSession && <small className="native-session-label" title={message.nativeSession.id || '等待 CLI 返回会话 ID'}>

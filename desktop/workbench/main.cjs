@@ -29,7 +29,7 @@ const { ProxyRouter, environment: proxyEnvironment } = require('./proxy.cjs');
 const themes = require('./themes.js');
 const { effectiveRole } = require('./conversations.cjs');
 const { projectGuestIds, resolve: resolveMentions } = require('./mentions.js');
-const { formatMissingProjectDirectories } = require('./project-directories.cjs');
+const { formatMissingProjectDirectories, projectForChat } = require('./project-directories.cjs');
 const { findProjectPaths, messagePaths } = require('./path-resolution.cjs');
 const pathLinks = require('../path-links.js');
 const { usesDesktopLogin } = require('./desktop-login.cjs');
@@ -263,6 +263,35 @@ function interruptChat(id) {
 const inputQueue=new (require('./input-queue.cjs').InputQueue)({store,busy:inputBusy,start:startSend,changed:emit,
   accept:(chat,value)=>{if(!value.summary){if(chat.draft===value.text)chat.draft='';attachments.consume(chat.id,value.files);}},
   interrupt:id=>{if(!interruptChat(id))throw new Error('当前任务暂时无法中断，排队消息已保留。');}});
+const gitWorkspace = new (require('./git-service.cjs').GitService)({
+  store, locations, emit, onIdle:()=>setImmediate(pumpWorkflows),
+  terminals: id => terminalManagers.get(id)?.list() || [],
+  busy: id => {
+    const job = running.get(id) || [...running.values()].find(entry => entry.planningChatId === id);
+    if (job) return store.state.roles.find(role => role.id === job.roleId)?.name || true;
+    return inputBusy(id) || inputQueue.dispatching.has(id) || interactiveAgents.active(id);
+  },
+});
+const gitTasks = new (require('./git-task.cjs').TaskChanges)(gitWorkspace);
+async function recordGitChanges(chat, start, message, job) {
+  if (!start?.length) return;
+  try {
+    const pending = gitTasks.finish(chat,start);
+    if (job) job.pendingSummary = pending;
+    const changes = await pending;
+    if (changes.length && message) {
+      message.gitChanges = changes;
+      store.save();
+      publishMessage({chatId:chat.id,message});
+    }
+    return changes;
+  } catch (error) { console.warn('Unable to record task changes:',error.message); }
+  finally { if (job) delete job.pendingSummary; }
+}
+interactiveAgents.onTurnFinished = (chatId,start,message) => {
+  const chat = chatById(chatId);
+  if (chat) void recordGitChanges(chat,start,message);
+};
 const notifications=new (require('./notifications.cjs').CompletionNotifications)({store,
   busy:id=>running.has(id)||[...skills.jobs.values()].some(job=>job.chatId===id)||interactiveAgents.list().some(entry=>entry.chatId===id&&entry.state!=='ended'&&['running','waiting'].includes(entry.taskState)),
   changed:emit,render:renderBadges,
@@ -345,6 +374,63 @@ function renderBadges(count) {
   if(!count)workbenchWindow?.flashFrame(false);
 }
 handle('snapshot', snapshot);
+handle('git', async input => {
+  if (quitting) throw new Error('工作台正在退出，请稍后重试。');
+  if (input?.action === 'message') return suggestGitMessage(input);
+  if (input?.action === 'parallel') {
+    const created = await gitWorkspace.parallel(input);
+    const result = {ok:true,chatIds:created.map(item => item.id)};
+    if (input.start !== true) return result;
+    if (running.size + interactiveAgents.list().filter(t=>t.state!=='ended').length + created.length > store.state.settings.maxJobs) {
+      return {...result,warning:'当前并发任务槽位不足，两套方案已保存为草稿，请稍后分别发送。'};
+    }
+    let submitted = 0;
+    try {
+      for (const {id,roleId,text} of created) {
+        submitChat({chatId:id,roleIds:[roleId],text,attachmentIds:[],rounds:1,autoStop:true,plain:true});
+        submitted++;
+      }
+    } catch {
+      return {...result,warning:'已提交 ' + submitted + ' 套方案，其余任务保留在新对话草稿中，请检查各对话。'};
+    }
+    return result;
+  }
+  try { return await gitWorkspace.rpc(input); }
+  catch (error) {
+    if (input?.action === 'status' && input.passive === true) return {statusError:error.message};
+    throw error;
+  }
+});
+async function suggestGitMessage(input) {
+  const {project,chat,location,directory} = gitWorkspace.scope(input);
+  const role = store.get('roles', input.roleId);
+  if (!input.confirm || chat?.disbandedAt || !project.roleIds.includes(role.id) ||
+      !workflowEngine.canModerate(role) || role.locationId !== location.id) {
+    throw new Error('请选择同一位置可执行的项目角色，并确认发送暂存差异。');
+  }
+  ensureCliReady(role);
+  gitWorkspace.assertIdle(project.id);
+  const key = 'git-message:' + project.id;
+  if (running.has(key) || busyRole(role.id) || running.size >= store.state.settings.maxJobs) {
+    throw new Error('角色或任务槽位正忙，请稍后生成提交说明。');
+  }
+  const controller = new AbortController();
+  running.set(key,{controller,roleId:role.id,roleIds:[role.id],planningChatId:chat?.id,phase:'git-message'});
+  emit();
+  try {
+    const patch = await gitWorkspace.rpc({...input,action:'diff',scope:'staged',path:undefined});
+    if (!patch.text || patch.digest !== input.digest) throw new Error('暂存内容已变化，请刷新后重新生成。');
+    const task = require('./git-task.cjs').commitPrompt(patch.text);
+    const workspace = projectForChat(project,chat);
+    const response = await agents.run(null,role,{...workspace,directories:[workspace.directories[directory]]},
+      AbortSignal.any([controller.signal,AbortSignal.timeout(90000)]),false,{moderatorTask:task});
+    if (response.status !== 'complete' || !response.text?.trim()) throw new Error('角色没有返回提交说明，请检查角色登录和运行状态。');
+    return {message:response.text.trim().slice(0,8000)};
+  } finally {
+    running.delete(key);
+    emit();setImmediate(pumpWorkflows);
+  }
+}
 handle('memory', input => memory.rpc(input));
 handle('project-select', id => store.selectProject(id));
 handle('project-order', (order, direction) => store.sortProjects(order, direction));
@@ -677,11 +763,12 @@ handle('location-setup-ssh-key', async (value, password) => {
     pendingSshSetups.delete(endpoint);
   }
 });
-handle('project-save', value => { const result = store.saveProject(value); emit(); return result; });
+handle('project-save', value => { gitWorkspace.assertIdle(value.id);const result = store.saveProject(value); emit(); return result; });
 handle('project-import-scan', options => projectImporter.scan(options || {}));
 handle('project-import-run', options => projectImporter.importProjects(options || {}));
 handle('project-move', (id, offset) => { if (![-1, 1].includes(offset)) return; const p = store.get('projects', id); const index = store.state.projects.indexOf(p); const target = index + offset; if (target >= 0 && target < store.state.projects.length) { store.state.projects.splice(index, 1); store.state.projects.splice(target, 0, p); store.save(); emit(); } });
 handle('project-delete', async id => {
+  gitWorkspace.assertIdle(id);
   const project = store.get('projects', id);
   const deletableChats = () => {
     const chats = store.state.chats.filter(chat => chat.projectId === id);
@@ -710,8 +797,8 @@ handle('project-delete', async id => {
   for (const manager of terminalManagers.values()) manager.closeProject(id);
   emit(); updateBadges(); return true;
 });
-handle('chat-add', value => {
-  const chat = store.createChat(value);
+handle('chat-add', value => gitWorkspace.createChat(value.projectId, value.gitChoices, null, gitWorktrees => {
+  const chat = store.createChat(value,gitWorktrees.length ? {gitWorktrees} : {});
   if (value.withoutMemory === true) {
     try {
       memory.library.configure({scope:'private',private:true,chatId:chat.id,version:memory.library.config().version});
@@ -722,7 +809,7 @@ handle('chat-add', value => {
     }
   }
   emit(); return chat;
-});
+}));
 const workflowEngine=require('./workflow.cjs');
 const generatedWorkflows=require('./generated-workflow.cjs');
 const goalWorkflows=require('./goal-workflow.cjs');
@@ -812,11 +899,13 @@ handle('workflow-plan',async ({projectId, goal, plannerId, requestId, mode, chat
     }):generatedWorkflows.planTask(goal,catalog);
   const controller = new AbortController();
   const deadline = goalBrief?undefined:AbortSignal.timeout(workflowEngine.routingTimeoutMs);
-  running.set(key, {phase:'workflow-plan', requestId, controller, roleIds:[plannerId], roleId:plannerId});
+  gitWorkspace.assertIdle(projectId);
+  running.set(key, {phase:'workflow-plan', requestId, controller, roleIds:[plannerId], roleId:plannerId,planningChatId:target?.id});
   emit();
   try {
     const signal = deadline?AbortSignal.any([controller.signal,deadline]):controller.signal;
-    const generate = () => agents.run(goalBrief?target.id:null, planner, project, signal, false, {moderatorTask:task});
+    if (target) await gitWorkspace.validate(target);
+    const generate = () => agents.run(goalBrief?target.id:null, planner, projectForChat(project,target), signal, false, {moderatorTask:task});
     let result = await generate();
     if (goalBrief && planner.engine==='codex' && !signal.aborted && goalWorkflows.workspaceRouteUnavailable(result)) result = await generate();
     if (controller.signal.aborted) return null;
@@ -839,7 +928,7 @@ handle('workflow-plan-cancel',(projectId,requestId)=>{
 function pumpWorkflows(){
   if(quitting||running.size+interactiveAgents.list().filter(entry=>entry.state!=='ended').length>=store.state.settings.maxJobs)return;
   const legacyBusy=[...running.values()].some(job=>job.workflow&&!job.workflowRunId);
-  const next=store.state.chats.filter(item=>!item.disbandedAt&&!inputBusy(item.id,true)&&!inputQueue.dispatching.has(item.id))
+  const next=store.state.chats.filter(item=>!item.disbandedAt&&!gitWorkspace.writers.has(item.projectId)&&!inputBusy(item.id,true)&&!inputQueue.dispatching.has(item.id))
     .map(chat=>({chat,flow:chat.workflow?(legacyBusy?undefined:chat.workflow):groupWorkflows.activeRun(chat)}))
     .filter(({flow})=>flow?.status==='queued' && !workflowRoleIds(flow).some(id =>
       cliUpdates.isInstalling(store.state.roles.find(role => role.id === id))))
@@ -856,9 +945,16 @@ function pumpWorkflows(){
   running.set(chat.id,job);
   memory.organizer.begin(chat, job.roleIds);
   setImmediate(pumpWorkflows);
-  const save=()=>{if(!embedded||!groupWorkflows.publish(store,chat,flow))store.save();emit();};
-  const currentProject = () => store.get('projects',chat.projectId);
-  engineForWorkflow(flow).run(executionChat,{
+  const save=()=>{
+    store.save();
+    // Publish the terminal state together with the change summary and the released run slot.
+    if (!structuredWorkflows.publishedStatuses.has(flow.status) && flow.status !== 'paused') emit();
+  };
+  const currentProject = () => projectForChat(store.get('projects',chat.projectId),chat);
+  const firstMessage = chat.messages.length;
+  gitWorkspace.validate(chat).then(async () => {
+    job.gitStart = await gitTasks.begin(chat,job.roleIds);
+  }).then(()=>flow.status === 'queued' && engineForWorkflow(flow).run(executionChat,{
     signal:controller.signal,save,
     roleEnabled: id => store.state.roles.some(role => role.id === id && role.enabled !== false),
     roles:() => {
@@ -959,19 +1055,23 @@ function pumpWorkflows(){
         signal.removeEventListener('abort', closeSkills);
       }
     },
-  }).catch(error=>{
-    if (!structuredWorkflows.publishedStatuses.has(flow.status)) {
+  })).catch(error=>{
+    if (flow.status !== 'paused' && !structuredWorkflows.publishedStatuses.has(flow.status)) {
       if (goal && flow.pending) {
         flow.status='running';
         goalWorkflows.recover(executionChat);
       }
       flow.status='needs_check';flow.reason='工作流执行中断，请查看运行记录后重试。\n'+error.message;
     }
-  }).finally(()=>{
-    running.delete(chat.id);
+  }).finally(async ()=>{
     if (flow.status!=='paused') delete flow.stopAfterNode;
+    // Keep publishedAt, the completion message and its Git summary in the same save.
+    const receipt = !embedded && chat.messages.slice(firstMessage).findLast(isCompletedReply);
+    const changes = (receipt || embedded && structuredWorkflows.publishedStatuses.has(flow.status))
+      ? await recordGitChanges(chat,job.gitStart,receipt,job) : undefined;
+    running.delete(chat.id);
     try {
-      if (!embedded||!groupWorkflows.publish(store,chat,flow))store.save();
+      if (!embedded||!groupWorkflows.publish(store,chat,flow,changes))store.save();
     } catch (error) {
       console.error('Could not save workflow completion:',error);
       if (!flow.publishedAt) {
@@ -1355,8 +1455,10 @@ handle('workflow-create',value=>{
     seed.scheduledTasks=[scheduledTasks.entry('standalone',value.startAt,{title})];
     workflow.status='scheduled';
   }
-  const chat=store.createChat({projectId:project.id,name:title,roleIds},seed);
-  emit();setImmediate(pumpWorkflows);return {id:chat.id,projectId:chat.projectId};
+  return gitWorkspace.createChat(project.id,value.gitChoices,null,gitWorktrees=>{
+    const chat=store.createChat({projectId:project.id,name:title,roleIds},{...seed,...(gitWorktrees.length&&{gitWorktrees})});
+    emit();setImmediate(pumpWorkflows);return {id:chat.id,projectId:chat.projectId};
+  });
 });
 handle('workflow-resume',(id,mode,guidance='')=>{
   const chat=activeChat(id),flow=chat.workflow;
@@ -1402,10 +1504,12 @@ handle('workflow-teams',(id,teams,moderatorRoleId)=>{
   chat.roleIds=[...new Set([...chat.roleIds,...workflowRoleIds(flow)])];
   store.save();emit();
 });
-handle('chat-branch',(id,name)=>{
+handle('chat-branch',(id,name,gitChoices)=>{
   const source=store.get('chats',id);
-  const created=require('./chat-branch.cjs').branch(store,source,name);
-  emit();return {id:created.id,projectId:created.projectId};
+  return gitWorkspace.createChat(source.projectId,gitChoices,source,gitWorktrees=>{
+    const created=require('./chat-branch.cjs').branch(store,source,name,gitWorktrees);
+    emit();return {id:created.id,projectId:created.projectId};
+  });
 });
 handle('chat-handoff',(sourceId,targetId,recipientIds,prompt)=>{
   const source=store.get('chats',sourceId),target=activeChat(targetId);
@@ -1420,6 +1524,7 @@ function activeChat(id) {
 handle('chat-save', value => { activeChat(value.id);store.saveChat(value); emit(); });
 handle('chat-disband', id => {
   const chat=activeChat(id);
+  gitWorkspace.assertIdle(chat.projectId);
   if(chat.roleIds.length<2)throw new Error('只有群聊可以解散。');
   if(inputBusy(id)||interactiveAgents.active(id)||inputQueue.dispatching.has(id))throw new Error('请先结束群聊任务和交互终端。');
   if(chat.inputQueue?.length)throw new Error('请先处理待发送消息。');
@@ -1450,6 +1555,7 @@ handle('chat-flow', (chatId, value) => { activeChat(chatId);const chat = store.s
 handle('chat-default-replies', (chatId, ids) => { activeChat(chatId); const chat = store.saveChatDefaultReplies(chatId, ids); emit(); return chat.defaultReplyRoleIds; });
 handle('chat-order', (chatId, ids) => { activeChat(chatId);const chat = store.saveChatOrder(chatId, ids); emit(); return chat; });
 handle('chat-delete', id => {
+  gitWorkspace.assertIdle(store.get('chats', id).projectId);
   if (inputQueue.dispatching.has(id)||running.has(id)||interactiveAgents.active(id)||[...skills.jobs.values()].some(j=>j.chatId===id)) throw new Error('请先结束此对话中的任务、技能和交互终端。');
   const chat = store.get('chats', id);
   require('./store.cjs').atomic(path.join(data, 'archive', id + '.json'), chat);
@@ -1568,6 +1674,7 @@ function queueInput(prepared, value) {
 }
 function submitChat(value) {
   const chat=activeChat(value.chatId);
+  gitWorkspace.assertIdle(chat.projectId);
   if (groupWorkflows.activeRun(chat)?.type==='goal') value={...value,mode:'queue'};
   const prepared=prepareInput(value), {roleIds,text}=prepared;
   const input=queueInput(prepared,value);
@@ -1688,7 +1795,10 @@ function isCompletedReply(message) {
 }
 async function startSend(value,inputQueueId) {
   const {invocation,roleIds,files,requestedRounds,autoStop,slackTargets,slackText}=prepareInput(value,true);
-  const chat = store.get('chats', value.chatId); const project = structuredClone(store.get('projects', chat.projectId));
+  const chat = store.get('chats', value.chatId);
+  gitWorkspace.assertIdle(chat.projectId);
+  if (chat.gitWorktrees?.length) await gitWorkspace.validate(chat);
+  const project = structuredClone(projectForChat(store.get('projects', chat.projectId),chat));
   if (running.has(chat.id)) throw new Error('This chat is already running. Pause it before sending another task.');
   if(invocation?.skill.kind==='image'){
     if(skills.jobs.size>=2)throw new Error('已有两个技能在执行，请稍候再发送；输入内容已保留。');
@@ -1702,7 +1812,8 @@ async function startSend(value,inputQueueId) {
     const text=String(value.text||'');let wireText=require('./attachment-text.js').messageText({text,attachments:files});if(invocation?.skill.kind==='prompt')wireText+='\n\nExplicit skill instructions:\n'+skills.instructions(invocation.skill.id);
     const duty = invitations.dutyPrompt(invitations.context(chat, project, store.state.roles, roleIds[0]));
     if (duty) wireText += '\n\n' + duty;
-    const result=interactiveAgents.submit(chat.id,roleIds[0],{text,wireText,attachments:files,inputQueueId,settings:{...effectiveRole(chat,store.get('roles',roleIds[0])),...value.roleSettings?.[roleIds[0]]}});
+    const gitStart=await gitTasks.begin(chat,roleIds);
+    const result=interactiveAgents.submit(chat.id,roleIds[0],{text,wireText,attachments:files,inputQueueId,gitStart,settings:{...effectiveRole(chat,store.get('roles',roleIds[0])),...value.roleSettings?.[roleIds[0]]}});
     if(invocation?.skill.kind==='prompt')skills.run(skills.scope(chat.id,roleIds[0],result.messageId),invocation.skill.id,invocation.prompt||'Apply the skill to this project.').catch(()=>{});
     store.save();emit();return result;
   }
@@ -1756,6 +1867,7 @@ async function startSend(value,inputQueueId) {
   const moderator=moderatorId?require('./moderator.cjs').coordinator({agents,store,chat,role:roles[moderatorId],project,signal:controller.signal,taskId:userMessage.id,onFallback:()=>{context.ignoreModeratorMemory=true;},onPhase:(phase,round,roleId)=>{job.phase=phase;job.round=round;job.roleId=roleId;emit();}}):null;
   (async () => {
     try {
+      if (!value.summary) job.gitStart = await gitTasks.begin(chat,executionRoleIds);
       if(invocation?.skill.kind==='prompt'){const loaded=await skills.run(skills.scope(chat.id,null,userMessage.id),invocation.skill.id,invocation.prompt||'Apply the skill to this project.');context.skillInstructions=loaded.instructions;}
       const slackRoles = new Set(slackTargets.map(target => target.roleId));
       const failedSlackRoles = [];
@@ -1810,6 +1922,7 @@ async function startSend(value,inputQueueId) {
       if(!group&&outcome.state==='limit')chat.lastDiscussion.state=value.summary?'summary':'answered';
     } catch (error) { chat.lastDiscussion={state:'failed',rounds:Math.max(0,job.round-1),maxRounds:rounds,userMessageId:userMessage.id,at:Date.now()};store.message(chat.id, { kind: 'system', text: error.message, status: 'failed' }); }
     finally {
+      await recordGitChanges(chat,job.gitStart,chat.messages.slice(chat.messages.indexOf(userMessage)+1).findLast(isCompletedReply),job);
       running.delete(chat.id);store.save();
       memory.organizer.finish(chat);
       const reply = !controller.signal.aborted && chat.messages.slice(chat.messages.indexOf(userMessage)+1).some(isCompletedReply);
@@ -1839,6 +1952,8 @@ function followLocalTask(chat, task, request) {
     let outcome = 'failed', stopConfirmed, finished = false, canRetryStop = false;
     try {
       if (request) {
+        task.gitStart = await gitTasks.begin(chat,[task.roleId]);
+        store.save();
         const query = chat.messages.find(m => m.id === task.id)?.text || '';
         request.memorySelection = await require('./memory-recall.cjs').select(memory.library,
           {chatId:chat.id,projectId:chat.projectId,roleId:task.roleId}, query, controller.signal);
@@ -1880,6 +1995,7 @@ function followLocalTask(chat, task, request) {
       if (controller.signal.aborted || canRetryStop) stopConfirmed = false;
     } finally {
       chat.lastDiscussion = {state:outcome, rounds:outcome === 'answered' ? 1 : 0, maxRounds:1, userMessageId:task.id, at:Date.now(), stopConfirmed};
+      await recordGitChanges(chat,task.gitStart,chat.messages.findLast(m=>m.localTaskId===task.id && isCompletedReply(m)),job);
       if(canRetryStop)chat.localTask={...task,stopUnconfirmed:true};
       else delete chat.localTask;
       running.delete(chat.id);
@@ -1973,8 +2089,8 @@ handle('open', async (filename, projectId, { chatId, messageId, inspect, reveal 
     if (link?.kind !== 'web') throw new Error('无法打开此网页地址。');
     return shell.openExternal(link.value);
   }
-  const project = store.get('projects', projectId);
   const chat = chatId && chatById(chatId);
+  const project = projectForChat(store.get('projects',projectId),chat?.projectId === projectId ? chat : null);
   const message = chat?.projectId === projectId && chat.messages.find(item => item.id === messageId);
   const roots = project.directories.filter(directory => directory.locationId === 'local').map(directory => directory.path);
   let result;
@@ -2003,30 +2119,31 @@ handle('open', async (filename, projectId, { chatId, messageId, inspect, reveal 
   }
   return result;
 });
-async function tools(projectId, directoryIndex) {
-  const project = store.get('projects', projectId); const directory = project.directories[directoryIndex]; if (!directory) throw new Error('Choose a project directory.');
+async function tools(projectId, directoryIndex, chatId, treeRoot) {
+  const project = store.get('projects', projectId);
+  const directory = await gitWorkspace.directory(projectId, directoryIndex, chatId, treeRoot);
   const location = store.get('locations', directory.locationId); let facade = { log: () => {} };
   let projectPath = directory.path;
   if (location.type !== 'local') {
     if (location.os !== 'linux') throw new Error('Remote file and terminal tools currently require Linux.');
     const client = await locations.connect(location.id); const home = (await locations.exec(location.id, 'printf %s "$HOME"')).trim();
-    projectPath = await locations.ensureProjectDirectory(location.id, directory.path, home);
+    projectPath = await locations.ensureProjectDirectory(location.id, directory.path, home, directory.existing);
     facade = { client, status: { ssh: 'ready' }, remoteDir: home + '/windows-mcp', exec: command => locations.exec(location.id, command), log: () => {} };
   }
   let manager = terminalManagers.get(location.id);
   if (!manager) { manager = new ProjectTerminals(facade, value => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:terminal', value); phoneBridge?.broadcast('desk:terminal', value); }); terminalManagers.set(location.id, manager); }
   else manager.backend = facade;
-  const loc = { kind: location.type === 'local' ? 'local' : 'remote', path: projectPath };
+  const loc = { kind: location.type === 'local' ? 'local' : 'remote', path: projectPath,
+    locationId:location.id, workspacePath:directory.path, chatId };
   return { manager, facade, project: { ...project, locations: [loc] }, loc };
 }
-handle('files', async (projectId, directory, parts, operation) => {
+handle('files', async (projectId, directory, parts, operation, chatId, treeRoot) => {
   if (!['list', 'read', 'open'].includes(operation)) throw new Error('请选择有效的文件操作。');
-  const t = await tools(projectId, directory);
+  const t = await tools(projectId, directory, chatId, treeRoot);
   return projectFiles(t.facade, t.project, t.loc, parts, operation);
 });
-handle('file-explorer', async (projectId, directoryIndex, parts) => {
-  const project = store.get('projects', projectId);
-  const directory = project.directories[directoryIndex];
+handle('file-explorer', async (projectId, directoryIndex, parts, chatId, treeRoot) => {
+  const directory = await gitWorkspace.directory(projectId, directoryIndex, chatId, treeRoot);
   if (directory?.locationId !== 'local') throw new Error('资源管理器只能打开本机项目目录。');
   const location = {kind:'local', path:directory.path};
   let target, isDirectory;
@@ -2044,8 +2161,10 @@ handle('file-explorer', async (projectId, directoryIndex, parts) => {
   }
 });
 handle('terminals', () => [...terminalManagers.values()].flatMap(m => m.list()));
-handle('terminal-open', async (projectId, directory) => {
-  const t = await tools(projectId, directory);
+handle('terminal-open', async (projectId, directory, chatId, treeRoot) => {
+  gitWorkspace.assertIdle(projectId);
+  const t = await tools(projectId, directory, chatId, treeRoot);
+  gitWorkspace.assertIdle(projectId);
   if (quitting) throw new Error('ai-team is closing.');
   return t.manager.open(t.project, t.loc);
 });
@@ -2053,7 +2172,14 @@ handle('terminal-input', (id, data) => { for (const m of terminalManagers.values
 handle('terminal-resize', (id, cols, rows) => { for (const m of terminalManagers.values()) m.resize(id, cols, rows); });
 handle('terminal-close', id => { for (const m of terminalManagers.values()) m.close(id); });
 handle('agent-terminals',()=>interactiveAgents.list());
-handle('agent-terminal-open',(chatId,roleId)=>{activeChat(chatId);ensureCliReady(store.get('roles',roleId));return interactiveAgents.open(chatId,roleId);});
+handle('agent-terminal-open',async (chatId,roleId)=>{
+  const chat=activeChat(chatId);
+  gitWorkspace.assertIdle(chat.projectId);
+  await gitWorkspace.validate(chat);
+  gitWorkspace.assertIdle(chat.projectId);
+  ensureCliReady(store.get('roles',roleId));
+  return interactiveAgents.open(chatId,roleId);
+});
 handle('agent-terminal-input',(id,value)=>interactiveAgents.input(id,value));
 handle('agent-terminal-screen',(id,text)=>interactiveAgents.screen(id,text));
 handle('agent-terminal-resize',(id,cols,rows)=>interactiveAgents.resize(id,cols,rows));
@@ -2278,9 +2404,12 @@ function restartResources(switching = false, closing = false) {
   const roleName = id => store.state.roles.find(role => role.id === id)?.name;
   const projectName = id => store.state.projects.find(project => project.id === id)?.name;
   const label = (...parts) => parts.filter(Boolean).join(' · ');
+  for (const id of gitWorkspace.writers) tasks.push(label('正在执行 Git 操作',projectName(id)));
   for (const [id, job] of running) {
     if (job.localExecutor && !closing) continue;
-    if (job.phase === 'workflow-plan') {
+    if (job.phase === 'git-message') {
+      tasks.push(label('正在生成提交说明',roleName(job.roleId)));
+    } else if (job.phase === 'workflow-plan') {
       const project = store.state.projects.find(item => planJobKey(item.id) === id);
       tasks.push(label('正在生成工作流', project?.name, roleName(job.roleId)));
     } else {
@@ -2327,6 +2456,8 @@ function quitResourceDetails() {
 }
 
 async function confirmRestart(switching = false) {
+  const finishing = [...running.values()].map(job => job.pendingSummary).filter(Boolean);
+  if (finishing.length) await Promise.race([Promise.allSettled(finishing),delay(2500)]);
   let { tasks, terminals } = restartResources(switching);
   if (!tasks.length && terminals.length) {
     const result = await showQuitDialog({
@@ -2347,7 +2478,7 @@ async function confirmRestart(switching = false) {
 }
 
 function updateBusy() {
-  return running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
+  return gitWorkspace.writers.size || running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
     localLogins.size || antigravitySetups.size || cliUpdates.installing() || fingerprintBusy ||
     store.state.chats.some(chat => chat.localTask) ||
     [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'));
@@ -2372,7 +2503,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     }
     if (restart) {
       if (!await confirmRestart(Boolean(beforeQuit) && !sourceRelaunch)) return false;
-    } else if (running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
+    } else if (gitWorkspace.writers.size || running.size || skills.jobs.size || inputQueue.dispatching.size || interactiveAgents.active() ||
       [...terminalManagers.values()].some(manager => manager.list().some(terminal => terminal.state !== 'ended'))) {
       const detail = quitResourceDetails();
       const result = await showQuitDialog({
@@ -2415,7 +2546,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     let windowCleanupDone = false;
     Promise.allSettled([terminalsClosed, draftSaved]).then(() => { windowCleanupDone = true; });
     const deadline = performance.now() + 8000;
-    while ((!windowCleanupDone || [...running.values()].some(job => !restart || !job.localExecutor) || skills.jobs.size || inputQueue.dispatching.size) && performance.now() < deadline) {
+    while ((!windowCleanupDone || gitWorkspace.writers.size || [...running.values()].some(job => !restart || !job.localExecutor) || skills.jobs.size || inputQueue.dispatching.size) && performance.now() < deadline) {
       await delay(50);
     }
   } catch (error) {
@@ -2562,7 +2693,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     if (!smoke || mockMacSourceUpdate) appReleaseUpdate.scheduleSourceCheck(mockMacSourceUpdate ? 0 : undefined);
     if (skills.system.sources().some(source=>source.enabled&&source.locationId!=='local')) skills.system.refresh().then(emit);
     if (uiSwitchSmoke) {
-      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan });
+      await require('./ui-switch-smoke.cjs').run(w, { mode, store, emit, phoneBridge, agents, interactiveAgents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan });
       app.exit(0);
     } else if (smoke) require('./smoke.cjs').run(w, store, app, data, { agents, running, inputQueue, notifications, backend, claudeUpdater, cliUpdates, avatars, dialog, modelCatalogs, providerFetch, network, accountUsage,imageSource,quotaConsole,interactiveAgents,skills,shell,clipboard,pumpScheduledTasks,cliLocationScan }).catch(error => { console.error(error); app.exit(1); });
   }).catch(error => {

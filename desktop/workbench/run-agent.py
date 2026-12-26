@@ -72,6 +72,29 @@ def forward_acp(process, stop, stopping):
                 return
 
 
+def worktree_mounts(request, cwd):
+    """Expose only the configured project's Git metadata to a managed linked checkout."""
+    binding = request.get('gitWorktree')
+    if not binding or binding['root'] != cwd:
+        # Project subdirectories never gain access to their parent repository.
+        return []
+    source = os.path.realpath(os.path.expanduser(binding['source']))
+    common = os.path.join(source, '.git')
+    if not os.path.isdir(common):
+        return []
+    if os.path.realpath(common) != common or any(c in common for c in ',"\r\n'):
+        raise ValueError('无法安全挂载项目的 Git 元数据，请检查工作树路径。')
+    result = subprocess.run(['git', '-C', cwd, 'rev-parse', '--path-format=absolute',
+                             '--git-common-dir', '--absolute-git-dir'], capture_output=True, timeout=8)
+    directories = result.stdout.decode('utf-8').splitlines()
+    if result.returncode or len(directories) != 2 or directories[0] != common or \
+            os.path.dirname(directories[1]) != os.path.join(common, 'worktrees') or \
+            os.path.realpath(directories[1]) != directories[1]:
+        raise ValueError('工作树不属于当前项目，请检查 Git 目录并重新绑定。')
+    mode = ',readonly' if request.get('gitReadOnly') else ''
+    return ['--mount', 'type=bind,source=' + common + ',target=' + common + mode]
+
+
 def main():
     # Read the first frame without buffering later keyboard frames ahead of select().
     line = sys.stdin.buffer.raw.readline(2 * 1024 * 1024 + 1)
@@ -181,7 +204,7 @@ def main():
                             '--mount', 'type=bind,source=' + folder + ',target=/opt/windows-mcp,readonly',
                             '--mount', 'type=bind,source=' + job_directory + ',target=' + job_directory + ',readonly',
                             '--mount', 'type=bind,source=' + cwd + ',target=' + cwd,
-                            '--workdir', cwd] + forwarded_env + ['windows-mcp-' + engine + ':local',
+                            '--workdir', cwd] + worktree_mounts(request, cwd) + forwarded_env + ['windows-mcp-' + engine + ':local',
                             'bash', '/opt/windows-mcp/start-' + engine + '.sh'] + command[1:]
         if interactive:
             command.insert(len(docker) + 1, '-t')

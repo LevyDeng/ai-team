@@ -5,7 +5,7 @@ const {choices,resolve} = require('./mentions.js');
 const {withVisibleWorkspace} = require('./workspace-overview.cjs');
 const {randomUUID} = require('node:crypto');
 
-function branch(store, source, name) {
+function branch(store, source, name, gitWorktrees = source.gitWorktrees) {
   const roleIds = source.roleIds.filter(id => store.state.roles.some(role => role.id === id && role.enabled !== false));
   if (!roleIds.length) throw new Error('此对话没有已启用的角色，请先启用一位角色再创建分支。');
   const raw = historyFor({...source,ignoreModeratorMemory:true},{},true);
@@ -29,6 +29,7 @@ function branch(store, source, name) {
     aiInvites:source.aiInvites
   },{
     sourceChatId:source.id,messages,relayReplies:source.relayReplies,maxRounds:source.maxRounds,autoStop:source.autoStop,
+    ...(gitWorktrees?.length && {gitWorktrees:structuredClone(gitWorktrees)}),
     roleSettings:structuredClone(source.roleSettings||{}),
     roleDuties:Object.fromEntries(roleIds.filter(id=>Object.hasOwn(source.roleDuties||{},id)).map(id=>[id,source.roleDuties[id]])),
     rolePersonas:structuredClone(source.rolePersonas||{})

@@ -11,5 +11,9 @@ export default defineConfig({
     outDir: '../workbench/ui-dist',
     emptyOutDir: true,
     modulePreload: false,
+    rolldownOptions: {
+      input: { index: fileURLToPath(new URL('./index.html', import.meta.url)), 'git-workbench': fileURLToPath(new URL('./src/git-workbench.tsx', import.meta.url)) },
+      output: { entryFileNames: chunk => chunk.name === 'git-workbench' ? 'assets/git-workbench.js' : 'assets/[name]-[hash].js' },
+    },
   },
 })

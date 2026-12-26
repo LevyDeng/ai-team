@@ -17,6 +17,8 @@ import { Avatar, History } from '@/components/chat/history'
 import { ChatAction, handoffTargets } from '@/components/chat/chat-actions'
 import { RunConversation } from '@/components/chat/workflow-records'
 import { ToolsDrawer } from '@/components/tools/drawer'
+import { GitBadge, BusyWorkspace, type OpenChange } from '@/components/tools/git-chat'
+import { directoryFor, useGitStatus, workingPath, type GitOpen, type GitRequest } from '@/api/git'
 import { UsageDialog } from '@/components/tools/usage'
 import { WorkbenchMenu } from '@/components/workbench-menu'
 import { MobileLandscapeButton, useMobileLayout, useMobileReading, useMobileSidebar, useMobileViewport } from '@/components/mobile-view'
@@ -32,6 +34,7 @@ import brandIcon from '../../workbench/icons/app-mark.png'
 import './styles/index.css'
 import './styles/workspace-tools.css'
 import './styles/mobile-v2.css'
+import './styles/git.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function subscribeColorScheme(notify: () => void) {
@@ -96,6 +99,8 @@ function App() {
   const [activityRequest, setActivityRequest] = useState<{ chatId: string; roleId: string; messageId?: string; sequence: number }>()
   const [restoreRequest, setRestoreRequest] = useState<{ chatId: string; messageId: string; sequence: number }>()
   const [quoteRequest, setQuoteRequest] = useState<{ chatId: string; path: string; messageId?: string; sequence: number }>()
+  const [gitRequest, setGitRequest] = useState<GitRequest>()
+  const [reviewDraft, setReviewDraft] = useState<{chatId: string; text: string}>()
   const [handoffMessage, setHandoffMessage] = useState<Message>()
   const [runView, setRunView] = useState<{ chatId: string; id: string }>()
   const [trialRole, setTrialRole] = useState<string>()
@@ -126,6 +131,10 @@ function App() {
       [chat.name, chat.lastMessage?.text || '', ...chat.roleIds.map(id => snapshot?.roles.find(role => role.id === id)?.name || '')]
         .some(value => value.toLowerCase().includes(needle))))
   const chat = chats.find((item) => item.id === selectedChat) || filtered[0] || chats[0]
+  // Keep the current workspace stable when concurrent Git tasks reorder the conversation list.
+  useEffect(() => {
+    if (chat && !selectedChat) setChat(chat.id)
+  }, [chat?.id,selectedChat])
   const canOpenWorkflow = Boolean(chat && !chat.disbandedAt)
   const currentWorkflowRequest = workflowRequest?.chatId === chat?.id ? workflowRequest : undefined
   const openWorkflowProposal = (proposal: Message) => {
@@ -143,6 +152,7 @@ function App() {
   const workflowSources = snapshot?.chats.map(item => ({ ...item, name: item.id === chat?.id ? '本群 · ' + item.name :
     (snapshot.projects.find(candidate => candidate.id === item.projectId)?.name || '') + ' / ' + item.name })) || []
   const workflow = chat && snapshot && (canOpenWorkflow || currentWorkflowRequest) ? <WorkflowPanel
+    finishing={!!snapshot.running[chat.id]?.workflowRunId}
     key={chat.id + ':' + (currentWorkflowRequest?.sequence || 0)}
     chat={chat} roles={workflowRoles} chats={workflowSources}
     proposalMessage={currentWorkflowRequest?.proposal} templates={snapshot.workflowTemplates || []}
@@ -157,6 +167,23 @@ function App() {
     }
   }
   const participants = chat?.roleIds.flatMap((id) => snapshot?.roles.find((role) => role.id === id) || []) || []
+  const bound = chat?.gitWorktrees?.[0]
+  const preferred = project?.directories.findIndex(d => bound ? d.locationId === bound.locationId && d.path === bound.projectPath
+    : d.locationId === (participants[0]?.locationId || 'local')) ?? -1
+  const gitDirectory = Math.max(0,preferred)
+  const location = project?.directories[gitDirectory]?.locationId
+  const gitStatus = useGitStatus({projectId:project?.id || '',chatId:chat?.id,directory:gitDirectory},
+    project && workingPath(project,chat,gitDirectory),!!(project && showingChat && !mobileLayout &&
+      (location === 'local' || location && snapshot?.connectionStatus?.[location] === 'ready')),chat?.lastDiscussion?.state + String(!!chat && !!snapshot?.running[chat.id]))
+  function openGit(request: GitOpen) {
+    setGitRequest(previous => ({...request,chatId:chat?.id,sequence:(previous?.sequence || 0) + 1}))
+  }
+  const openChange: OpenChange = (change,messageId,action) => {
+    const directory = project ? directoryFor(project,change) : -1
+    if (directory < 0) { setError('此任务的项目目录已移除，请检查项目设置。'); return }
+    if (action === 'merge') openGit({directory,page:'trees'})
+    else openGit({directory,messageId,review:action === 'review'})
+  }
   const mobileRole = participants.length === 1 ? participants[0] : undefined
   const roleShortcut = !mobileRole ? participants.length + ' 位角色' : supportsQuickModel(mobileRole.engine)
     ? chat?.roleSettings?.[mobileRole.id]?.model || mobileRole.model || '选择模型' : '角色设置'
@@ -312,6 +339,8 @@ function App() {
       <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
       <div className="title-chat"><h1>{showingChat ? chat?.name || '对话' : pageLabel}</h1>
+        {showingChat && project && !mobileLayout && <GitBadge project={project} chat={chat} directory={gitDirectory}
+          status={gitStatus.data} open={openGit} />}
         {mobileLayout && showingChat && !chat?.disbandedAt && !!participants.length && <button type="button" className="mobile-chat-model" aria-haspopup="dialog"
           aria-label={(mobileRole ? mobileRole.name + ' · ' : '') + roleShortcut + ' · 本对话角色设置'}
           onClick={() => mobileRole ? setChatRoleId(mobileRole.id) : setDialog('chat-settings')}>
@@ -410,6 +439,7 @@ function App() {
       {chat && snapshot ? <>{currentRun ? <RunConversation key={chat.id + ':' + currentRun.id} chat={chat} run={currentRun}
         roles={snapshot.roles} onTaskOutput={openTaskOutput} close={() => setRunView(undefined)} /> :
         <History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} onWorkflowProposal={openWorkflowProposal}
+          onGitChange={openChange} allowGitReview={!chat.workflow && !chat.disbandedAt}
           onWorkflowRun={id => setRunView({ chatId: chat.id, id })} onTaskOutput={openTaskOutput}
           onRestore={message => setRestoreRequest(current => ({ chatId: chat.id, messageId: message.id, sequence: (current?.sequence || 0) + 1 }))}
           onHandoff={message => { setHandoffMessage(message); setDialog('skill-handoff') }}
@@ -421,7 +451,9 @@ function App() {
             }).catch(reason => setError(actionError(reason, '无法启动角色登录。')))
           }}
           jump={messageJump?.chatId === chat.id ? messageJump : undefined} />}
+        {!currentRun && project && desk?.git && <BusyWorkspace key={chat.id} project={project} chat={chat} snapshot={snapshot} open={openGit} />}
         {!currentRun && <Composer key={'composer-' + chat.id} chat={chat} snapshot={snapshot} shortcut={sendShortcut}
+          reviewDraft={reviewDraft?.chatId === chat.id ? reviewDraft.text : undefined} reviewInserted={() => setReviewDraft(undefined)}
           changeShortcut={changeSendShortcut} restoreRequest={restoreRequest?.chatId === chat.id ? restoreRequest : undefined}
           quoteRequest={quoteRequest?.chatId === chat.id ? quoteRequest : undefined} />}</> :
         <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
@@ -431,6 +463,8 @@ function App() {
       roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
       loginTerminalId={login?.projectId === project?.id ? login?.terminalId : undefined}
       toolsSlot={toolsSlot} workflow={workflow}
+      gitRequest={gitRequest?.chatId === chat?.id ? gitRequest : undefined} openChat={(id,projectId) => void openChatSelection({id,projectId})}
+      insertReview={chat && !currentRun ? text => setReviewDraft({chatId:chat.id,text}) : undefined}
       workflowRequest={currentWorkflowRequest?.sequence} activityRequest={currentActivityRequest} />
     </div>
     {dialog && <dialog key={dialog} className="workspace-dialog" aria-label={dialogLabels[dialog]}

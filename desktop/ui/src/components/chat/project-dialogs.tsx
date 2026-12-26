@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useRoleFilter } from '@/components/manage/role-tree'
 import { ChatAction, handoffTargets, SpeakingOrder, type ChatDestination } from './chat-actions'
+import type { GitChoice } from '@/api/git'
+import { WorktreeChooser } from '@/components/tools/git-choice'
 import '../../../../workbench/mentions.js'
 
 type MentionRole = Role & { guest: boolean; mentionAllowed: boolean }
@@ -32,6 +34,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
   const [defaults, setDefaults] = useState<string[]>(chat?.defaultReplyRoleIds ?? [])
   const [name, setName] = useState(chat?.name ?? '')
   const [withoutMemory, setWithoutMemory] = useState(false)
+  const [gitChoices, setGitChoices] = useState<GitChoice[]>([])
   const [moderator, setModerator] = useState(chat?.moderatorRoleId ?? '')
   const [compression, setCompression] = useState(chat?.moderatorCompression !== false)
   const [allowed, setAllowed] = useState(String(chat?.aiInvites?.allowed ?? ''))
@@ -95,7 +98,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
         moderatorCompression: compression, aiInvites, ...(!chat && withoutMemory ? { withoutMemory } : {}),
       }
       if (chat) await desk!['chat-save']({ id: chat.id, ...value })
-      else onCreated((await desk!['chat-add']({ projectId: project.id, ...value })).id)
+      else onCreated((await desk!['chat-add']({ projectId: project.id, ...value, ...(gitChoices.length && {gitChoices}) })).id)
       close()
     }, chat ? '无法保存对话设置。' : '无法创建对话。')
   }}>
@@ -124,6 +127,11 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
       {chat && <p className="tool-empty">保存后下次运行生效；交互连接需重新建立。</p>}
       <label className="dialog-field">对话名称<input value={name} placeholder="可留空，使用角色名或项目讨论组"
         onChange={event => setName(event.currentTarget.value)} maxLength={100} /></label>
+      {!chat && <WorktreeChooser project={project} choices={gitChoices} onChange={setGitChoices} />}
+      {!!chat?.gitWorktrees?.length && <section className="chat-settings-section"><h3>当前工作树</h3>
+        {chat.gitWorktrees.map(item => <bdi className="git-hint" key={item.locationId + item.projectPath}>{item.path}</bdi>)}
+        <p className="tool-empty">可在 Git 面板中切换或解除绑定。</p>
+      </section>}
       <section className="chat-settings-section"><h3>选择参与角色</h3><p className="tool-empty">选一位单聊，选多位群聊。</p>
         <div className="chat-selected-roles"><span aria-live="polite">已选 {selected.length} 位 · 共 {options.length} 个角色</span>
           <Button type="button" variant="ghost" size="sm" disabled={!selected.length} onClick={() => choose([])}>清空</Button>
@@ -184,6 +192,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
       </section>}
     </fieldset>}
     {chat && <section className="chat-settings-section"><h3>危险操作</h3>
+      {!!chat.gitWorktrees?.length && <p className="tool-empty">删除或解散对话会保留工作树和分支。确认不再使用后，可在 Git 面板中移除。</p>}
       {!chat.disbandedAt && chat.roleIds.length > 1 && <>
         <p className="tool-empty">群聊将变为只读，历史记录仍可查看。</p>
         <div><Button type="button" variant="destructive" disabled={pending} onClick={() => {

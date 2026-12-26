@@ -37,6 +37,14 @@ test('The SSH runner prepares configured project directories before uploading it
   assert.equal(target, '/srv/project');
 });
 
+test('A missing remote worktree is never recreated as an ordinary directory', async () => {
+  const { locations, calls } = fixture();
+  await locations.runner('vps', '/srv/worktree', {root:'/srv/worktree',source:'/srv/project'});
+  assert.deepEqual(calls[1], ['vps', "test -d '/srv/worktree' && test -x '/srv/worktree'"]);
+  locations.exec = async () => { throw new Error('missing'); };
+  await assert.rejects(locations.ensureProjectDirectory('vps','/srv/worktree','/home/test',true), /工作树/);
+});
+
 test('Directory setup errors identify the VPS and project path before starting the runner', async () => {
   const { locations, uploads } = fixture();
   const failure = new Error('Permission denied');

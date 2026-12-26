@@ -1,4 +1,5 @@
 import type { CliRow, Location, ManagementDesk, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
+import type { GitBinding, GitChange, GitChoice, GitDirectory } from './git'
 
 import type { WorkflowDefinition, WorkflowDesk, WorkflowPriority, WorkflowProposal, WorkflowRun } from './workflow'
 
@@ -18,7 +19,7 @@ export type WorkspaceOverview = 'off' | 'metadata' | 'summary'
 
 export interface InvitePolicy { allowed?: boolean; limit?: number }
 export interface Project {
-  id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[]
+  id: string; name: string; roleIds: string[]; directories: GitDirectory[]
   roleDuties?: Record<string, string>; allowGuestMentions?: boolean; overviewPrivate?: boolean; aiInvites?: InvitePolicy
 }
 export interface Role { id: string; name: string; folderId?: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
@@ -32,6 +33,7 @@ export interface DiscussionResult {
   state?: string; rounds?: number; maxRounds?: number; reason?: string
 }
 export interface Chat {
+  gitWorktrees?: GitBinding[]
   id: string; projectId: string; name: string; roleIds: string[]; updatedAt: number; defaultReplyRoleIds?: string[]
   draft?: string; draftAttachments?: Attachment[]; lastMessage?: { text?: string }; unread?: boolean
   workflow?: WorkflowRun; workflowDefinitions?: WorkflowDefinition[]; workflowRuns?: WorkflowRun[]; disbandedAt?: number; maxRounds?: number; autoStop?: boolean; queuePaused?: boolean; relayReplies?: boolean; historyVersion?: number
@@ -58,6 +60,7 @@ export interface HandoffProposal {
   targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
 }
 export interface Message extends MessageCache {
+  gitChanges?: GitChange[]
   memoryCount?: number; memoryWarning?: string
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activity?: string; activityDetail?: string; activityCount?: number
@@ -84,6 +87,7 @@ export interface ImportProject {
   key: string; cwd: string; name: string; existingMatches?: Project[]; sessions: ImportSession[]
 }
 export interface TerminalInfo {
+  locationId?: string; workspacePath?: string
   id: string; projectId: string; chatId?: string; roleId?: string; number?: number; cwd?: string; kind?: string
   state: 'opening' | 'ready' | 'ended'; output?: string; sequence?: number
 }
@@ -105,6 +109,7 @@ export interface FileResult {
 export interface LocatedCli { engine: string; file?: string; installed?: string; latest?: string; supported: boolean; available?: boolean; unconfigured?: boolean; disabled?: boolean; roles: string[] }
 export interface AppUpdate { status?: string; version?: string; direct?: boolean; error?: string }
 export interface WorkspaceSnapshot {
+  connectionStatus?: Record<string, string>
   projects: Project[]
   accountUsage?: UsageEntry[]
   workflowPriorities?: WorkflowPriority[]
@@ -130,6 +135,7 @@ export interface WorkspaceSnapshot {
   appVersion: string
 }
 interface Desk extends ManagementDesk, WorkflowDesk {
+  git?(input: Record<string, unknown>): Promise<unknown>
   memory?(input: Record<string, unknown>): Promise<unknown>
   platform?: 'darwin' | 'win32' | 'linux'
   isMobileWeb?: boolean
@@ -158,7 +164,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
   'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; roleMap?: Record<string, string>; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[]; importedChats?: number; importedMessages?: number }>
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<void>
-  'chat-branch'(id: string, name: string): Promise<{ id: string; projectId: string }>
+  'chat-branch'(id: string, name: string, gitChoices?: GitChoice[]): Promise<{ id: string; projectId: string }>
   'attachment-restore'(id: string, messageId: string): Promise<{ text: string; attachments: Attachment[] }>
   'skill-cancel'(chatId: string, messageId: string): Promise<unknown>
   'chat-handoff'(sourceId: string, targetId: string, ids: string[], prompt: string): Promise<{ id: string; projectId: string }>
@@ -172,7 +178,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'workbench-quit'(): Promise<void>
   'workbench-support'(): Promise<void>
   terminals(): Promise<TerminalInfo[]>
-  'terminal-open'(projectId: string, directory: number): Promise<string>
+  'terminal-open'(projectId: string, directory: number, chatId?: string, treeRoot?: string): Promise<string>
   'terminal-input'(id: string, text: string): Promise<void>
   'terminal-resize'(id: string, cols: number, rows: number): Promise<void>
   'terminal-close'(id: string): Promise<void>
@@ -183,9 +189,9 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'agent-terminal-screen'(id: string, text: string): Promise<void>
   'agent-terminal-close'(id: string): Promise<void>
   'clipboard-text'(): Promise<string>
-  files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read'): Promise<FileResult>
-  'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
-  'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<Chat>
+  files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read', chatId?: string, treeRoot?: string): Promise<FileResult>
+  'file-explorer'(projectId: string, directory: number, parts: string[], chatId?: string, treeRoot?: string): Promise<void>
+  'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy; gitChoices?: GitChoice[] }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>

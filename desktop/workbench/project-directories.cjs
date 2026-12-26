@@ -25,4 +25,39 @@ function describeProjectDirectories(project, locationId) {
   ].filter(Boolean).join('\n');
 }
 
-module.exports = { formatMissingProjectDirectories, describeProjectDirectories, fileReferenceInstruction };
+function bindingFor(chat, directory) {
+  return chat?.gitWorktrees?.find(entry => entry.locationId === directory.locationId && entry.projectPath === directory.path);
+}
+
+// Keep the configured project immutable. A location can have more than one project directory.
+function projectForChat(project, chat) {
+  const bindings = chat?.gitWorktrees;
+  if (!bindings?.length && !project.directories?.some(dir => dir.worktreeRoot || dir.worktreeSetup)) return project;
+  if (bindings?.length && (chat.projectId !== project.id || bindings.some(binding =>
+    !project.directories.some(dir => bindingFor(chat, dir) === binding)))) {
+    throw new Error('工作树与项目目录不匹配，请先在 Git 面板解除绑定。');
+  }
+  return { ...project, directories:project.directories.map(directory => {
+    const binding = bindingFor(chat, directory);
+    const {worktreeRoot,worktreeSetup,...settings} = directory;
+    if (!binding) return settings;
+    const gitWorktree = {root:binding.root,source:binding.projectPath};
+    return {...settings, path:binding.path, ...(directory.locationId !== 'local' && {gitWorktree})};
+  }) };
+}
+
+function gitDirectorySettings(directory, location, previous) {
+  const path = require('node:path');
+  const root = (directory.worktreeRoot ?? previous?.worktreeRoot ?? '');
+  const setup = (directory.worktreeSetup ?? previous?.worktreeSetup ?? '');
+  if (typeof root !== 'string' || root.length > 2000 || /[\0\r\n]/.test(root) ||
+      root.trim() && !(location.type === 'local' ? path.isAbsolute(root.trim()) : /^(?:\/|~\/)/.test(root.trim()))) {
+    throw new Error('请为工作树根目录填写绝对路径，或留空使用仓库同级目录。');
+  }
+  if (typeof setup !== 'string' || setup.length > 1000 || /[\x00-\x1f\x7f]/.test(setup)) {
+    throw new Error('初始化命令应为单行，最多 1000 个字符。');
+  }
+  return { ...(root.trim() && {worktreeRoot:root.trim()}), ...(setup.trim() && {worktreeSetup:setup.trim()}) };
+}
+
+module.exports = { formatMissingProjectDirectories, describeProjectDirectories, fileReferenceInstruction, bindingFor, projectForChat, gitDirectorySettings };

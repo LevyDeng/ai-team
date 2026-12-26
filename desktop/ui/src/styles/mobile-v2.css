@@ -126,6 +126,14 @@ html[data-mobile-workbench=v2] [data-mobile-tools] .tools-drawer[data-choosing] 
   font-size: 14px;
 }
 [data-choosing] .mobile-tools svg:last-child { margin-left: auto; color: var(--text-muted); }
+@container mobile-workspace (max-height: 375px) {
+  html[data-mobile-workbench=v2] [data-mobile-tools] .tools-drawer[data-choosing] { width: min(320px, 100%); }
+  [data-choosing] .mobile-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-choosing] .mobile-tools button { gap: 7px; padding-inline: 8px; }
+}
+@container mobile-workspace (max-width: 345px) {
+  .tools-drawer:not([data-choosing]) .mobile-tools button { font-size: 12px; padding-inline: 2px; }
+}
 .chat-role-shortcuts button { min-height: 40px; max-width: 100%; }
 .chat-role-shortcuts button span { overflow: hidden; text-overflow: ellipsis; }
 

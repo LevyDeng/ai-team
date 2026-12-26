@@ -97,7 +97,8 @@ function requestId() {
   return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-')
 }
 
-export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, openRun }: {
+export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, openRun, finishing }: {
+  finishing?: boolean
   chat: Chat; roles: Role[]; chats: Chat[]; proposalMessage?: Message
   templates: WorkflowDefinition[]; openRun: (id: string) => void
 }) {
@@ -131,7 +132,7 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, 
   const template = templates.find(item => item.id === templateId)
   const definition = definitions.find((item) => item.id === selection)
   const run = runs.find((item) => item.id === runId) || runs.find(active) || runs.at(-1)
-  const working = runs.some(active)
+  const working = Boolean(finishing) || runs.some(active)
   const effectivePlannerId = enabledRoles.some((role) => role.id === plannerId) ? plannerId : (roster[0]?.id || enabledRoles[0]?.id || '')
 
   async function generateWorkflowPlan() {
