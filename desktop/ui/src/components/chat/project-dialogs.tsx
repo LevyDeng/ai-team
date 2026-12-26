@@ -31,6 +31,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
   const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? (initialRoleId ? [initialRoleId] : []))
   const [defaults, setDefaults] = useState<string[]>(chat?.defaultReplyRoleIds ?? [])
   const [name, setName] = useState(chat?.name ?? '')
+  const [withoutMemory, setWithoutMemory] = useState(false)
   const [moderator, setModerator] = useState(chat?.moderatorRoleId ?? '')
   const [compression, setCompression] = useState(chat?.moderatorCompression !== false)
   const [allowed, setAllowed] = useState(String(chat?.aiInvites?.allowed ?? ''))
@@ -91,7 +92,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
       const value = {
         name, roleIds: selected, defaultReplyRoleIds: selected.filter(id => defaults.includes(id)),
         moderatorRoleId: selected.length > 1 && eligible.includes(moderator) ? moderator : '',
-        moderatorCompression: compression, aiInvites,
+        moderatorCompression: compression, aiInvites, ...(!chat && withoutMemory ? { withoutMemory } : {}),
       }
       if (chat) await desk!['chat-save']({ id: chat.id, ...value })
       else onCreated((await desk!['chat-add']({ projectId: project.id, ...value })).id)
@@ -99,6 +100,10 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
     }, chat ? '无法保存对话设置。' : '无法创建对话。')
   }}>
     <h2>{chat?.disbandedAt ? '群聊已解散' : chat ? '对话设置' : '新建对话'}</h2>
+    {desk?.memory && !desk.isMobileWeb && !chat?.disbandedAt && (chat ?
+      <Button type="button" size="sm" variant="outline" onClick={() => window.deskMemory.open({
+        projectId:project.id, chatId:chat.id, tab:'scope' })}>会话与角色记忆设置</Button> :
+      <label><input type="checkbox" checked={withoutMemory} onChange={event => setWithoutMemory(event.target.checked)} /> 无记忆会话（不读取、不整理）</label>)}
     {chat && !chat.disbandedAt && onOpenRoleSettings && <section className="chat-settings-section">
       <h3>本对话角色设置</h3>
       <div className="chat-settings-actions chat-role-shortcuts">

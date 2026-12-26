@@ -1,0 +1,372 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {randomUUID} = require('node:crypto');
+const {EventEmitter} = require('node:events');
+const {PassThrough} = require('node:stream');
+const {Store} = require('../workbench/store.cjs');
+const {Agents} = require('../workbench/agents.cjs');
+const {create} = require('../workbench/memory-service.cjs');
+const {resolve} = require('../workbench/memory-policy.js');
+const {prepare,select} = require('../workbench/memory-recall.cjs');
+
+function fixture(t, {fetch, locations={}} = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'team-memory-'));
+  const store = new Store(dir,dir,{keepOpen:true});
+  const [project] = store.state.projects;
+  const [a,b] = store.state.roles;
+  const chat = store.createChat({projectId:project.id,roleIds:[a.id,b.id]});
+  const keys = new Map();
+  const vault = {has:key=>keys.has(key),get:key=>keys.get(key),set:(k,v)=>keys.set(k,v),remove:key=>keys.delete(key)};
+  const agents = new Agents(store,vault,locations,()=>{});
+  const {rpc,library,organizer} = create({store, vault, agents, fetch});
+  const ctx = {projectId:project.id,chatId:chat.id,roleId:a.id};
+  const settings = (scope,fields={}) => {
+    const config = library.config();
+    return rpc({action:'settings',...ctx,...(scope==='global'?config:{}),scope,version:config.version,...fields});
+  };
+  const global = value => settings('global',{enabled:true,modelRoleId:a.id,...value});
+  const change = value => rpc({action:'save',scope:'team',text:'Fixture entry',tags:[],...ctx,requestId:randomUUID(),...value});
+  const list = () => library.list(project.id);
+  const user = text => store.message(chat.id,{kind:'user',status:'accepted',text});
+  const turn = text => {
+    const message = user(text);
+    organizer.begin(chat,[a.id],message);
+    organizer.finish(chat);
+    return message;
+  };
+  const due = () => store.database.use(db=>db.exec('UPDATE memory_tasks SET due=0'));
+  t.after(()=>{
+    agents.close();
+    organizer.close();
+    store.close();
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});
+  });
+  return {dir,store,project,a,b,chat,agents,vault,ctx,rpc,library,organizer,settings,global,change,list,user,turn,due};
+}
+
+test('Master, chat privacy, per-chat roles, chat, project and role defaults resolve without overwriting each other',t=>{
+  const f=fixture(t);
+  const mode = () => resolve(f.library.config(),f.ctx).mode;
+  assert.equal(mode(),'off');
+  f.global({});
+  for (const [layer,value] of [['role','read'],['project','off'],['chat','full'],['chatRole','collect']]) {
+    f.settings(layer,{mode:value});
+    assert.equal(mode(),value);
+  }
+  assert.equal(resolve(f.library.config(),{...f.ctx,roleId:f.b.id}).mode,'full');
+  assert.equal(resolve(f.library.config(),{...f.ctx,engine:'slack-chat'}).mode,'off');
+  f.global({enabled:false});
+  assert.equal(mode(),'off');
+  f.global({enabled:false,collectWhileOff:true});
+  assert.equal(mode(),'collect');
+  f.settings('private',{private:true});
+  assert.equal(mode(),'off');
+  f.global({});
+  assert.equal(mode(),'off');
+  f.settings('private',{private:false});
+  for (const [layer,value] of [['chatRole','full'],['chat','off'],['project','read'],['role','full']]) {
+    f.settings(layer,{mode:''});
+    assert.equal(mode(),value);
+  }
+  assert.throws(()=>f.settings('chat',{mode:'bad'}));
+  assert.throws(()=>f.settings('chatRole',{roleId:'fake',mode:'full'}));
+  assert.throws(()=>f.settings('global',{version:0}));
+});
+test('Durable manual writes, scope isolation, retry keys, source visibility and deletion',async t=>{
+  const f=fixture(t);
+  f.global({});
+  const m = f.user('Only for the designated role.');
+  const req={scope:'role',messageId:m.id,pinned:true,requestId:randomUUID()};
+  const id=f.change(req);
+  assert.equal(f.change(req),id);
+  assert.equal(f.list().length,1);
+  assert.throws(()=>f.change({...req,text:'conflict'}));
+  assert.equal(f.rpc({action:'sources',...f.ctx,id,version:1})[0].text,m.text);
+  const view = await prepare(f.library,f.ctx,'');
+  assert.ok(view.key);
+  assert.equal((await prepare(f.library,{...f.ctx,roleId:f.b.id},'')).key,'');
+  const other=f.store.saveProject({name:'Other',directories:f.project.directories,roleIds:[f.a.id]});
+  const alt=f.store.createChat({projectId:other.id,roleIds:[f.a.id]});
+  const target={projectId:other.id,roleId:f.a.id,chatId:alt.id};
+  assert.equal((await prepare(f.library,target,'')).key,'');
+  assert.throws(()=>f.change({...target,messageId:m.id}));
+  f.change({scope:'preference',text:'Shared preference',pinned:true});
+  assert.equal((await prepare(f.library,target,'')).key,'');
+  f.global({preferences:true});
+  assert.ok((await prepare(f.library,target,'')).key);
+  const store = new Store(f.dir,f.dir);
+  const restored = create({store,vault:f.vault,agents:{}});
+  assert.equal(restored.library.list(f.project.id).length,2);
+  assert.equal(restored.library.config().preferences,true);
+  restored.organizer.close(); store.close();
+  f.change({id,scope:'role',version:1,text:'Revised'});
+  assert.throws(()=>view.check());
+  assert.throws(()=>f.change({id,version:1}));
+  m.text='Replaced original';
+  assert.equal(f.list().find(e=>e.id===id).status,'invalid');
+  assert.throws(()=>f.rpc({action:'sources',...f.ctx,id,version:2}));
+  f.change({action:'delete',id,version:2});
+  assert.equal(f.list().length,1);
+});
+test('Only explicit opt-in can keep collection running while disabled. Re-enabling never backfills',async t=>{
+  const f=fixture(t);
+  f.global({});
+  f.change({pinned:true});
+  f.turn('queued before disabling');
+  assert.equal(f.organizer.status().pending,1);
+  f.global({enabled:false});
+  assert.equal(f.organizer.status().pending,0);
+  f.turn('not for collection');
+  assert.equal((await prepare(f.library,f.ctx,'')).key,'');
+  assert.equal(f.list().length,1);
+  f.global({enabled:false,collectWhileOff:true});
+  f.turn('collect this one');
+  assert.equal((await prepare(f.library,f.ctx,'')).key,'');
+  assert.equal(f.organizer.status().pending,1);
+  f.global({});
+  assert.ok((await prepare(f.library,f.ctx,'')).key);
+  const prompts=[];
+  f.agents.run=async (id,role,p,s,summary,{moderatorTask:task})=>{
+    prompts.push(task.prompt);
+    return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'Topic digest',items:[]})};
+  };
+  f.due();await f.organizer.pump();
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/collect this one/);
+  assert.doesNotMatch(prompts[0],/queued before|not for collection/);
+  assert.equal(f.list().length,2);
+  f.settings('private',{private:true});
+  const m=f.turn('private user text');
+  assert.throws(()=>f.change({messageId:m.id}));
+  assert.throws(()=>f.organizer.history(f.project.id,[f.chat.id]));
+  assert.equal(f.organizer.status().pending,0);
+});
+test('Background summaries only see permitted rows and distinguish claims from explicit user facts',async t=>{
+  const f=fixture(t);
+  f.global({dailyLimit:1});
+  f.settings('chatRole',{roleId:f.b.id,mode:'read'});
+  const first=f.user('Always generate offline reports');
+  f.organizer.begin(f.chat,[f.a.id,f.b.id],first);
+  for (const [role,text] of [[f.a,'A tentative lesson'],[f.b,'HIDDEN_REPLY']]) {
+    f.store.message(f.chat.id,{kind:'assistant',roleId:role.id,status:'complete',text});
+  }
+  f.store.message(f.chat.id,{kind:'user',text:'token=hidden-value',status:'accepted'});
+  f.organizer.finish(f.chat);
+  assert.equal(f.organizer.status().pending,2);
+  let call;
+  f.agents.run=async (id,role,project,signal,summary,{moderatorTask:task})=>{
+    call={id,role,project,task};
+    return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'Reports and lessons',
+      items:[{kind:'preference',source:0,text:first.text,tags:['reports']},{kind:'lesson',source:1,text:'Proposed lesson',tags:[]},
+        {kind:'fact',source:0,text:'Unsupported claim',tags:[]},{kind:'fact',source:20,text:'Unknown source',tags:[]}]})};
+  };
+  f.due();await f.organizer.pump();
+  assert.equal(call.id,null);
+  assert.equal(call.role.id,f.a.id);
+  assert.match(call.task.prompt,/tentative lesson/);
+  assert.doesNotMatch(call.task.prompt,/HIDDEN_REPLY|hidden-value/);
+  assert.equal(f.list().length,4);
+  assert.equal(f.list().find(e=>e.kind==='preference').status,'active');
+  assert.equal(f.list().filter(e=>e.status==='pending').length,3);
+  assert.ok(f.list().every(e=>e.projectId===f.project.id));
+  assert.equal(f.chat.messages.length,4);
+  const manual=f.list().find(e=>e.kind==='preference');
+  f.change({action:'delete',id:manual.id,version:manual.version});
+  assert.ok(!f.list().some(e=>e.kind==='summary'));
+  assert.equal(f.organizer.history(f.project.id,[f.chat.id]),1);
+  await f.organizer.pump();
+  assert.equal(f.organizer.status().used,1);
+  assert.equal(f.organizer.status().pending,1);
+});
+test('Turning off stops queued work and rejects late model results',async t=>{
+  const f=fixture(t);
+  f.global({});
+  f.turn('Old request');
+  let finish,signal;
+  f.agents.run=async (id,r,p,s,summary,{moderatorTask:task})=>new Promise(resolve=>{
+    signal=s;finish=()=>resolve({status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'discard me',items:[]})});
+  });
+  f.due();const pending=f.organizer.pump();
+  f.global({enabled:false});
+  assert.equal(signal.aborted,true);
+  finish();await pending;
+  assert.equal(f.organizer.status().pending,0);
+  assert.deepEqual(f.list(),[]);
+});
+test('Ranked matches are bounded and vectors are opt-in, cached, and fall back on failure',async t=>{
+  const requests=[];
+  const f=fixture(t,{fetch:async (url,options)=>{
+    const input=JSON.parse(options.body).input;
+    requests.push(input);
+    return {ok:true,json:async()=>({data:input.map((text,index)=>({index,embedding:index===0||text==='Exact concept'?[0,1]:[1,0]}))})};
+  }});
+  f.global({});
+  const target=f.change({text:'Exact concept'});
+  for (let i=0;i<7;i++) f.change({text:'Offline build reports '+i});
+  assert.equal((await select(f.library,f.ctx,'offline build')).refs.length,5);
+  assert.equal((await select(f.library,f.ctx,'unrelated')).refs.length,0);
+  assert.equal(requests.length,0);
+  assert.throws(()=>f.global({endpoint:'http://example.invalid/embed',embeddingModel:'fixture'}));
+  f.global({endpoint:'http://localhost:8888/v1/embeddings',embeddingModel:'fixture'});
+  assert.deepEqual((await select(f.library,f.ctx,'unrelated')).refs,[{id:target,version:1}]);
+  await select(f.library,f.ctx,'another');
+  assert.equal(requests[1].length,1);
+  f.library.fetch=async()=>{throw new Error('Unavailable');};
+  const result = await select(f.library,f.ctx,'offline build');
+  assert.equal(result.refs.length,5);
+  assert.ok(result.warning);
+});
+test('Explicit user requests respect collection mode, preserve old decisions and require conflict resolution',t=>{
+  const f=fixture(t);
+  f.global({modelRoleId:''});
+  f.turn('记住：Choose the legacy build pipeline');
+  f.turn('记住：Choose the legacy build pipeline');
+  assert.equal(f.list().length,1);
+  const original=f.list()[0];
+  assert.equal(original.sources.length,2);
+  f.settings('chat',{mode:'read'});
+  f.turn('记住：Do not record this');
+  assert.equal(f.list().length,1);
+  f.settings('chat',{mode:'collect'});
+  f.turn('记住：Choose the new build pipeline');
+  const next=f.list().find(e=>e.status==='pending');
+  assert.equal(next.related.id,original.id);
+  f.change({id:next.id,version:next.version,text:next.text,replaceRelated:true});
+  assert.equal(f.list().find(e=>e.id===original.id).status,'inactive');
+  assert.equal(f.list().find(e=>e.id===next.id).status,'active');
+});
+test('A detached local task only stores IDs and rechecks a different chat source and the master switch',async t=>{
+  const f=fixture(t);
+  f.global({});
+  const source=f.user('Cross-session evidence');
+  f.change({messageId:source.id,pinned:true,text:'Private user preference'});
+  const other=f.store.createChat({projectId:f.project.id,roleIds:[f.a.id]});
+  const ctx={...f.ctx,chatId:other.id};
+  const selected=await select(f.library,ctx,'test');
+  assert.doesNotMatch(JSON.stringify(selected),/Private user preference/);
+  const store={state:{...f.store.state,chats:[other]},database:{use(fn){
+    const db=new (require('node:sqlite').DatabaseSync)(f.store.file,{readOnly:true});
+    try { return fn(db); } finally { db.close(); }
+  }}};
+  const library=new (require('../workbench/memory-library.cjs').MemoryLibrary)({store,readOnly:true});
+  const first=await prepare(library,ctx,'test',undefined,selected);
+  const value={prompt:'Fixture'};
+  first.append(value);
+  assert.match(value.prompt,/Private user preference/);
+  f.global({enabled:false});
+  assert.throws(()=>first.check());
+  assert.equal((await prepare(library,ctx,'test',undefined,selected)).key,'');
+  f.global({});
+  source.text='Changed';f.store.save();
+  assert.equal((await prepare(library,ctx,'test',undefined,selected)).key,'');
+});
+test('Only published workflow results are summarized, with durable tasks across restarts',async t=>{
+  const f=fixture(t);
+  f.global({});
+  f.organizer.begin(f.chat,[f.a.id]);
+  f.store.message(f.chat.id,{kind:'user',workflowInstruction:true,text:'Hidden task',status:'accepted'});
+  f.store.message(f.chat.id,{kind:'assistant',roleId:f.a.id,workflowAttemptId:'attempt',text:'Hidden step',status:'complete'});
+  f.store.message(f.chat.id,{kind:'assistant',workflowRunId:'run',workflowResult:true,text:'Published outcome',status:'complete'});
+  f.organizer.finish(f.chat,true);
+  f.organizer.close();
+  const store=new Store(f.dir,f.dir);
+  let prompt;
+  const {organizer}=create({store,vault:f.vault,agents:{run:async (id,role,p,s,summary,{moderatorTask})=>{
+    prompt=moderatorTask.prompt;
+    return {status:'complete',text:'{"nonce":"mismatched","items":[],"summary":"Wrong"}'};
+  }}});
+  try {
+    assert.equal(organizer.status().pending,1);
+    await organizer.pump();
+    assert.match(prompt,/Published outcome/);
+    assert.doesNotMatch(prompt,/Hidden/);
+    assert.deepEqual(f.list(),[]);
+    assert.ok(organizer.status().notice);
+  } finally {organizer.close();store.close();}
+});
+test('Codex digest is a detached, tool-isolated job with a fixture upstream', {timeout:45000},async t=>{
+  try { require('../workbench/agents.cjs').findExecutable({engine:'codex'}); }
+  catch {t.skip('No native Codex installed');return;}
+  const f=fixture(t);
+  const role=f.store.saveRole({...f.a,provider:'gemini',baseUrl:'https://fixture.invalid',model:'fixture-model',allowLocationTools:false});
+  f.vault.set('api:'+role.id,'fixture-only');
+  let prompt, calls=0;
+  const agents=new Agents(f.store,f.vault,{},()=>assert.fail('A digest must stay outside the public chat'),{fetch:async(url,options)=>{
+    calls++;
+    prompt=JSON.parse(options.body).messages.map(m=>typeof m.content==='string'?m.content:m.content.map(p=>p.text).join('\n')).join('\n');
+    const nonce=prompt.match(/"nonce":"([^"]+)"/)?.[1];
+    const content=JSON.stringify({nonce,summary:'Fixture digest',items:[]});
+    return new Response('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}],usage:{prompt_tokens:300,completion_tokens:20}})+'\n\ndata: [DONE]\n\n');
+  }});
+  f.organizer.agents=agents;
+  t.after(()=>agents.close());
+  f.global({});
+  f.turn('Only this public request');
+  f.due();
+  await f.organizer.pump();
+  assert.equal(calls,1);
+  assert.match(prompt,/Only this public request/);
+  assert.match(prompt,/"nonce":"[^"]+"/);
+  assert.equal(f.list()[0]?.text,'Fixture digest',f.organizer.status().notice);
+  assert.equal(f.chat.messages.length,1);
+  assert.equal(f.chat.nativeSessions,undefined);
+});
+test('Only the targeted role receives private background. Resume, edits and disablement use safe session bindings',async t=>{
+  const requests=[];
+  const locations={async runner(){return {file:'/tmp/fixture.py',client:{
+    forwardIn(host,port,callback){callback(null,39090);},unforwardIn(host,port,callback){callback();},
+    exec(command,callback){
+      const stream=new EventEmitter();
+      stream.stderr=new PassThrough();
+      stream.close=()=>{};
+      stream.write=line=>{
+        const request=JSON.parse(line);
+        const args=request.command;
+        const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1];
+        requests.push(request);
+        queueMicrotask(()=>{
+          for(const event of [{type:'system',subtype:'init',session_id:id},
+            {type:'assistant',session_id:id,message:{content:[{type:'text',text:'Public reply'}]}},
+            {type:'result',session_id:id,is_error:false}]) stream.emit('data',Buffer.from(JSON.stringify(event)+'\n'));
+          stream.emit('exit',0);stream.emit('close');
+        });
+      };
+      callback(null,stream);
+    }
+  }};}};
+  const f=fixture(t,{locations});
+  f.store.state.locations.push({id:'remote-fixture',type:'ssh',control:'ssh',os:'linux',host:'example.test',port:22,username:'fixture'});
+  f.project.directories.push({locationId:'remote-fixture',path:'/tmp/fixture'});
+  const roles=[f.a,f.b].map(role=>f.store.saveRole({...role,engine:'claude',provider:'native',locationId:'remote-fixture',model:'fixture',effort:'high',allowLocationTools:false}));
+  f.global({modelRoleId:''});
+  const id=f.change({scope:'role',pinned:true,text:'PRIVATE_FIRST_MARKER'});
+  const send=async index=>{
+    f.user('Test '+requests.length);
+    const reply=await f.agents.run(f.chat.id,roles[index],f.project,AbortSignal.timeout(6000));
+    assert.equal(reply.status,'complete',reply.note);
+    return reply;
+  };
+  const first=await send(0);
+  assert.match(requests[0].input,/PRIVATE_FIRST_MARKER/);
+  assert.deepEqual(first.memoryRefs,[{id,version:1}]);
+  const second=await send(0);
+  assert.equal(second.memoryReused,true);
+  assert.equal(first.agentSessionId,second.agentSessionId);
+  assert.doesNotMatch(requests[1].input,/PRIVATE_FIRST_MARKER/);
+  await send(1);
+  assert.doesNotMatch(requests[2].input,/PRIVATE_FIRST_MARKER/);
+  f.change({id,version:1,scope:'role',pinned:true,text:'PRIVATE_NEW_MARKER'});
+  const edited=await send(0);
+  assert.notEqual(first.agentSessionId,edited.agentSessionId);
+  assert.match(requests[3].input,/PRIVATE_NEW_MARKER/);
+  assert.doesNotMatch(requests[3].input,/PRIVATE_FIRST_MARKER/);
+  f.global({enabled:false});
+  const clean=await send(0);
+  assert.notEqual(clean.agentSessionId,edited.agentSessionId);
+  assert.doesNotMatch(requests[4].input,/PRIVATE_/);
+  assert.doesNotMatch(JSON.stringify(f.store.messagePage(f.chat.id)),/PRIVATE_|memoryRefs/);
+  assert.doesNotMatch(JSON.stringify(f.store.summary()),/PRIVATE_/);
+});

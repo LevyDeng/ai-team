@@ -57,6 +57,7 @@ export interface HandoffProposal {
   targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
 }
 export interface Message extends MessageCache {
+  memoryCount?: number; memoryWarning?: string
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activity?: string; activityDetail?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]
@@ -128,6 +129,7 @@ export interface WorkspaceSnapshot {
   appVersion: string
 }
 interface Desk extends ManagementDesk, WorkflowDesk {
+  memory?(input: Record<string, unknown>): Promise<unknown>
   platform?: 'darwin' | 'win32' | 'linux'
   isMobileWeb?: boolean
   snapshot(): Promise<WorkspaceSnapshot>

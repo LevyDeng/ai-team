@@ -280,18 +280,24 @@ class Agents {
   }
   async run(chatId, role, project, signal, summary = false, context = {}) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
-    const detached = ['workflow-plan', 'model-fingerprint'].includes(moderation?.kind) && chatId === null;
+    const detached = ['workflow-plan', 'model-fingerprint', 'memory'].includes(moderation?.kind) && chatId === null;
     if (moderation?.kind === 'model-fingerprint') role = {...role, modelFingerprint:true};
     const goalTask = moderation?.diagnosticKind === 'goal-brief' ? 'brief' : moderation?.goalPhase;
-    if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
+    if (['workflow-route','workflow-plan','workflow-goal-decision','model-fingerprint','memory'].includes(moderation?.kind)) role = {...role, codexDesktopTools:false, workflowRouting:true};
     const location = this.store.get('locations', role.locationId);
     const directory = project.directories.find(d => d.locationId === location.id);
     if (!directory) throw new Error(formatMissingProjectDirectories(project, [role], () => location.name || location.id));
-    let nativeSession, stepToolNamespace;
+    let nativeSession, stepToolNamespace, memory;
     if (!moderation&&!summary) {
       const runId=context.workflowContextRunId;
       const chat = this.store.get('chats',chatId);
       const workflow = runId ? chat.workflowRuns?.find(run=>run.id===runId) : context.workflowAttemptId ? chat.workflow : undefined;
+      if (this.memory) {
+        const query = workflow ? (workflow.goal || workflow.title || '') :
+          chat.messages.findLast(m => m.kind === 'user' && !m.workflowInstruction && !m.workflowRunId)?.text || '';
+        memory = await require('./memory-recall.cjs').prepare(this.memory,
+          { chatId, projectId:project.id, roleId:role.id }, query, signal, context.memorySelection);
+      }
       const sessions=require('./native-sessions.cjs');
       const mode=workflow?sessions.workflowSessionScope(chat,workflow,role.id,Boolean(runId)):runId?'step':'chat';
       const isolatedStep = mode==='step';
@@ -301,7 +307,7 @@ class Agents {
           desktopHome:usesDesktopLogin(role)?this.desktopHome():'',env:location.type==='local'?this.environment(role):{},
           apiKey:role.provider!=='native'?this.vault.get('api:'+role.id)||'':'',relayReplies:context.relayReplies,
           sessionRun:mode==='run'||context.workflowBatchKey?workflow:undefined,historyContext:workflow?context:undefined,
-          batchKey:context.workflowBatchKey,inputContext:context.workflowInputContext,namespaceOnly:isolatedStep});
+          batchKey:context.workflowBatchKey,inputContext:context.workflowInputContext,namespaceOnly:isolatedStep,memoryKey:memory?.key});
         if (isolatedStep) stepToolNamespace=binding.namespace;
         else nativeSession=binding;
       }
@@ -333,6 +339,8 @@ class Agents {
         ...(sentLessons&&{observations:sentLessons}),
         excerpt:require('./workflow-batches.cjs').bounded(value.prompt,4096),
       };
+      // Private background is never part of the history tool, transcript or public workflow manifest.
+      memory?.append(value, nativeSession);
       return value;
     };
     let transfer=makeTransfer(),prompt=transfer.prompt;
@@ -359,7 +367,9 @@ class Agents {
     const previousCodexTotal = nativeSession?.resumed && nativeSession.record.status === 'ready'
       ? nativeSession.record.codexTotal : undefined;
     if(context.workflowAttemptId){message.workflowAttemptId=context.workflowAttemptId;message.workflowSubmitted=false;}
-    const submitted=()=>{
+    const submitted=(checked=false)=>{
+      if (!checked) memory?.check();
+      memory?.record(message,nativeSession);
       if(context.workflowAttemptId)message.workflowSubmitted=true;
       if (transfer.manifest) {
         const {brief,...manifest}=transfer.manifest;
@@ -564,6 +574,7 @@ class Agents {
               launchSession?.resumed ? launchSession.id : '',nativeSession.record.createdAt);
           } catch { /* Optional telemetry must not interrupt a turn. */ }
         }
+        memory?.check();
         const child = spawn(launch.command, launch.args, { cwd: directory.path, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         reportGoalProgress('starting');
         if(context.workflowAttemptId&&role.engine==='opencode'&&child.pid)message.workflowSubmitted=true;
@@ -599,7 +610,7 @@ class Agents {
             if(signal.aborted || context.workflowAttemptId)await treeStop;
           }
         } else {
-          child.stdout.on('data', consume);child.stdin.on('error', () => {});submitted();
+          child.stdout.on('data', consume);child.stdin.on('error', () => {});submitted(true);
           const completion=waitForCliExit(child, code => {const detail=state.error || state.warning || errors;
             const needsZCodeLogin=role.engine==='zcode' && /select a model|not logged in|authentication required/i.test(detail);
             const error=new Error(needsZCodeLogin ? '请先登录 ZCode 并设置默认模型。可在角色连接配置中登录智谱账号。' : role.engine==='zcode' ? 'ZCode 运行未完成（退出码 '+code+'）。请查看任务输出。' : 'Agent exited with code ' + code + '. ' + detail);

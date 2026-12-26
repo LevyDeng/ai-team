@@ -1496,6 +1496,11 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--memory-only')) {
+    const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    emit();
+    return require('./memory-smoke.cjs').run({evaluate,until,fixture,mode,window});
+  }
   assert.equal(mode, stage === '2' ? 'v2' : 'legacy');
   if (stage === '1') {
     const { chat, roles } = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));

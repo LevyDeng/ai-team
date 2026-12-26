@@ -194,6 +194,9 @@ const mcpTunnels = new (require('./mcp-tunnels.cjs').McpTunnels)({
   },
 });
 const agents = new Agents(store, vault, locations, publishMessage, { fetch: providerFetch, network });
+const memory = require('./memory-service.cjs').create({
+  store, agents, vault, busy: id => quitting || busyRole(id) || running.size >= store.state.settings.maxJobs
+});
 if (process.platform === 'win32') agents.mcpTunnels = mcpTunnels;
 const projectImporter = new (require('./import-projects.cjs').ProjectImporter)({ store, locations, agents, emit });
 const geminiWeb = new GeminiWeb({store, emit:agents.emit, open:url=>shell.openExternal(url), copy:writeClipboardText,readClipboard:readClipboardText});
@@ -318,7 +321,7 @@ function handle(name, fn, withSender=false) {
     const result = await (withSender?fn(event.sender,...args):fn(...args)); return result;
   });
 }
-function busyRole(id) { return [...running.values()].some(job => job.roleId === id || job.roleIds.includes(id))||interactiveAgents.list().some(e=>e.roleId===id&&e.state!=='ended'); }
+function busyRole(id) { return memory.organizer.active?.roleId === id || [...running.values()].some(job => job.roleId === id || job.roleIds.includes(id))||interactiveAgents.list().some(e=>e.roleId===id&&e.state!=='ended'); }
 function localExecutable(role) { try { return findExecutable(role); } catch { return ''; } }
 function ensureCliReady(role) {
   if (cliUpdates.isInstalling(role)) throw new Error('角色「' + role.name + '」使用的 CLI 正在更新，请稍后重试。');
@@ -342,6 +345,7 @@ function renderBadges(count) {
   if(!count)workbenchWindow?.flashFrame(false);
 }
 handle('snapshot', snapshot);
+handle('memory', input => memory.rpc(input));
 handle('project-select', id => store.selectProject(id));
 handle('project-order', (order, direction) => store.sortProjects(order, direction));
 handle('project-search', (id, query) => store.searchProject(id, query));
@@ -583,7 +587,7 @@ handle('role-delete', id => {
   vault.remove('api:' + id);
   if (vault.has(slackTokenKey(id))) vault.remove(slackTokenKey(id));
   store.state.workflowPriorities = store.state.workflowPriorities.map(rule => ({...rule,candidates:rule.candidates.filter(candidate => candidate.roleId !== id)})).filter(rule => rule.candidates.length);
-  store.save(); emit();
+  store.save(); memory.cleanup(); emit();
 });
 handle('location-save', async value => {
   const previous = value?.id ? store.state.locations.find(l => l.id === value.id) : null;
@@ -705,10 +709,23 @@ handle('project-delete', async id => {
   store.state.chats=allChats.filter(chat=>chat.projectId!==id);
   try { store.save(); }
   catch (error) { store.state.projects=projects;store.state.chats=allChats;throw error; }
+  memory.cleanup();
   for (const manager of terminalManagers.values()) manager.closeProject(id);
   emit(); updateBadges(); return true;
 });
-handle('chat-add', value => { const chat = store.createChat(value); emit(); return chat; });
+handle('chat-add', value => {
+  const chat = store.createChat(value);
+  if (value.withoutMemory === true) {
+    try {
+      memory.library.configure({scope:'private',private:true,chatId:chat.id,version:memory.library.config().version});
+    } catch {
+      store.state.chats = store.state.chats.filter(c => c.id !== chat.id);
+      store.save();
+      throw new Error('无法启用无记忆模式，未创建会话。请检查工作区存储。');
+    }
+  }
+  emit(); return chat;
+});
 const workflowEngine=require('./workflow.cjs');
 const generatedWorkflows=require('./generated-workflow.cjs');
 const goalWorkflows=require('./goal-workflow.cjs');
@@ -840,6 +857,7 @@ function pumpWorkflows(){
   const job={workflow:true,workflowRunId:embedded?flow.id:undefined,flow,controller,forceStopId:randomUUID(),
     roleIds:embedded?workflowRoleIds(flow):chat.roleIds,round:generated?(flow.nodeIndex ?? 0)+1:flow.round,rounds:goal?flow.maxRounds:generated?flow.nodes.length:flow.limit};
   running.set(chat.id,job);
+  memory.organizer.begin(chat, job.roleIds);
   setImmediate(pumpWorkflows);
   const save=()=>{if(!embedded||!groupWorkflows.publish(store,chat,flow))store.save();emit();};
   const currentProject = () => store.get('projects',chat.projectId);
@@ -964,6 +982,7 @@ function pumpWorkflows(){
         if (!goal||flow.phase!=='handoff') flow.reason='未能保存运行结果，请检查工作区存储后重试。';
       }
     }
+    memory.organizer.finish(chat, true);
     if (quitting || !notifications.complete(chat.id,{workflow:true,run:embedded?flow:undefined})) { emit();updateBadges(); }
     if (embedded) inputQueue.kick(chat.id);
     setImmediate(pumpWorkflows);
@@ -1409,7 +1428,7 @@ handle('chat-disband', id => {
   if(chat.inputQueue?.length)throw new Error('请先处理待发送消息。');
   if(chat.scheduledTasks?.length)throw new Error('请先取消此群聊的定时任务。');
   if(chat.draft?.trim()||chat.draftAttachments?.length)throw new Error('请先处理输入框中的草稿和附件。');
-  chat.disbandedAt=Date.now();chat.unread=false;store.save();emit();updateBadges();
+  chat.disbandedAt=Date.now();chat.unread=false;store.save();memory.cleanup();emit();updateBadges();
 });
 handle('chat-role-settings', (chatId, roleId, value) => {
   activeChat(chatId);
@@ -1441,6 +1460,7 @@ handle('chat-delete', id => {
   store.state.chats = previous.filter(c => c.id !== id);
   try { store.save(); }
   catch (error) { store.state.chats = previous; throw error; }
+  memory.cleanup();
   emit();
   updateBadges();
 });
@@ -1704,6 +1724,7 @@ async function startSend(value,inputQueueId) {
     }
   }
   const userMessage = store.message(chat.id, { kind: 'user', text: String(value.text||''), attachments:files, status: 'accepted', summary: Boolean(value.summary), inputQueueId });
+  if (!value.summary && !invocation) memory.organizer.begin(chat,roleIds,userMessage);
   if(!value.summary){chat.maxRounds=requestedRounds;chat.autoStop=autoStop;}chat.lastDiscussion=null;store.save();
   const controller = new AbortController();
   const roles = Object.fromEntries(executionRoleIds.map(id => [id, structuredClone({...effectiveRole(chat, store.get('roles', id)),...value.roleSettings?.[id]})]));
@@ -1793,6 +1814,7 @@ async function startSend(value,inputQueueId) {
     } catch (error) { chat.lastDiscussion={state:'failed',rounds:Math.max(0,job.round-1),maxRounds:rounds,userMessageId:userMessage.id,at:Date.now()};store.message(chat.id, { kind: 'system', text: error.message, status: 'failed' }); }
     finally {
       running.delete(chat.id);store.save();
+      memory.organizer.finish(chat);
       const reply = !controller.signal.aborted && chat.messages.slice(chat.messages.indexOf(userMessage)+1).some(isCompletedReply);
       notifications.complete(chat.id,{reply});
       const unconfirmed=controller.signal.aborted&&chat.messages.slice(chat.messages.indexOf(userMessage)+1).some(message=>message.stopConfirmed===false);
@@ -1819,7 +1841,12 @@ function followLocalTask(chat, task, request) {
   void (async () => {
     let outcome = 'failed', stopConfirmed, finished = false, canRetryStop = false;
     try {
-      if (request) await localExecutor.start(data, task, request, app);
+      if (request) {
+        const query = chat.messages.find(m => m.id === task.id)?.text || '';
+        request.memorySelection = await require('./memory-recall.cjs').select(memory.library,
+          {chatId:chat.id,projectId:chat.projectId,roleId:task.roleId}, query, controller.signal);
+        await localExecutor.start(data, task, request, app);
+      }
       else {
         const stop = localExecutor.readRecord(localExecutor.taskDirectory(data, task.id), 'cancel.json');
         if(stop?.requested){job.forceStopping=Boolean(stop.force);controller.abort();emit();}
@@ -1861,6 +1888,7 @@ function followLocalTask(chat, task, request) {
       running.delete(chat.id);
       store.save();
       if (finished) localExecutor.clear(data, task.id);
+      memory.organizer.finish(chat);
       notifications.complete(chat.id,{reply:outcome==='answered'&&[...received.values()].some(isCompletedReply)});
       inputQueue.settled(chat.id, stopConfirmed === false ? 'stop_unconfirmed' : outcome);
     }
@@ -2373,6 +2401,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     }
     try { inputQueue.close(); } catch (error) { console.error('Could not save the paused queue:', error); }
     for (const job of running.values()) if (!restart || !job.localExecutor) job.controller.abort();
+    memory.organizer.close();
     skills.close();
     agents.close();
     const terminalsClosed = interactiveAgents.closeAll();
@@ -2448,6 +2477,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     if (quitting || sender !== workbenchWindow?.webContents) return { ok: false };
     return macDictation ? macDictation.invoke(action) : winVoiceTyping.invoke(action);
   }, true);
+  memory.organizer.schedule();
   phoneBridge = new (require('./phone-bridge.cjs').PhoneBridge)({
     data, desktopDir: path.join(root, 'desktop'), handlers, snapshot, avatars, attachments, emit, store, useV2: uiV2,
     mcpTunnels: process.platform === 'win32' ? mcpTunnels : undefined,

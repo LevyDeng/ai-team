@@ -26,6 +26,7 @@ const COOKIE_MAX_AGE_SECONDS = 400 * DAY_MS / 1000;
 const INVALID_DEVICE_MESSAGE = '连接授权无效、已过期或被撤销，请输入密钥或重新扫码。';
 
 const BLOCKED_REMOTE_METHODS = new Set([
+  'memory',
   'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings',
   'phone-key-create', 'phone-key-renew',
   'app-update-download', 'app-update-prepare', 'app-update-install', 'app-update-ready',

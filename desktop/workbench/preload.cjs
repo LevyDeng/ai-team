@@ -30,6 +30,7 @@ api['workflow-template-save']=value=>ipcRenderer.invoke('desk:workflow-template-
 for(const name of ['chat-branch','chat-handoff'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
 for(const name of ['workbench-restart','workbench-quit','workbench-support'])api[name]=()=>ipcRenderer.invoke('desk:'+name);
 api.platform = process.platform;
+api.memory = input => ipcRenderer.invoke('desk:memory', input);
 for (const name of ['theme-set','ui-switch','attachment-thumbnail']) api[name] = (...args) => ipcRenderer.invoke('desk:' + name, ...args);
 api.on = (name, callback) => { if (!['state', 'terminal', 'message','agent-terminal','quota','voice-dictation','ui-full-screen'].includes(name)) throw new Error('Invalid event.'); const listener = (_e, value) => callback(value); ipcRenderer.on('desk:' + name, listener); return () => ipcRenderer.removeListener('desk:' + name, listener); };
 api.onFiles = (callback, drag = () => {}) => {

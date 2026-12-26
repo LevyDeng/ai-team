@@ -1,0 +1,333 @@
+(() => {
+  const { modes, labels, key, resolve } = window.deskMemoryPolicy;
+  const rpc = input => window.desk.memory(input);
+  const scopes = { team:'项目全队', role:'指定角色', preference:'我的偏好', topic:'话题摘要' };
+  const kinds = { summary:'话题摘要', fact:'事实', decision:'决策', preference:'偏好', inference:'推测', lesson:'经验', manual:'手动' };
+  const el = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const row = (...children) => {
+    const node = el('div', null, 'mem-row');
+    node.append(...children.filter(Boolean));
+    return node;
+  };
+  const hint = text => el('p',text,'mem-hint');
+  const field = (name, widget) => {
+    const label = el('label',null,'mem-field');
+    label.append(el('span',name),widget);
+    return label;
+  };
+  const input = (value='', placeholder='', type='text') => {
+    const node = el('input');
+    node.type = type;
+    node.placeholder = placeholder;
+    node.value = value;
+    return node;
+  };
+  const select = (choices, value, name) => {
+    const node = el('select');
+    for (const [id,title] of choices) node.add(new Option(title,id));
+    if (value != null) node.value = value;
+    node.setAttribute('aria-label',name);
+    return node;
+  };
+  const toggle = (name, checked, onChange) => {
+    const label = el('label',null,'mem-toggle');
+    const control = el('input');
+    control.type = 'checkbox';
+    control.checked = !!checked;
+    if (onChange) control.onchange = () => onChange(control.checked);
+    label.append(control,el('span',name));
+    return label;
+  };
+  const pairs = values => values.map(item => [item.id,item.name]);
+
+  function open({ projectId, chatId, roleId, messageId, tab='library' } = {}) {
+    if (!window.desk?.memory || document.querySelector('dialog.mem-center')) return;
+    const dialog = el('dialog',null,'mem-center');
+    dialog.setAttribute('aria-label','记忆中心');
+    const head = el('div',null,'mem-head');
+    const tabs = el('div',null,'mem-tabs');
+    const body = el('div',null,'mem-body');
+    const notification = el('div',null,'mem-notice');
+    notification.setAttribute('role','status');
+    const status = el('div',null,'mem-status');
+    let data, config, chat, role, message, busy = false, filter='all', search='';
+    const error = value => {
+      notification.classList.add('mem-error');
+      notification.textContent = value?.message?.replace(/^Error invoking remote method .*?: Error: /, '') || '操作未完成，请刷新后再试。';
+    };
+    async function run(action) {
+      if (busy || !dialog.isConnected) return;
+      busy = true;
+      body.inert = tabs.inert = true;
+      notification.textContent = '';
+      notification.classList.remove('mem-error');
+      try { await action(); } catch (err) { error(err); }
+      finally { busy = false; body.inert = tabs.inert = false; }
+    }
+    const button = (name, action, cls = '') => {
+      const node = el('button',name,cls);
+      node.type = 'button';
+      node.onclick = () => run(action);
+      return node;
+    };
+    const close = button('关闭',() => dialog.close());
+    close.onclick = () => dialog.close();
+    close.setAttribute('aria-label','关闭记忆中心');
+    const refresh = button('刷新',() => load());
+    const ctx = () => ({ projectId,chatId,roleId,engine:role?.engine });
+    const enabled = () => config.enabled || config.collectWhileOff;
+    function showStatus(result) {
+      status.textContent = '今日整理 ' + result.used + ' / ' + config.dailyLimit + ' 次　' +
+        (result.running ? '整理中' : result.pending ? '等待整理 ' + result.pending + ' 条消息' : '暂无排队任务') +
+        (result.notice ? '　' + result.notice : '');
+    }
+    async function load(note='') {
+      data = await rpc({action:'view',projectId,chatId});
+      config = data.config;
+      projectId = data.projectId;
+      chat = data.chats.find(c => c.id === chatId) || data.chats[0];
+      chatId = chat?.id;
+      role = data.roles.find(r => r.id === roleId) || data.roles.find(r => r.id === chat?.roleIds[0]) || data.roles[0];
+      roleId = role?.id;
+      if (messageId) message = await rpc({action:'message',projectId,chatId,messageId});
+      showStatus(data.status);
+      render();
+      notification.textContent = note;
+    }
+    async function settings(scope, values) {
+      await rpc({action:'settings', ...ctx(), version:config.version, scope, ...values});
+      await load('记忆设置已保存');
+    }
+    function render() {
+      head.replaceChildren(el('h2','记忆中心'));
+      const master = toggle('总开关',config.enabled,checked => run(async () => {
+        try { await settings('global',{...config,enabled:checked}); }
+        catch (err) { master.firstChild.checked = config.enabled; throw err; }
+      }));
+      master.classList.add('mem-master');
+      head.append(master,refresh,close);
+      const pages = [['library','记忆库'],['scope','生效范围'],['auto','自动整理'],['history','历史整理']];
+      if (message) pages.push(['message','记住消息'], ...(message.refs.length || message.warning ? [['used','本轮带入']] : []));
+      tabs.replaceChildren();
+      for (const [id,title] of pages) {
+        const item = button(title,() => {tab=id; render();});
+        item.setAttribute('aria-pressed',String(id === tab));
+        tabs.append(item);
+      }
+      body.replaceChildren();
+      body.scrollTop = 0;
+      if (!config.enabled) body.append(el('p',config.collectWhileOff ?
+        '总开关已关闭。回复不带入记忆，允许整理的范围仍会在后台处理新消息并消耗额度。' :
+        '总开关已关闭。已有记忆会保留，回复不带入记忆，后台不收集也不补采。','mem-callout'));
+      if (enabled() && !config.modelRoleId && tab !== 'auto') body.append(hint('尚未选择整理角色。请在「自动整理」中设置后再使用模型总结。'));
+      if (['library','scope','history'].includes(tab) && !message && data.projects.length) {
+        const projects = select(pairs(data.projects),projectId,'选择项目');
+        projects.onchange = () => run(() => {projectId=projects.value; chatId=roleId=undefined; return load();});
+        body.append(field('当前项目',projects));
+      }
+      if (tab === 'auto') return automatic();
+      if (!projectId) { body.append(hint('创建项目后可以设置项目范围和保存记忆。')); return; }
+      if (tab === 'scope') return scopePage();
+      if (tab === 'history') return historyPage();
+      if (tab === 'message') return edit();
+      if (tab === 'used') {
+        body.append(hint(message.reused ? '以下记忆沿用自同一原生会话，本轮未重复追加。' : '以下记忆已随请求发送，模型是否采纳由实际回复决定。'));
+        if (message.warning) body.append(hint(message.warning));
+        for (const ref of message.refs) {
+          const entry = data.items.find(e => e.id === ref.id);
+          if (!entry || entry.status === 'invalid' || entry.version !== ref.version) body.append(hint(entry ? '此记忆已修改或失效。' : '此记忆已删除。'));
+          else body.append(card(entry));
+        }
+        return;
+      }
+      libraryPage();
+    }
+    function scopePage() {
+      const chats = select(pairs(data.chats),chatId,'选择会话');
+      chats.disabled = !!message;
+      chats.onchange = () => run(() => {chatId=chats.value;roleId=undefined;return load();});
+      const roles = select(data.roles.map(r => [r.id,r.name + (chat?.roleIds.includes(r.id) ? '' : '（不在本会话）')]),roleId,'选择角色');
+      roles.onchange = () => run(() => {roleId=roles.value;return load();});
+      body.append(row(chat && field('会话',chats),field('角色',roles)));
+      if (chat) body.append(toggle('无记忆会话',config.privateChats.includes(chatId),
+        checked => run(() => settings('private',{private:checked}))),
+        hint('开启后，本会话所有角色均不读取、不整理、不从消息保存记忆。普通聊天记录和长对话压缩仍按原设置处理。'));
+      const effective = resolve(config,ctx());
+      body.append(el('div',(role?.name || '当前范围') + '　·　' + modes[effective.mode] + '　·　来自' + labels[effective.source],'mem-callout'));
+      const group = el('div',null,'mem-list');
+      const choices = Object.entries(modes);
+      for (const scope of ['chatRole','chat','project','role','global']) {
+        if (scope === 'chat' && !chat || scope === 'chatRole' && !chat?.roleIds.includes(roleId) || scope === 'role' && !role) continue;
+        const name = labels[scope];
+        const parent = scope === 'global';
+        const mode = parent ? config.mode : config.overrides[key(scope,ctx())] || '';
+        const control = select(parent ? choices : [['','继承'], ...choices],mode,name);
+        control.onchange = () => run(async () => {
+          try { await settings(scope,{...(parent ? config : {}),mode:control.value}); }
+          catch (err) { control.value = mode; throw err; }
+        });
+        group.append(field(name,control));
+      }
+      body.append(group,hint('设置即时生效，从上往下取第一个非「继承」的设置。角色默认跨项目生效。仅整理会把新消息交给整理模型，但当前回复不读取记忆。'),
+        hint('总开关和无记忆会话优先。Slack 私信和 Gemini 网页不会自动带入记忆。'));
+    }
+    function automatic() {
+      const off = toggle('总开关关闭后仍自动整理',config.collectWhileOff);
+      const preferences = toggle('跨项目使用「我的偏好」',config.preferences);
+      const models = data.roles.filter(r => r.enabled !== false && ['codex','claude'].includes(r.engine));
+      const roleInput = select([['','不调用整理模型'], ...models.map(r => [r.id,[r.name,r.model || '默认模型',r.location].join(' · ')])],config.modelRoleId,'整理角色');
+      const budget = input(config.dailyLimit,'','number');
+      budget.min = '1'; budget.max = '500';
+      const endpoint = input(config.endpoint,'http://127.0.0.1:11434/v1/embeddings');
+      const model = input(config.embeddingModel,'与接口匹配的向量模型');
+      const apiKey = input('',data.hasKey ? '已保存，留空保留原密钥' : '本地服务可以留空','password');
+      apiKey.autocomplete='new-password';
+      const remove = toggle('移除此接口已保存的密钥',false);
+      body.append(off,hint('默认关闭。勾选后仍遵守各层整理设置，可能消耗额度。不会补采暂停期间的对话。'),
+        preferences,hint('只跨项目使用你手动指定的偏好。自动提取的内容始终留在来源项目。'),
+        el('h3','后台总结'),row(field('整理角色',roleInput),field('每日调用上限',budget)),
+        hint('使用所选角色的模型、账号和运行位置。符合条件的消息会交给它处理，可能消耗额度。约 1 分钟后、累计 8 条消息或工作流结束后自动整理。'),
+        el('h3','语义检索（可选）'),hint('默认只在本机按关键词匹配。填写兼容 OpenAI 的完整向量接口后，当前问题和可用记忆将发送给该服务。可使用本机服务。'),
+        field('向量接口',endpoint),row(field('向量模型',model),field('接口密钥',apiKey)));
+      if (data.hasKey) body.append(remove);
+      body.append(row(button('保存设置',() => settings('global',{...config,collectWhileOff:off.firstChild.checked,
+        preferences:preferences.firstChild.checked,modelRoleId:roleInput.value,dailyLimit:Number(budget.value),
+        endpoint:endpoint.value,embeddingModel:model.value,apiKey:apiKey.value,removeKey:remove.firstChild.checked}),'mem-primary')));
+    }
+    function historyPage() {
+      body.append(hint('仅手动选择后才会读取已有聊天，包括以前暂停整理期间的普通记录。按当前范围筛选，跳过无记忆会话、已遗忘来源、工具输出和工作流内部指令。'));
+      const list = el('div',null,'mem-list');
+      const selected = new Set();
+      for (const c of data.chats) {
+        const allowed = !!config.modelRoleId && c.roleIds.some(id => resolve(config,{projectId,chatId:c.id,roleId:id,engine:data.roles.find(r=>r.id===id)?.engine}).collect);
+        const option = toggle(c.name + (allowed ? '' : '（整理未开启）'),false,checked => checked ? selected.add(c.id) : selected.delete(c.id));
+        option.firstChild.disabled = !allowed;
+        list.append(option);
+      }
+      const start = button('整理所选会话',async () => {
+        if (!selected.size) throw new Error('请先选择要整理的会话。');
+        if (!confirm('将把所选会话中符合条件的历史消息交给整理角色，可能消耗额度。继续吗？')) return;
+        const count = await rpc({action:'history',projectId,ids:[...selected]});
+        await load('已加入 ' + count + ' 条消息，可在记忆库中查看整理结果。');
+      },'mem-primary');
+      body.append(data.chats.length ? list : hint('这个项目还没有会话。'),row(start));
+    }
+    function libraryPage() {
+      const filters = select([['all','全部记忆'],['pending','待确认'],['inactive','已停用'],['invalid','已失效'],
+        ...Object.entries(scopes),['lesson','工作经验']],filter,'筛选记忆');
+      const query = input(search,'搜索记忆或标签','search');
+      query.setAttribute('aria-label','搜索记忆');
+      const add = button('新建记忆',() => edit(), 'mem-primary');
+      const list = el('div',null,'mem-results');
+      function draw() {
+        filter=filters.value;search=query.value;
+        const items = data.items.filter(e => (filter==='all' || [e.scope,e.kind,e.status].includes(filter)) &&
+          [e.text,...e.tags].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+        list.replaceChildren();
+        const sorted = items.sort((a,b)=>Number(b.pinned)-Number(a.pinned) || b.updatedAt-a.updatedAt);
+        if (!sorted.length) list.append(hint(data.items.length ? '没有匹配的记忆。' : '还没有记忆。你可以从一条消息保存，或选择整理角色自动提取。'));
+        let offset = 0;
+        const more = button('加载更多',page);
+        function page() {
+          more.remove();
+          for (const entry of sorted.slice(offset,offset+40)) list.append(card(entry));
+          offset+=40;
+          if (offset<sorted.length) list.append(more);
+        }
+        page();
+      }
+      query.oninput=draw;filters.onchange=draw;
+      body.append(row(query,filters,add),list);
+      draw();
+    }
+    function card(entry) {
+      const item = el('article',null,'mem-item');
+      const state = {active:'已保存',inactive:'已停用',pending:'待确认',invalid:'已失效'}[entry.status];
+      const meta = [entry.pinned && '置顶',state,scopes[entry.scope],data.roles.find(r=>r.id===entry.roleId)?.name,
+        entry.kind !== 'manual' && entry.kind !== 'summary' && kinds[entry.kind], ...entry.tags.map(t => '#'+t)].filter(Boolean);
+      item.append(el('div',meta.join('　·　'),'mem-kind'),el('p',entry.text,'mem-text'));
+      const related = entry.related && data.items.find(old=>old.id===entry.related.id &&
+        old.version===entry.related.version && old.status==='active');
+      if (related) item.append(hint('可能与已有记忆重复或冲突。原文为「'+related.text+'」'));
+      const actions = row();
+      if (entry.status !== 'invalid') {
+        actions.append(hint((entry.author === 'auto' ? '自动整理' : '我') + ' · ' + new Date(entry.updatedAt).toLocaleString('zh-CN')));
+        if (entry.sources.length) actions.append(button('原文',async () => {
+          const sources = await rpc({action:'sources',projectId,id:entry.id,version:entry.version});
+          body.replaceChildren(row(button('返回',render),el('h3','记忆来源')));
+          for (const s of sources) body.append(hint([s.name,s.speaker,new Date(s.at).toLocaleString('zh-CN')].join(' · ')),el('p',s.text,'mem-text'));
+          body.scrollTop = 0;
+        }));
+        actions.append(button('编辑',() => edit(entry)));
+        if (entry.status==='active') actions.append(button(entry.pinned?'取消置顶':'置顶',()=>save(entry,{pinned:!entry.pinned})));
+        if (related) actions.append(button('替换旧记忆',()=> {
+          if (confirm('停用旧记忆并确认这条新记忆？旧记忆可在「已停用」中恢复。')) return save(entry,{status:'active',replaceRelated:true});
+        }));
+        actions.append(button(related?'同时保留':entry.status==='active'?'停用':entry.status==='pending'?'确认':'启用',()=>save(entry,{status:entry.status==='active'?'inactive':'active'})));
+      }
+      actions.append(button('删除',async () => {
+        if (!confirm('删除这条记忆并阻止从原来源再次自动提取？原始聊天、已发送的请求、回复和既有备份会保留。')) return;
+        await rpc({action:'delete',id:entry.id,version:entry.version,requestId:crypto.randomUUID(),projectId});
+        await load('记忆已删除');
+      },'mem-remove'));
+      item.append(actions);
+      return item;
+    }
+    async function save(entry, changes, requestId=crypto.randomUUID()) {
+      const value = {...entry,...changes};
+      await rpc({action:'save',projectId,chatId,id:entry?.id,version:entry?.version,requestId,
+        messageId:entry || tab!=='message' ? undefined : messageId, text:value.text,tags:value.tags,scope:value.scope,
+        roleId:value.scope==='role'?value.roleId:undefined,pinned:value.pinned,status:value.status,replaceRelated:!!value.replaceRelated});
+      if (tab === 'message') tab='library';
+      await load('记忆已保存');
+    }
+    function edit(entry) {
+      const text = el('textarea');
+      text.rows=4;
+      text.value = entry?.text || (tab==='message' ? [...message.text].slice(0,240).join('') : '');
+      text.placeholder='希望 AI 以后记住什么？';
+      const tags=input(entry?.tags.join('、'),'最多 4 个，用顿号或逗号分隔');
+      const scope=select(Object.entries(scopes).filter(([id])=>id!=='topic'||entry?.sources.length||tab==='message'),entry?.scope||'team','接收范围');
+      const member=select(pairs(data.roles.filter(r=>r.member&&!['slack-chat','gemini-web'].includes(r.engine))),entry?.roleId,'接收角色');
+      const pinned=toggle('置顶，优先带入',entry?.pinned);
+      const detail=hint('');
+      const recipient=field('接收角色',member);
+      function update() {
+        recipient.hidden=scope.value!=='role';
+        detail.textContent = {role:'仅选中角色的请求会带入。公开回复可能被其他角色看到，请勿保存秘密。',
+          preference:'跨项目个人偏好。开启「跨项目使用」后可供其他项目使用。',
+          team:'本项目开启读取的 AI 角色均可使用。',topic:'本项目的其他话题也能按相关性检索此摘要。'}[scope.value];
+      }
+      const counter = hint('');
+      let requestId = crypto.randomUUID();
+      const count = () => { counter.textContent = [...text.value.trim()].length + ' / 240 字'; };
+      text.oninput=count;scope.onchange=update;count();update();
+      const submit=button(entry?.status==='pending'?'确认并保存':'保存记忆',()=>save(entry,{
+        text:text.value,scope:scope.value,roleId:member.value,tags:tags.value.split(/[,，、]/).map(t=>t.trim()).filter(Boolean),
+        pinned:pinned.firstChild.checked,status:entry?.status==='inactive'?'inactive':'active'
+      },requestId),'mem-primary');
+      for (const node of [text,tags,scope,member,pinned]) node.addEventListener('input',()=>{requestId=crypto.randomUUID();});
+      body.replaceChildren(el('h3',entry?'编辑记忆':tab==='message'?'记住这条消息':'新建记忆'),field('正文',text),counter);
+      if (!entry && tab==='message' && [...message.text].length>240) body.append(hint('原文较长，已选取前 240 字，请核对并修改。'));
+      body.append(field('标签',tags),row(field('接收范围',scope),recipient),detail,pinned,
+        row(submit,button('取消',()=>{if(tab==='message')tab='library';render();})));
+      text.focus();
+    }
+    dialog.append(head,tabs,body,notification,status);
+    document.body.append(dialog);
+    dialog.showModal();
+    const timer = setInterval(async () => {
+      if (!config || busy) return;
+      try { showStatus(await rpc({action:'status'})); } catch { status.textContent='无法读取整理状态，请刷新。'; }
+    },5000);
+    dialog.onclose = () => {clearInterval(timer);dialog.remove();};
+    head.append(el('h2','记忆中心'),close);
+    void run(() => load());
+  }
+  window.deskMemory = {open};
+})();

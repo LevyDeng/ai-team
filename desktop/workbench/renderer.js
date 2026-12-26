@@ -209,6 +209,10 @@ function bindWorkbenchFooter() {
     if (event.key==='Escape'&&!panel.hidden) {event.preventDefault();setOpen(false,true);}
   });
   $('usage-center-open').onclick=()=>openUsage();
+  if (api.memory && !api.isMobileWeb) {
+    $('memory-center-open').hidden=false;
+    $('memory-center-open').onclick=()=>window.deskMemory.open({projectId,chatId:chat()?.id,roleId:page==='roles'?roleId:undefined,tab:page==='roles'?'scope':'library'});
+  }
   $('awake-toggle').onclick=()=>action(()=>api.settings({...state.settings,keepAwake:!state.settings.keepAwake}));
   $('workbench-restart').onclick=()=>{setOpen(false,true);return action(()=>api['workbench-restart']());};
   $('workbench-quit').onclick=()=>{setOpen(false,true);return action(()=>api['workbench-quit']());};
@@ -633,6 +637,19 @@ function renderMessages() {
       else if (m.text) renderChatMarkdown(body,m.text,c,m.id);
       else body.textContent = m.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE' ? '尚未接通 WorkBuddy 桌面账号，本次未收到回复。' : m.errorCode === 'CODEX_MODEL_REQUIRED' ? '请先选择本对话使用的模型。' : m.errorCode === 'CODEX_DESKTOP_LOGIN_REQUIRED' ? '请先在桌面版 Codex 中登录，再重新发送。' : m.errorCode === 'CODEX_LOGIN_REQUIRED' ? '需要登录此角色后才能开始任务。' : m.status === 'running' ? '正在思考…' : '没有收到回复内容。';
       element.querySelector('.message-state').textContent = messageStatus(m,timedOut);
+      if (api.memory && !api.isMobileWeb && !m.nativeTerminalId && !m.branchContext &&
+          (!m.workflowRunId || m.workflowResult) && m.text && ['accepted','complete'].includes(m.status)) {
+        const footer = element.querySelector('.message-footer');
+        const memoryAction = (tab, label) => {
+          if (footer.querySelector('[data-memory="'+tab+'"]')) return;
+          const button = document.createElement('button');
+          button.className='quiet'; button.dataset.memory=tab; button.textContent=label;
+          button.onclick=()=>window.deskMemory.open({projectId:c.projectId,chatId:c.id,messageId:m.id,tab});
+          footer.append(button);
+        };
+        if (!c.disbandedAt) memoryAction('message','记住');
+        if (m.memoryCount || m.memoryWarning) memoryAction('used','本轮记忆');
+      }
       const note = element.querySelector('.message-note'); note.hidden = !m.note; note.textContent = m.errorCode === 'WORKBUDDY_DESKTOP_AUTH_UNAVAILABLE' ? '桌面版已登录不代表独立子进程能获得加密凭据。当前桌面账号兼容接入仍未完成；不会自动改用 API Key 或另一种计费方式。原提问已保留，无需重复输入。' : m.errorCode === 'CODEX_MODEL_REQUIRED' ? '对话模型留空时会跟随角色默认。两处均未设置，请点击“选择本对话模型”；复用登录不会自动采用桌面版的默认模型，原提问已保留。' : m.errorCode?.startsWith('CODEX_DESKTOP_LOGIN_') ? '此角色复用桌面版 Codex 的登录。请在桌面版完成登录后重试；无需在这里重复授权，原提问已保留。' : m.errorCode === 'CODEX_LOGIN_REQUIRED' ? '此角色尚未登录 Codex。点击“登录此角色”完成授权后，再发送消息。也可在角色设置中选择复用桌面版登录；原提问已保留在聊天记录中。' : m.errorCode === 'CODEX_LOGIN_CHECK_FAILED' ? '无法确认此角色的 Codex 登录状态。请点击“登录此角色”重新授权；原提问已保留在聊天记录中。' : m.note ? uiError(m.note) : '';
       if(m.warningCode==='CLAUDE_PERMISSION_DENIED'||m.note==='Some tools require approval. Use the project terminal or classic interface to approve them.')note.textContent=m.permission==='danger-full-access'?'本次已使用 Claude 完全权限，仍有工具被拒绝。请检查 Claude 管理策略、工具自身限制或 MCP 服务授权；容器和 Linux 用户权限不会自动提升。':'本次有工具需要审批。可在角色 → 连接配置 → Agent 运行权限中选择完全权限，保存后重新发送任务。已结束的请求无法在另一个终端补批；原提问和回复已保留。';
       if(m.note==='CLI submission was not confirmed. Restore this message to retry.')note.textContent='连接结束前尚未确认 CLI 收到消息。文字和附件已保留，可点击“恢复输入”重试。';
@@ -1250,6 +1267,12 @@ function openChatRole(id) {
     </details>`;
   function bindRoleFields() {
     const readDuty = bindDuty();
+    if (api.memory && !api.isMobileWeb && ![slackChatEngine,geminiWebEngine].includes(r.engine)) {
+      const control = document.createElement('button');
+      control.type='button'; control.className='quiet'; control.textContent='本会话角色记忆设置';
+      control.onclick=()=>window.deskMemory.open({projectId:c.projectId,chatId:c.id,roleId:id,tab:'scope'});
+      $('chat-role-persona').before(control);
+    }
     $('chat-role-persona-text').value = r.persona || '';
     $('chat-role-examples').value = r.examples || '';
     $('chat-role-copy-persona').onclick = () => {
@@ -2414,6 +2437,7 @@ function openChat(c, preferredRole, onCreated) {
     const value = { id: c?.id, projectId: targetProjectId, name: $('c-name').value, roleIds: selected, defaultReplyRoleIds: defaults,moderatorRoleId:$('c-moderator').value,moderatorCompression:$('c-moderator-compression').checked,aiInvites:readPolicy() };
     if (c) await api['chat-save'](value);
     else {
+      if ($('c-no-memory')?.checked) value.withoutMemory=true;
       await createChatFromDialog(value);
       if (onCreated) {
         filter='all';
@@ -2423,6 +2447,16 @@ function openChat(c, preferredRole, onCreated) {
     renderSidebar(); activateChat();
     if (!c) return false;
   }, c ? '保存' : '创建对话');
+  if (api.memory && !api.isMobileWeb) {
+    const field = $('c-name').parentElement;
+    if (!c) field.insertAdjacentHTML('afterend','<label class="check"><input type="checkbox" id="c-no-memory">无记忆会话（不读取、不整理）</label>');
+    else {
+      const control = document.createElement('button');
+      control.type='button'; control.className='quiet'; control.textContent='会话与角色记忆设置';
+      control.onclick=()=>window.deskMemory.open({projectId:c.projectId,chatId:c.id,tab:'scope'});
+      field.after(control);
+    }
+  }
   $('dialog').classList.add('role-selection-dialog');
   if(c)addChatActions(c);
   if(c)$('dialog-body').insertAdjacentHTML('afterbegin','<p class="hint">保存后下次运行生效；交互连接需重新建立。</p>');

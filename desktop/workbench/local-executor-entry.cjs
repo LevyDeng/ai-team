@@ -44,6 +44,13 @@ function launch(directory) {
     const network = new ProxyRouter(store, electron);
     const fetch = (input, options) => net.fetch(input, options);
     const agents = new Agents(store, vault, locations, save, {fetch, network});
+    if (request.memorySelection) {
+      store.database = { use(fn) {
+        const db = new (require('node:sqlite').DatabaseSync)(path.join(workspace,'workspace.sqlite'), { readOnly:true, timeout:500 });
+        try { return fn(db); } finally { db.close(); }
+      }};
+      agents.memory = new (require('./memory-library.cjs').MemoryLibrary)({store, vault, readOnly:true});
+    }
     const skills = new Skills({
       store, vault, network, nativeImage, locations, fetch, emit:save,
       readAvailability: () => readSkillAvailability(path.join(workspace, 'workspace.sqlite')),
@@ -52,7 +59,7 @@ function launch(directory) {
     skills.begin(id);
     try {
       const message = await agents.run(chat.id, request.role, request.project, controller.signal, false,
-          {relayReplies:chat.relayReplies !== false, taskId:id, teamAssignments:request.teamAssignments});
+          {relayReplies:chat.relayReplies !== false, taskId:id, teamAssignments:request.teamAssignments, memorySelection:request.memorySelection});
       result = { status:message.status, stopConfirmed:message.stopConfirmed };
       if (controller.signal.aborted && !result.stopConfirmed) {
         save();

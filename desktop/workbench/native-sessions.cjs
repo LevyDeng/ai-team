@@ -35,12 +35,13 @@ function workflowSessionScope(chat, workflow, roleId, embedded) {
     Object.keys(workflow.sourceSnapshots || {}).some(id=>id!==chat.id);
   return isolated || Object.hasOwn(workflow.nativeSessions || {},roleId) ? 'run' : 'chat';
 }
-function plan({store,chatId,role,project,location,directory,executable='',desktopHome='',env={},apiKey='',relayReplies,goalRun,sessionRun=goalRun,historyContext,batchKey,inputContext,namespaceOnly=false}){
+function plan({store,chatId,role,project,location,directory,executable='',desktopHome='',env={},apiKey='',relayReplies,goalRun,sessionRun=goalRun,historyContext,batchKey,inputContext,namespaceOnly=false,memoryKey}){
   const chat=store.get('chats',chatId),scope=loginScope(role,location,desktopHome);
   const flow=relayReplies??chat.relayReplies;
   const customBinding = role.engine === 'custom-acp' ? [role.acpArgs, role.acpEnv] : [];
   const authority=digest([role.id,role.engine,role.provider,role.baseUrl||'',apiKey?digest(apiKey):'',location.id,location.host||'',location.port||'',location.username||'',location.keyPath||'',directory.path,project.directories,executable,role.codexLoginSource||'',desktopHome,scope,store.state.nativeLoginEpochs?.[scope]||0,authHint(role.engine,env),role.permission||'workspace-write',role.allowLocationTools!==false,flow!==false,...customBinding,...(sessionRun?[sessionRun.id || 'workflow:'+sessionRun.createdAt]:[])]);
-  const identity=batchKey?digest([authority,batchKey,inputContext||'batch',role.codexDesktopTools!==false]):authority;
+  const bound = memoryKey ? digest([authority,project.id,chat.id,memoryKey]) : authority;
+  const identity=batchKey?digest([bound,batchKey,inputContext||'batch',role.codexDesktopTools!==false]):bound;
   const namespace='relay_session_'+(batchKey?digest([authority,chat.id,role.codexDesktopTools!==false]):identity).slice(0,16)+'_';
   if (namespaceOnly) return {namespace};
   const runOwner=sessionRun||chat, history=historyContext?{...chat,...historyContext}:chat;
@@ -107,7 +108,7 @@ function plan({store,chatId,role,project,location,directory,executable='',deskto
           }
           if(contextCompacted)record.contextCompacted=true;
         }
-        if(contextCompacted){delete record.preambleHash;delete record.lessonDigest;}
+        if(contextCompacted){delete record.preambleHash;delete record.lessonDigest;delete record.memoryRetained;}
         else if(record.status==='ready') {
           if (pendingPreamble) record.preambleHash=pendingPreamble;
           if (pendingLessons) record.lessonDigest=pendingLessons;

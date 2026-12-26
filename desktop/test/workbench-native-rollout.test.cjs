@@ -20,9 +20,12 @@ test('Installed Codex writes an owned native transcript that the bubble synchron
   assert.deepEqual(initial,[{inputTokens:4800,cachedInputTokens:3600,cacheCreationTokens:0,outputTokens:20}]);
   const next=codexUsageReader(home,sessionId,tail.start);
   assert.deepEqual(await next(sessionId),[]);
-  const nextTurn=await require('node:util').promisify(require('node:child_process').execFile)(executable,
+  const resume=require('node:util').promisify(require('node:child_process').execFile)(executable,
     ['exec','resume',sessionId,'--skip-git-repo-check','--json','Next fixture request'],
     {cwd:directory,env:{...cleanEnv(directory),CODEX_HOME:home,FIXTURE_KEY:bridge.token},windowsHide:true,timeout:20000});
+  // The prompt is already in argv. Recent CLIs also wait for EOF on the piped input.
+  resume.child.stdin.end();
+  const nextTurn=await resume;
   assert.deepEqual(await next(sessionId),initial);
   const usage=nextTurn.stdout.trim().split('\n').map(line=>JSON.parse(line)).find(event=>event.type==='turn.completed').usage;
   const cache=require('../workbench/prompt-cache.cjs');

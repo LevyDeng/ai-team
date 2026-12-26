@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Brain } from 'lucide-react'
+import '../../workbench/memory-policy.js'
+import '../../workbench/memory-ui.js'
+import '../../workbench/memory-ui.css'
 import { BookOpen, Folder, List, MapPin, Menu, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
@@ -333,6 +337,8 @@ function App() {
       {desk?.isMobileWeb && showingChat && chat && <Button ref={mobileReading.readingToggle} variant="ghost" size="icon-sm"
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
         onClick={() => { setSidebarOpen(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
+      {desk?.memory && !desk.isMobileWeb && <Button variant="ghost" size="icon-sm" title="记忆中心" aria-label="记忆中心"
+        aria-haspopup="dialog" onClick={() => window.deskMemory.open({ projectId: project?.id, chatId: chat?.id })}><Brain /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
       {mobileLayout && showingChat && <div className="mobile-tools-slot" ref={setToolsSlot} inert={sidebarOpen} />}
     </header>

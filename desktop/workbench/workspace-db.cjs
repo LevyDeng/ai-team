@@ -15,6 +15,10 @@ function messageData(message) {
 
 function messageView(message) {
   const data = messageData(message);
+  if (data.memoryRefs) {
+    data.memoryCount = data.memoryRefs.length;
+    delete data.memoryRefs;
+  }
   const cell = detailCell(message, 'activities');
   data.activityCount = cell?.value === unread ? cell.count : (message.activities?.length || 0);
   return data;

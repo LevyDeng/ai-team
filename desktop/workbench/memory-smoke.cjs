@@ -1,0 +1,101 @@
+const assert = require('node:assert/strict');
+
+async function run({evaluate,until,fixture,mode,window}) {
+  const dialog = 'document.querySelector("dialog.mem-center[open]")';
+  const button = label => '[...' + dialog + '.querySelectorAll("button")].find(b=>b.textContent===' + JSON.stringify(label) + ')';
+  const press = async label => {
+    await until(dialog + ' && !' + dialog + '.querySelector(".mem-body").inert && !!' + button(label));
+    await evaluate(button(label)+'.click()');
+  };
+  const select = async (label,value) => {
+    const s = dialog + '.querySelector("select[aria-label=' + label + ']")';
+    await until('!!' + s + ' && !' + dialog + '.querySelector(".mem-body").inert');
+    await evaluate(s + '.value=' + JSON.stringify(value) + ';' + s + '.dispatchEvent(new Event("change"))');
+  };
+  const done = text => until(dialog + '?.innerText.includes(' + JSON.stringify(text) + ') && !' + dialog + '.querySelector(".mem-body").inert');
+  const {chat,project,roles} = fixture;
+  const context = JSON.stringify({chatId:chat.id,projectId:project.id,roleId:roles[0].id});
+  const view = () => evaluate('desk.memory({...'+context+',action:"view"})');
+  const errors = [];
+  window.webContents.on('console-message', event => {if(event.level==='error') errors.push(event.message);});
+  try {
+    const entry = mode==='legacy'?'#memory-center-open':'button[aria-label=记忆中心]';
+    await until('!!document.querySelector("'+entry+'")?.offsetWidth');
+    await evaluate('document.querySelector("'+entry+'").click()');
+    await done('总开关已关闭');
+    await evaluate(dialog+'.querySelector(".mem-master input").click()');
+    await done('记忆设置已保存');
+    assert.equal((await view()).config.enabled,true);
+    await press('生效范围');
+    await select('选择会话',chat.id);
+    await select('选择角色',roles[0].id);
+    await select('项目','off');
+    await done('来自项目');
+    await select('本会话角色','collect');
+    await done('来自本会话角色');
+    await select('本会话角色','read');
+    await done('仅使用　·　来自本会话角色');
+    await press('自动整理');
+    await select('整理角色',roles[0].id);
+    await evaluate(dialog + '.querySelector(".mem-body .mem-toggle input").click()');
+    await press('保存设置');
+    await done('记忆设置已保存');
+    assert.equal((await view()).config.collectWhileOff,true);
+    await evaluate(dialog+'.querySelector(".mem-master input").click()');
+    await done('允许整理的范围仍会在后台处理');
+    await press('记忆库');
+    await press('新建记忆');
+    await evaluate(dialog + '.querySelector("textarea").value="Initial fixture"');
+    await press('保存记忆');
+    await done('Initial fixture');
+    await press('编辑');
+    await evaluate(dialog + '.querySelector("textarea").value="Edited fixture"');
+    await press('保存记忆');
+    await done('Edited fixture');
+    await press('置顶');
+    await done('取消置顶');
+    await press('停用');
+    await done('已停用');
+    await press('启用');
+    await done('取消置顶');
+    assert.equal((await view()).items[0].text,'Edited fixture');
+    await press('历史整理');
+    await done('整理所选会话');
+    await press('关闭');
+    await until('!document.querySelector("dialog.mem-center")');
+    const remember = '[...document.querySelectorAll("button")].find(b => b.textContent === "记住")';
+    await until('!!' + remember);
+    await evaluate(remember+'.click()');
+    await done('记住这条消息');
+    await press('保存记忆');
+    await done('原文');
+    await press('原文');
+    await done('记忆来源');
+    await press('返回');
+    await press('生效范围');
+    await done('无记忆会话');
+    await evaluate(dialog+'.querySelector(".mem-body .mem-toggle input").click()');
+    await done('来自无记忆会话');
+    assert.ok((await view()).config.privateChats.includes(chat.id));
+    const dimensions=await evaluate('(()=>{const d='+dialog+';return [d.clientWidth,d.scrollWidth,d.getBoundingClientRect().bottom,innerHeight]})()');
+    assert.equal(dimensions[0],dimensions[1]);
+    assert.ok(dimensions[2]<=dimensions[3]);
+    if (process.env.AI_TEAM_MEMORY_CAPTURE==='1') {
+      window.setContentSize(1200,900);
+      window.webContents.invalidate();
+      await require('node:timers/promises').setTimeout(400);
+      const file = require('node:path').resolve(__dirname,'../../.tmp/memory-scope-'+mode+'.png');
+      require('node:fs').writeFileSync(file,(await window.webContents.capturePage()).toPNG());
+    }
+    await press('关闭');
+    const privateChat = await evaluate('desk["chat-add"]('+JSON.stringify({
+      projectId:project.id,name:'No memory',roleIds:[roles[0].id],withoutMemory:true
+    })+')');
+    assert.ok((await view()).config.privateChats.includes(privateChat.id));
+    console.log('Memory smoke passed:',mode);
+  } catch (error) {
+    console.error('Memory smoke failed:',mode,errors,await evaluate(dialog+'?.innerText'));
+    throw error;
+  }
+}
+module.exports = {run};

@@ -686,6 +686,13 @@ export function MessageRow({
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
         {assistant && !branchContext && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}>任务输出</Button>}
         {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}>恢复输入</Button>}
+        {desk?.memory && !desk.isMobileWeb && !message.nativeTerminalId && !branchContext &&
+          (!message.workflowRunId || message.workflowResult) && message.text && ['accepted','complete'].includes(message.status || '') && <>
+          {!disbanded && <Button variant="ghost" size="sm" onClick={() => window.deskMemory.open({
+            projectId, chatId, messageId: message.id, tab: 'message' })}>记住</Button>}
+          {!!(message.memoryCount || message.memoryWarning) && <Button variant="ghost" size="sm" onClick={() => window.deskMemory.open({
+            projectId, chatId, messageId: message.id, tab: 'used' })}>本轮记忆</Button>}
+        </>}
         {message.workflowResult && message.workflowRunId && onWorkflowRun && <Button variant="ghost" size="sm"
           onClick={() => onWorkflowRun(message.workflowRunId!)}>查看运行记录</Button>}
         {canCopyFull && <Button variant="ghost" size="sm" onClick={async () => {

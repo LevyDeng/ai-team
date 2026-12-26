@@ -115,6 +115,8 @@ export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
         <Button type="button" variant="outline" onClick={() => void action.run(() => desk!['gemini-web-open'](chat.id, role.id), '无法打开 Gemini。')}>打开 Gemini</Button>
       </>}
       {modelAvailable && <>
+        {desk?.memory && !desk.isMobileWeb && <Button type="button" size="sm" variant="outline"
+          onClick={() => window.deskMemory.open({ projectId:project.id,chatId:chat.id,roleId:role.id,tab:'scope' })}>本会话角色记忆设置</Button>}
         <p className="tool-empty">对话模型与推理强度可留空跟随角色，保存后下次发言生效。</p>
         <div>对话模型<div ref={modelHost} /></div>
         {(cursor || roleRules.supportsEffort(role.engine || '')) && <label>推理强度

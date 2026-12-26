@@ -1,0 +1,61 @@
+dialog.mem-center {
+  --mem-fg:var(--text-primary,var(--ink));
+  --mem-bg:var(--bg-elevated,var(--canvas));
+  --mem-soft:var(--bg-surface,var(--surface));
+  --mem-line:var(--border-default,var(--border));
+  --mem-secondary:var(--text-muted,color-mix(in srgb,var(--mem-fg) 70%,var(--mem-bg)));
+  --mem-brand:var(--brand,var(--green-dark));
+  width:min(700px,94vw); max-width:none; height:min(760px,90vh); max-height:none; margin:auto;
+  border:1px solid var(--mem-line); border-radius:16px; padding:0; overflow:hidden;
+  background:var(--mem-bg); color:var(--mem-fg); font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;
+  box-shadow:0 20px 80px #0003; -webkit-app-region:no-drag;
+}
+dialog.mem-center[open] { display:flex; flex-direction:column }
+dialog.mem-center::backdrop { background:#0a1a244d }
+.mem-center [hidden] { display:none !important }
+.mem-center :is(h2,h3,p,article,label) { margin:0; padding:0; color:inherit; font:inherit; text-align:left }
+.mem-center h2 { font-weight:650; font-size:19px; margin-right:auto }
+.mem-center h3 { font-weight:650; font-size:15px; margin-top:6px }
+.mem-center :is(.mem-head,.mem-row,.mem-tabs,.mem-toggle) { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.mem-center .mem-head { padding:16px 22px 10px }
+.mem-center .mem-tabs { padding:0 20px; gap:4px; border-bottom:1px solid var(--mem-line) }
+.mem-center .mem-row { gap:10px }
+.mem-center .mem-row>:is(input,.mem-field) { flex:1 1 150px; min-width:0 }
+.mem-center .mem-body { display:flex; flex:1; flex-direction:column; padding:18px 24px; gap:14px; overflow:auto; min-height:0; scrollbar-gutter:stable }
+.mem-center .mem-body>* { flex-shrink:0 }
+.mem-center label.mem-toggle { cursor:pointer; gap:8px; width:auto; font-size:14px; flex-direction:row }
+.mem-center input[type=checkbox] { appearance:auto; width:16px; height:16px; margin:0; accent-color:var(--mem-brand) }
+.mem-center .mem-master input { appearance:none; cursor:pointer; width:34px; height:20px; border:none; border-radius:16px; background:var(--mem-secondary); padding:3px }
+.mem-center .mem-master input:checked { background:var(--mem-brand) }
+.mem-center .mem-master input::after { content:"";display:block;background:#fff; width:14px; height:14px; border-radius:50% }
+.mem-center .mem-master input:checked::after { transform:translateX(14px) }
+.mem-center .mem-field { display:grid; gap:6px; font-size:13px; color:var(--mem-secondary); min-width:0 }
+.mem-center :is(input:not([type=checkbox]),select,textarea,button) {
+  background:var(--mem-bg); color:var(--mem-fg); border:1px solid var(--mem-line); border-radius:8px;
+  padding:7px 10px; font:inherit; min-height:34px; height:auto; max-width:100%; min-width:0;
+}
+.mem-center .mem-field :is(input,textarea,select) { width:100%; font-size:14px }
+.mem-center textarea { min-height:118px; resize:vertical }
+.mem-center button { cursor:pointer; font-size:13px; font-weight:500; line-height:1.2; min-height:30px; flex:none; width:auto }
+.mem-center button:hover { background:var(--mem-soft); border-color:var(--mem-secondary) }
+.mem-center .mem-tabs button { background:none; border:0; border-radius:0; min-height:42px; border-bottom:2px solid transparent; color:var(--mem-secondary) }
+.mem-center .mem-tabs button[aria-pressed=true] { color:var(--mem-fg); font-weight:650; border-bottom-color:var(--mem-brand) }
+.mem-center button.mem-primary { background:var(--mem-brand); border-color:transparent; color:white; min-height:36px; padding:9px 16px }
+.mem-center button.mem-primary:hover { filter:brightness(.94) }
+.mem-center :is(.mem-remove,.mem-error) { color:var(--danger,#be4840) }
+.mem-center .mem-callout { border-left:3px solid var(--mem-brand); background:var(--mem-soft); border-radius:4px; padding:10px 12px }
+.mem-center :is(.mem-kind,.mem-hint,.mem-status) { font-size:12px; color:var(--mem-secondary); overflow-wrap:anywhere }
+.mem-center .mem-item { padding:16px 0; display:grid; gap:9px; border-bottom:1px solid var(--mem-line) }
+.mem-center .mem-item:first-child { padding-top:6px }
+.mem-center .mem-item .mem-hint { margin-right:auto }
+.mem-center .mem-text { font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere }
+.mem-center .mem-results,.mem-center .mem-list { min-width:0 }
+.mem-center .mem-list { display:grid; border:1px solid var(--mem-line); border-radius:10px; padding:0 14px }
+.mem-center .mem-list label { display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; color:inherit; font-size:14px }
+.mem-center .mem-list .mem-toggle { justify-content:start }
+.mem-center .mem-list label+label { border-top:1px solid var(--mem-line) }
+.mem-center .mem-list select { width:min(48%,220px) }
+.mem-center .mem-list .mem-toggle span { overflow-wrap:anywhere; flex:1 }
+.mem-center .mem-notice:not(:empty) { padding:8px 24px; font-size:13px }
+.mem-center .mem-status { padding:10px 24px; border-top:1px solid var(--mem-line); background:var(--mem-soft) }
+.mem-center :is(button,input,textarea,select):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px }
