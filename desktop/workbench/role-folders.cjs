@@ -24,6 +24,30 @@ function place(role, folderId) {
   return next;
 }
 
+// Always resolve descendants from the live roster, even for collapsed or filtered branches.
+function contents({ roleFolders: folders = [], roles }, id) {
+  const root = folders.find(item => item.id === id);
+  if (!root) throw new Error('该文件夹已不存在，请重新选择。');
+  const children = new Map();
+  for (const folder of folders) {
+    if (!children.has(folder.parentId)) children.set(folder.parentId, []);
+    children.get(folder.parentId).push(folder);
+  }
+  const subtree = [root];
+  const ids = new Set([id]);
+  for (const parent of subtree) {
+    for (const child of children.get(parent.id) || []) {
+      if (ids.has(child.id)) throw new Error('文件夹层级异常，无法删除。');
+      ids.add(child.id);
+      subtree.push(child);
+    }
+  }
+  return {
+    folders: subtree.map(({ id, parentId, name }) => ({ id, parentId, name })),
+    roles: roles.filter(role => ids.has(role.folderId)).map(({ id, name }) => ({ id, name })),
+  };
+}
+
 function change({ roleFolders: folders = [], roles }, command, createId) {
   const { action, id, parentId } = command || {};
   if (action === 'move-role') {
@@ -38,16 +62,6 @@ function change({ roleFolders: folders = [], roles }, command, createId) {
   }
   const current = folders.find(item => item.id === id);
   if (!current) throw new Error('该文件夹已不存在，请重新选择。');
-  if (action === 'delete') {
-    // Promote one level, preserving the entire subtree and all roles.
-    const remaining = folders.filter(item => item.id !== id);
-    const roleFolders = remaining.map(item => {
-      if (item.parentId !== id) return item;
-      checkName(remaining, item.name, current.parentId, item.id);
-      return { ...item, parentId: current.parentId };
-    });
-    return { roleFolders, roles: roles.map(role => role.folderId === id ? place(role, current.parentId) : role) };
-  }
   if (action !== 'update' && action !== 'move-folder') throw new Error('不支持的文件夹操作。');
   checkParent(folders, parentId);
   const parents = new Map(folders.map(item => [item.id, item.parentId]));
@@ -60,4 +74,4 @@ function change({ roleFolders: folders = [], roles }, command, createId) {
   return { roleFolders: folders.map(item => item.id === id ? { id, name, parentId } : item), roles };
 }
 
-module.exports = { change, checkParent };
+module.exports = { change, checkParent, contents };

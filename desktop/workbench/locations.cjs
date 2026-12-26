@@ -31,7 +31,20 @@ class Vault {
     this.values[id] = this.safeStorage.encryptString(value).toString('base64'); atomic(this.file, this.values);
   }
   get(id) { return this.values[id] ? this.safeStorage.decryptString(Buffer.from(this.values[id], 'base64')) : ''; }
-  remove(id) { delete this.values[id]; atomic(this.file, this.values); }
+  remove(id) { this.removeMany([id]); }
+  removeMany(ids) {
+    if (!ids.some(id => this.has(id))) return;
+    const previous = this.values;
+    const next = { ...previous };
+    for (const id of ids) delete next[id];
+    atomic(this.file, next);
+    this.values = next;
+    // The caller may need to undo this batch if the synchronous workspace save fails.
+    return () => {
+      atomic(this.file, previous);
+      this.values = previous;
+    };
+  }
 }
 class Locations {
   constructor(store, vault, backend, confirmHost, emit) {

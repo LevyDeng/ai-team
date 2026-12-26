@@ -555,8 +555,14 @@ handle('role-enabled', (id, enabled) => {
   emit();
   return role;
 });
+const roleRemoval = {
+  busyRole,
+  removeCredentials: ids => vault.removeMany(ids.flatMap(id => ['api:' + id, slackTokenKey(id)])),
+};
 handle('role-folder', command => {
-  store.updateRoleFolders(command);
+  const preview = store.updateRoleFolders(command, roleRemoval);
+  if (command.action === 'preview-delete') return preview;
+  if (command.action === 'delete') memory.cleanup();
   emit();
 });
 handle('role-clone', id => {
@@ -576,18 +582,9 @@ handle('avatar-upload', async () => {
   return avatars.import(result.filePaths[0]);
 });
 handle('role-delete', id => {
-  if (busyRole(id)) throw new Error('请先结束此角色的任务和交互终端。');
-  const memberships=store.state.chats.filter(c=>!c.disbandedAt&&c.roleIds.includes(id));
-  if (memberships.length) throw new Error('请先从这些对话移除该角色：'+memberships.slice(0,3).map(chat=>chat.name).join('、')+(memberships.length>3?' 等':'')+'。');
-  store.get('roles', id); store.state.roles = store.state.roles.filter(r => r.id !== id);
-  for (const project of store.state.projects) {
-    project.roleIds = project.roleIds.filter(roleId => roleId !== id);
-    delete project.roleDuties?.[id];
-  }
-  vault.remove('api:' + id);
-  if (vault.has(slackTokenKey(id))) vault.remove(slackTokenKey(id));
-  store.state.workflowPriorities = store.state.workflowPriorities.map(rule => ({...rule,candidates:rule.candidates.filter(candidate => candidate.roleId !== id)})).filter(rule => rule.candidates.length);
-  store.save(); memory.cleanup(); emit();
+  store.deleteRole(id, roleRemoval);
+  memory.cleanup();
+  emit();
 });
 handle('location-save', async value => {
   const previous = value?.id ? store.state.locations.find(l => l.id === value.id) : null;

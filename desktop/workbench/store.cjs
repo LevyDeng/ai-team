@@ -2,6 +2,7 @@ const { providerUrl } = require('./api/endpoint.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { settings: proxySettings } = require('./proxy.cjs');
 const conversations = require('./conversations.cjs');
 const {resolveCacheTtl,supportsCodexSpeed,validNativeCompaction,nativeCompactionTokens,modelOverrides} = require('./chat-settings.js');
@@ -271,7 +272,64 @@ class Store {
     if (!item) throw new Error('The selected item no longer exists.');
     return item;
   }
-  updateRoleFolders(command) {
+  #checkRoleRemoval(roles, busyRole) {
+    const blocked = [];
+    const names = list => list.slice(0, 3).map(chat => '「' + chat.name + '」').join('、') + (list.length > 3 ? '等' : '');
+    for (const role of roles) {
+      if (busyRole?.(role.id)) blocked.push('请先结束「' + role.name + '」的任务和交互终端。');
+      const chats = this.state.chats.filter(chat => !chat.disbandedAt && chat.roleIds.includes(role.id));
+      const groups = chats.filter(chat => chat.roleIds.length > 1);
+      const direct = chats.filter(chat => chat.roleIds.length === 1);
+      if (groups.length) blocked.push('请先从群聊' + names(groups) + '中移除「' + role.name + '」。');
+      if (direct.length) blocked.push('「' + role.name + '」仍在单聊' + names(direct) + '中，可先将单聊删除并归档。');
+    }
+    if (blocked.length) {
+      throw new Error('未删除任何内容。\n' + blocked.slice(0, 4).join('\n') + (blocked.length > 4 ? '\n还有其他角色正在使用。' : ''));
+    }
+  }
+  deleteRole(roleId, options = {}) {
+    const role = this.get('roles', roleId);
+    this.#checkRoleRemoval([role], options.busyRole);
+    this.#removeRoles({ roles: [role], folders: [] }, options);
+  }
+  #removeRoles({ roles, folders }, { removeCredentials }) {
+    const removed = new Set(roles.map(role => role.id));
+    const folderIds = new Set(folders.map(folder => folder.id));
+    const next = {};
+    if (folderIds.size) next.roleFolders = this.state.roleFolders.filter(item => !folderIds.has(item.id));
+    if (removed.size) {
+      next.roles = this.state.roles.filter(role => !removed.has(role.id));
+      next.projects = this.state.projects.map(project => {
+        const roleIds = project.roleIds.filter(id => !removed.has(id));
+        const roleDuties = project.roleDuties && Object.fromEntries(
+          Object.entries(project.roleDuties).filter(([id]) => !removed.has(id)));
+        return { ...project, roleIds, ...(roleDuties && { roleDuties }) };
+      });
+      next.workflowPriorities = this.state.workflowPriorities.map(rule => ({
+        ...rule, candidates: rule.candidates.filter(item => !removed.has(item.roleId)),
+      })).filter(rule => rule.candidates.length);
+    }
+    const previous = Object.fromEntries(Object.keys(next).map(key => [key, this.state[key]]));
+    const restoreCredentials = removed.size ? removeCredentials?.([...removed]) : undefined;
+    Object.assign(this.state, next);
+    try { this.save(); }
+    catch (error) {
+      Object.assign(this.state, previous);
+      restoreCredentials?.();
+      throw error;
+    }
+  }
+  updateRoleFolders(command, options = {}) {
+    if (command?.action === 'preview-delete' || command?.action === 'delete') {
+      const contents = roleFolders.contents(this.state, command.id);
+      this.#checkRoleRemoval(contents.roles, options.busyRole);
+      if (command.action === 'preview-delete') return contents;
+      if (!command.preview) throw new Error('删除文件夹会同时删除其中的角色，请刷新页面后重新确认。');
+      if (!isDeepStrictEqual(command.preview, contents)) {
+        throw new Error('文件夹内容已变化，请重新确认删除范围。');
+      }
+      return this.#removeRoles(contents, options);
+    }
     const previous = { roleFolders: this.state.roleFolders, roles: this.state.roles };
     const next = roleFolders.change(this.state, command, id);
     Object.assign(this.state, next);

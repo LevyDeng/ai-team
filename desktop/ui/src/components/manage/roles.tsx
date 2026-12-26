@@ -47,6 +47,8 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
     setSelection((current) => current.version === editorVersion ? { ...current, selected: id } : current)
   }
   const role = selected === '' ? undefined : snapshot.roles.find((item) => item.id === selected) || snapshot.roles[0]
+  // Reset the form when deletion selects a fallback, but keep it mounted when a new role gets its ID.
+  const editorKey = selected === '' || selected === role?.id ? editorVersion : editorVersion + ':' + (role?.id || '')
   return <>
     <RoleList snapshot={snapshot} selected={priorities ? undefined : role?.id} choose={choose}
       describe={item => item.enabled === false ? '已禁用' : engineLabel(item.engine)}>
@@ -54,7 +56,7 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
       <Button variant="ghost" size="icon-sm" aria-label="新建角色" title="新建角色" onClick={() => choose('')}><Plus /></Button>
     </RoleList>
     {priorities ? <RolePriorities snapshot={snapshot} close={() => setPriorities(false)} /> :
-      <RoleEditor key={editorVersion} role={role} folders={snapshot.roleFolders} chats={snapshot.chats} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
+      <RoleEditor key={editorKey} role={role} folders={snapshot.roleFolders} chats={snapshot.chats} locations={snapshot.locations} select={choose} saved={acceptSaved} openLogin={openLogin} openUsage={openUsage} startTrial={startTrial} />}
   </>
 }
 
@@ -194,7 +196,7 @@ function RoleEditor({ role, folders, chats, locations, select, saved: selectSave
       setApiKey('')
       setClearApiKey(false)
       tree.reveal(saved.folderId)
-      selectSaved(saved.id)
+      if (!role) selectSaved(saved.id)
       if (syncModel) { action.setNotice('角色已保存，模型已同步到所有项目。'); return }
       if (submitAction === 'trial' && startTrial) { await startTrial(saved.id); return }
       if (!login) { action.setNotice('角色已保存，下次发言时生效。'); return }

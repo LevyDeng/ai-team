@@ -79,13 +79,16 @@
     dialog.innerHTML = '<form><h2 id="role-folder-heading"></h2><label>文件夹名称<input name="name" required maxlength="80" placeholder="输入文件夹名称"></label>' +
       '<label><span></span><select name="parent"></select></label><p role="alert" hidden></p>' +
       '<div class="folder-actions"><button type="button" data-child>新建子文件夹</button><button type="button" data-delete>删除文件夹</button></div>' +
-      '<footer><button type="button" data-cancel>取消</button><button type="submit" class="primary"></button></footer></form>';
+      '<section class="folder-removal" hidden><p></p><ul></ul><p>删除后无法撤销。</p></section>' +
+      '<footer><button type="button" data-cancel>取消</button><button type="submit" class="primary"></button>' +
+      '<button type="button" data-confirm-delete hidden>确认删除</button></footer></form>';
     const form = dialog.querySelector('form');
     const field = form.elements.namedItem('name');
     const select = form.elements.namedItem('parent');
     const alert = form.querySelector('[role=alert]');
     const submit = form.querySelector('[type=submit]');
-    form.querySelector('h2').textContent = role ? '移动角色 · ' + role.name : folder ? '编辑文件夹' : '新建角色文件夹';
+    const heading = form.querySelector('h2');
+    heading.textContent = role ? '移动角色 · ' + role.name : folder ? '编辑文件夹' : '新建角色文件夹';
     field.value = folder?.name || '';
     field.disabled = field.parentElement.hidden = !!role;
     select.previousElementSibling.textContent = role ? '移动到' : '上级文件夹';
@@ -98,7 +101,30 @@
     submit.textContent = role ? '移动' : folder ? '保存' : '创建';
     const actions = form.querySelector('.folder-actions');
     actions.hidden = !folder;
-    form.querySelector('[data-cancel]').onclick = () => dialog.close();
+    const cancel = form.querySelector('[data-cancel]');
+    const confirmDelete = form.querySelector('[data-confirm-delete]');
+    const removal = form.querySelector('.folder-removal');
+    let preview;
+    function showRemoval(plan) {
+      preview = plan;
+      actions.hidden = field.parentElement.hidden = select.parentElement.hidden = submit.hidden = !!plan;
+      removal.hidden = confirmDelete.hidden = !plan;
+      heading.textContent = plan ? '删除「' + plan.folders[0].name + '」？' : '编辑文件夹';
+      if (!plan) return;
+      const items = [];
+      if (plan.folders.length > 1) items.push((plan.folders.length - 1) + ' 个子文件夹');
+      if (plan.roles.length) items.push(plan.roles.length + ' 个角色');
+      removal.querySelector('p').textContent = items.length ? '将同时删除其中的 ' + items.join('和') + '。' : '此文件夹为空。';
+      removal.querySelector('ul').replaceChildren(...plan.roles.map(role => {
+        const item = document.createElement('li');
+        item.textContent = role.name;
+        return item;
+      }));
+    }
+    cancel.onclick = () => {
+      if (preview) showRemoval(null);
+      else dialog.close();
+    };
     form.querySelector('[data-child]').onclick = () => {
       dialog.close();
       edit(tree, { parentId: folder.id });
@@ -110,24 +136,26 @@
       alert.hidden = true;
       for (const button of form.querySelectorAll('button')) button.disabled = true;
       try {
-        tree.reveal(command.parentId);
-        await window.desk['role-folder'](command);
-        dialog.close();
+        if (command.parentId) tree.reveal(command.parentId);
+        const result = await window.desk['role-folder'](command);
+        if (command.action === 'preview-delete') showRemoval(result);
+        else dialog.close();
       } catch (error) {
+        if (preview) showRemoval(null);
         alert.textContent = errorText(error);
         alert.hidden = false;
+        alert.scrollIntoView({ block: 'nearest' });
       } finally {
         submitting = false;
         for (const button of form.querySelectorAll('button')) button.disabled = false;
+        if (preview && dialog.open) cancel.focus();
       }
     }
-    form.querySelector('[data-delete]').onclick = () => {
-      if (confirm('删除文件夹「' + folder.name + '」？里面的角色和子文件夹会移到上一级。')) {
-        save({ action: 'delete', id: folder.id });
-      }
-    };
+    form.querySelector('[data-delete]').onclick = () => save({ action: 'preview-delete', id: folder.id });
+    confirmDelete.onclick = () => save({ action: 'delete', id: folder.id, preview });
     form.onsubmit = event => {
       event.preventDefault();
+      if (preview) return;
       save(role ? { action: 'move-role', id: role.id, parentId: select.value } :
         { action: folder ? 'update' : 'create', id: folder?.id, name: field.value, parentId: select.value });
     };

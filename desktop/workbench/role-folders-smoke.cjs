@@ -18,6 +18,9 @@ async function verify(page, untilPage, fieldValue, legacy) {
   await wait('!!' + el(row));
   const first = await page(el(row) + '.dataset.roleEntry');
   const active = '.role-tree [data-role-entry="' + first + '"]';
+  const name = await page('window.desk.snapshot().then(s => s.roles.find(r => r.id === ' + JSON.stringify(first) + ').name)');
+  const clone = () => page('window.desk["role-clone"](' + JSON.stringify(first) + ').then(({id,name}) => ({id,name}))');
+  const mobile = await page('!!window.desk.isMobileWeb');
   await click(legacy ? '#new-role-folder' : '.management-list button[aria-label=新建角色文件夹]');
   await submit('Engineering');
   await count(1);
@@ -38,7 +41,7 @@ async function verify(page, untilPage, fieldValue, legacy) {
   await wait(el(active) + '?.style.paddingInlineStart === "24px"');
   assert(await page(el(active) + '.getBoundingClientRect().width > 0'));
   assert(await page(el('.role-tree') + '.scrollWidth <= ' + el('.role-tree') + '.clientWidth'));
-  if (!await page('!!window.desk.isMobileWeb')) {
+  if (!mobile) {
     await click(legacy ? '[data-page=projects]' : '.rail button[title=项目]');
     for (const project of [false, true]) {
       if (project) {
@@ -69,6 +72,16 @@ async function verify(page, untilPage, fieldValue, legacy) {
   await fieldValue(page, search, '');
   await click('.role-tree .folder-toggle');
   await wait('!!' + el(active));
+  const nested = await clone();
+  await wait('!!' + el('.role-tree [data-role-entry="' + nested.id + '"]'));
+  await edit(0);
+  await click(dialog + ' [data-delete]');
+  await wait(el(dialog + ' [role=alert]') + '?.hidden === false');
+  const message = await page(el(dialog + ' [role=alert]') + '.textContent');
+  assert(message.includes(name) && message.includes('项目讨论组'), message);
+  assert(await page(el(dialog + ' [data-confirm-delete]') + '.hidden'));
+  await click(dialog + ' [data-cancel]');
+  await count(2);
   await page(`(() => {
     const dataTransfer = new DataTransfer();
     const event = type => new DragEvent(type, {bubbles:true, cancelable:true, dataTransfer});
@@ -80,14 +93,33 @@ async function verify(page, untilPage, fieldValue, legacy) {
     source.dispatchEvent(event('dragend'));
   })()`);
   await wait(el(active) + '?.style.paddingInlineStart === "12px"');
-  for (const remaining of [1, 0]) {
-    await edit(0);
-    await page('(() => { const ask = window.confirm; window.confirm = () => true; try { ' +
-      el(dialog + ' [data-delete]') + '.click(); } finally { window.confirm = ask; } })()');
-    await wait('!' + el(dialog));
-    await count(remaining);
+  const direct = await clone();
+  await click(active + ' .tree-action');
+  await fieldValue(page, dialog + ' select', '');
+  await submit();
+  await wait(el(active) + '?.style.paddingInlineStart === "0px"');
+  const copied = '.role-tree [data-role-entry="' + nested.id + '"]';
+  const nickname = el(legacy ? '#r-name' : '#role-form input[name=name]');
+  if (!mobile) {
+    await click(copied + ' button');
+    await wait(nickname + '.value === ' + JSON.stringify(nested.name));
   }
-  assert.equal(await page(el(active) + '.style.paddingInlineStart'), '0px');
+  await edit(0);
+  const confirm = dialog + ' [data-confirm-delete]';
+  await click(dialog + ' [data-delete]');
+  await wait(el(confirm) + '?.offsetWidth > 0');
+  const preview = await page(el(dialog + ' .folder-removal') + '.textContent');
+  assert(preview.includes('1 个子文件夹') && preview.includes('2 个角色') && preview.includes(nested.name) && preview.includes(direct.name));
+  await click(dialog + ' [data-cancel]');
+  await count(2);
+  assert(await page('!!' + el(copied)));
+  await click(dialog + ' [data-delete]');
+  await wait(el(confirm) + '?.offsetWidth > 0');
+  await click(confirm);
+  await wait('!' + el(dialog));
+  await count(0);
+  await wait(nickname + '.value === ' + JSON.stringify(name));
+  assert(await page('!!' + el(active) + ' && !' + el(copied) + ' && !' + el('.role-tree [data-role-entry="' + direct.id + '"]')));
 }
 
 module.exports = { verify };

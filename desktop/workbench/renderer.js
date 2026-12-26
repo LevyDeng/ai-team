@@ -2498,6 +2498,14 @@ function openChat(c, preferredRole, onCreated) {
     $('chat-delete').onclick = () => action(async () => { if (!confirm('删除此对话？聊天记录会存入本机归档。')) return; await api['chat-delete'](c.id); $('dialog').close(); chatId = chats()[0]?.id; activateChat(); });
   }
 }
+function refreshRoleFolderOptions() {
+  const field = $('r-folder');
+  if (!field) return;
+  const folders = window.deskRoleTree.index(state.roleFolders).list;
+  const entries = options([['', '根目录'], ...folders.map(item => [item.id, item.path])], field.value);
+  field.parentElement.hidden = !folders.length;
+  field.innerHTML = entries;
+}
 function editRole(r) {
   roleModelPicker?.destroy();
   refreshPriorityView = undefined;
@@ -2542,9 +2550,9 @@ function editRole(r) {
       throw new Error('请检查 ACP 启动参数和环境变量的 JSON 格式。');
     }
   };
-  if (!r && state.roleFolders?.length) {
-    const folders = window.deskRoleTree.index(state.roleFolders).list;
-    $('r-default-duty').insertAdjacentHTML('beforebegin', `<label class="field"><span>角色文件夹</span><select id="r-folder">${options([['', '根目录'], ...folders.map(item => [item.id, item.path])], '')}</select></label>`);
+  if (!r) {
+    $('r-default-duty').insertAdjacentHTML('beforebegin', '<label class="field"><span>角色文件夹</span><select id="r-folder"></select></label>');
+    refreshRoleFolderOptions();
   }
   let savedRoleId = r?.id;
   const loginSource = () => $('r-login-source').disabled ? 'isolated' : $('r-login-source').value;
@@ -4810,7 +4818,12 @@ if (api.isMobileWeb) {
 }
 api.on('state', value => {
   if (!state) return;
+  const previousFolders = state.roleFolders;
   state = value;
+  if (page === 'roles' && !refreshPriorityView) {
+    if (roleId && !role(roleId)) editRole(state.roles[0]);
+    else if (!roleId && JSON.stringify(previousFolders) !== JSON.stringify(state.roleFolders)) refreshRoleFolderOptions();
+  }
   renderPhoneExpiryNotice();
   window.applyDeskTheme(value.settings.theme);
   if ($('s-theme')) {

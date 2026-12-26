@@ -78,6 +78,14 @@ select.role-folder-filter { width: 100%; min-width: 0; max-width: 100%; text-ove
 .role-folder-dialog button.primary { color: var(--accent-fg, white); background: var(--brand, var(--green)); border-color: transparent; }
 .role-folder-dialog .folder-actions button { font-size: 13px; border: 0; padding-inline: 0; color: var(--tree-accent); background: none; }
 .role-folder-dialog .folder-actions button[data-delete], .role-folder-dialog [role=alert] { color: var(--danger, #bc3939); }
+:root:is([data-theme=dark], [data-theme=forest-night], [data-theme=warm-night]) .role-folder-dialog { --danger: #ffa4a8; }
+.role-folder-dialog [role=alert] { white-space: pre-line; overflow-wrap: anywhere; }
+.role-folder-dialog .folder-removal { line-height: 1.6; overflow-wrap: anywhere; }
+.role-folder-dialog .folder-removal ul:not(:empty) {
+  list-style: disc inside; padding: 8px 12px; margin-block: 10px;
+  border: 1px solid var(--tree-line); border-radius: 8px; max-height: 30dvh; overflow: auto;
+}
+.role-folder-dialog button[data-confirm-delete] { background: #b32a32; color: white; border-color: transparent; }
 .role-folder-dialog button:disabled { opacity: .55; }
 @media (max-width: 960px) {
   .role-tree .role-tree-row :is(.tree-action, .folder-toggle), .role-folder-dialog button { min-height: 44px; }
