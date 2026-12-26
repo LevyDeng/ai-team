@@ -580,9 +580,10 @@ async function verifyMessageCache(page) {
 
 async function verifyUserMessageActions(page, selector) {
   const footer = 'document.querySelector(' + JSON.stringify(selector) + ')?.querySelector("footer")';
-  await untilPage(page, footer + '?.querySelectorAll("button").length === 2');
+  const expected = await page('window.desk.isMobileWeb') ? ['恢复输入', '复制全文'] : ['恢复输入', '记住', '复制全文'];
+  await untilPage(page, footer + '?.querySelectorAll("button").length === ' + expected.length);
   const labels = await page('Array.from(' + footer + '.querySelectorAll("button"), button => button.textContent.trim())');
-  assert.deepEqual(labels, ['恢复输入', '复制全文']);
+  assert.deepEqual(labels, expected);
   await page(footer + '.querySelector("button").focus({preventScroll:true})');
   await untilPage(page, '[...' + footer + '.querySelectorAll("button")].every(button => getComputedStyle(button).opacity === "1")');
   const { bounds, right, left } = await page('(() => { const f = ' + footer + '; const scroll = f.closest(".chat-scroll").getBoundingClientRect(); ' +
