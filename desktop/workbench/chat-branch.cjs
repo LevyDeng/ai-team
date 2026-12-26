@@ -2,6 +2,7 @@ const {historyFor} = require('./conversations.cjs');
 const {memory} = require('./moderator.cjs');
 const {messageText} = require('./attachment-text.js');
 const {choices,resolve} = require('./mentions.js');
+const {withVisibleWorkspace} = require('./workspace-overview.cjs');
 const {randomUUID} = require('node:crypto');
 
 function branch(store, source, name) {
@@ -53,17 +54,30 @@ function handoffDraft(source, target, roles, recipientIds, prompt) {
   return prepareHandoff(source,target,roles,recipientIds,prompt).draft;
 }
 
-function handoffTargets(store, source, query = '') {
-  if(typeof query!=='string'||query.length>100)throw new Error('Enter up to 100 characters to search for a conversation.');
+function handoffTargets(store, source, query = '', targetChatId) {
+  if(typeof query!=='string'||query.length>100)throw new Error('请输入不超过 100 个字符的会话关键词。');
+  if (targetChatId !== undefined && (typeof targetChatId !== 'string' || !targetChatId.trim() || targetChatId.length > 256)) {
+    throw new Error('请提供有效的目标会话标识。');
+  }
   const search=query.trim().toLowerCase();
-  const projects=new Map(store.state.projects.map(project=>[project.id,project.name]));
-  const roles=new Map(store.state.roles.filter(role=>role.enabled!==false).map(role=>[role.id,role.name]));
-  return store.state.chats.filter(chat=>chat.id!==source.id&&!chat.disbandedAt)
-    .sort((a,b)=>Number(b.projectId===source.projectId)-Number(a.projectId===source.projectId)||b.updatedAt-a.updatedAt)
-    .map(chat=>({chatId:chat.id,name:chat.name,project:projects.get(chat.projectId),
-      recipients:chat.roleIds.filter(id=>roles.has(id)).map(id=>({id,name:roles.get(id)}))}))
-    .filter(chat=>chat.recipients.length&&[chat.name,chat.project,...chat.recipients.map(role=>role.name)].some(name=>name?.toLowerCase().includes(search)))
-    .slice(0,20);
+  return withVisibleWorkspace(store, source.id, view => {
+    const roles=new Map(view.roles.filter(role=>role.enabled!==false).map(role=>[role.id,role.name]));
+    return view.chats.filter(chat=>chat.id!==source.id && (!targetChatId || chat.id===targetChatId))
+      .sort((a,b)=>Number(b.projectId===view.source.projectId)-Number(a.projectId===view.source.projectId)||b.updatedAt-a.updatedAt)
+      .map(chat=>({chatId:chat.id,name:chat.name,project:view.projects.get(chat.projectId).name,
+        recipients:chat.roleIds.filter(id=>roles.has(id)).map(id=>({id,name:roles.get(id)}))}))
+      .filter(chat=>chat.recipients.length&&[chat.name,chat.project,...chat.recipients.map(role=>role.name)].some(name=>name?.toLowerCase().includes(search)))
+      .slice(0,20);
+  });
 }
 
-module.exports = {branch,handoffDraft,prepareHandoff,handoffTargets};
+function handoffProposal(store, chatId, destination, prompt) {
+  return withVisibleWorkspace(store, chatId, ({ source, chats, roles, projects }) => {
+    const target = chats.find(chat => chat.id === destination.targetChatId);
+    if (!target) throw new Error('目标会话不存在或不可见，请重新选择。');
+    const { recipientIds, recipientNames } = prepareHandoff(source, target, roles, destination.recipientIds, prompt);
+    return { targetChatId: target.id, targetName: target.name, projectName: projects.get(target.projectId).name, recipientIds, recipientNames };
+  });
+}
+
+module.exports = {branch,handoffDraft,prepareHandoff,handoffTargets,handoffProposal};

@@ -267,4 +267,38 @@ function readSkillAvailability(file) {
   }
 }
 
-module.exports = { WorkspaceDatabase, messageData, messageView, readMessageDetail, readSkillAvailability };
+// A detached executor must not rely on the permissions or chat list in its
+// launch snapshot. All reads for one tool call share a read-only transaction.
+function readOverview(db, action) {
+  db.exec('BEGIN');
+  try {
+    const { mode } = db.prepare("SELECT json_extract(data,'$.settings.workspaceOverview') AS mode FROM workspace WHERE id=1").get();
+    const projects = db.prepare(`SELECT id, json_extract(data,'$.name') AS name,
+      json_extract(data,'$.overviewPrivate') AS overviewPrivate FROM entities WHERE kind='projects' ORDER BY position`).all();
+    const roles = db.prepare(`SELECT id, json_extract(data,'$.name') AS name,
+      json_extract(data,'$.enabled') AS enabled FROM entities WHERE kind='roles'`).all()
+      .map(role => ({ ...role, enabled: role.enabled !== 0 }));
+    const chats = db.prepare(`SELECT id, json_extract(data,'$.projectId') AS projectId, json_extract(data,'$.name') AS name,
+      json_extract(data,'$.roleIds') AS roleIds, json_extract(data,'$.updatedAt') AS updatedAt,
+      json_type(data,'$.workflow') = 'object' AS workflow
+      FROM chats WHERE NOT coalesce(json_extract(data,'$.disbandedAt'),0) ORDER BY position`).all()
+      .map(chat => ({ ...chat, roleIds: JSON.parse(chat.roleIds) }));
+    function readChat(id) {
+      const chat = JSON.parse(db.prepare('SELECT data FROM chats WHERE id=?').get(id).data);
+      chat.lastStatus = db.prepare("SELECT json_extract(data,'$.status') AS status FROM messages WHERE chat_id=? ORDER BY position DESC LIMIT 1").get(id)?.status || '';
+      // Materialize history only for authorized summaries on the requested page.
+      Object.defineProperty(chat, 'messages', { get() {
+        const rows = chat.moderatorMemory
+          ? db.prepare('SELECT data FROM messages WHERE chat_id=? ORDER BY position').all(id)
+          : db.prepare(`SELECT data FROM messages WHERE chat_id=? AND position >=
+              (SELECT max(position) FROM messages WHERE chat_id=? AND json_extract(data,'$.summary')=1
+                AND json_extract(data,'$.kind')='user') ORDER BY position LIMIT 2`).all(id, id);
+        return rows.map(row => JSON.parse(row.data));
+      } });
+      return chat;
+    }
+    return action({ settings: { workspaceOverview: mode ?? undefined }, projects, roles, chats, readChat });
+  } finally { db.exec('ROLLBACK'); }
+}
+
+module.exports = { WorkspaceDatabase, messageData, messageView, readMessageDetail, readSkillAvailability, readOverview };

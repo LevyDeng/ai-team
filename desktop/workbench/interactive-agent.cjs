@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const {StringDecoder} = require('node:string_decoder');
 const {argumentsFor, buildPrompt} = require('./agents.cjs');
+const {createOverviewTools} = require('./workspace-overview.cjs');
 const {nativeCompactionTokens}=require('./chat-settings.js');
 const {effectiveRole} = require('./conversations.cjs');
 const {formatMissingProjectDirectories} = require('./project-directories.cjs');
@@ -62,7 +63,8 @@ class InteractiveAgents {
     let executable='';if(location.type==='local')try{executable=require('./agents.cjs').findExecutable(role);}catch{}
     const nativeSession=require('./native-sessions.cjs').plan({store:this.store,chatId,role,project,location,directory,executable,desktopHome:role.codexLoginSource==='desktop'?this.agents.desktopHome?.()||'':'',env:location.type==='local'&&this.agents.environment?this.agents.environment(role):{},apiKey:role.provider!=='native'?this.vault.get('api:'+role.id)||'':''});
     if(role.engine==='claude'&&!nativeSession.resumed&&!nativeSession.record.confirmed){nativeSession.record.id=id;this.store.save();}
-    const context = buildPrompt(role, project, nativeSession.context({...chat, discussion:undefined}))+'\n\n'+nativeSession.instructions();
+    const overview = createOverviewTools({store:this.store, projectId:project.id, chatId, roleId});
+    const context = buildPrompt(role, project, nativeSession.context({...chat, discussion:undefined, overviewInstruction:overview.instruction}))+'\n\n'+nativeSession.instructions();
     fs.mkdirSync(home, {recursive:true});
     const contextFile = path.join(home, 'context.txt');
     fs.writeFileSync(contextFile, context, {mode:0o600});
@@ -101,7 +103,7 @@ class InteractiveAgents {
     notify();
     try {
       if (location.type === 'local') {
-        const prepared = entry.prepared = await this.agents.prepareLocal(role,home,project,entry.skillScope,undefined,nativeSession);
+        const prepared = entry.prepared = await this.agents.prepareLocal(role,home,project,entry.skillScope,undefined,nativeSession,undefined,{overview});
         if (role.engine === 'codex') {
           const version = require('./codex-diagnostics.cjs').version(prepared.executable);
           const [major, minor] = version.split('.').map(Number);
@@ -139,7 +141,14 @@ class InteractiveAgents {
           const tunnelTarget = await this.agents.mcpTunnels.ensureForAgent(location.id);
           if (tunnelTarget) mcpTargets.push(tunnelTarget);
         }
-        if(entry.skillScope){const local=await require('./mcp-tools.cjs').createTools({...project,directories:[]},this.store,this.locations,{service:this.agents.skills,scope:entry.skillScope});if(local){try{entry.skillBridge=await require('../reverse-routes.cjs').expose(remote.client,local);}catch(error){local.close();throw error;}mcpTargets.push({url:entry.skillBridge.url,token:entry.skillBridge.token});}}
+        const local = typeof remote.client.forwardIn === 'function' && await require('./mcp-tools.cjs').createTools({...project,directories:[]}, this.store, this.locations, {
+          service:this.agents.skills, scope:entry.skillScope, overview,
+        });
+        if (local) {
+          try { entry.skillBridge = await require('../reverse-routes.cjs').expose(remote.client,local); }
+          catch (error) { local.close(); throw error; }
+          mcpTargets.push({url:entry.skillBridge.url,token:entry.skillBridge.token});
+        }
         if(entry.info.state==='ended'||this.closed){entry.skillBridge?.close();throw new Error('Interactive terminal was closed during startup.');}
         const stream = await new Promise((resolve,reject)=>remote.client.exec('python3 '+shellQuote(remote.file),(error,value)=>error?reject(error):resolve(value)));
         if (entry.info.state === 'ended' || this.closed) { stream.close(); throw new Error('Interactive terminal was closed during startup.'); }

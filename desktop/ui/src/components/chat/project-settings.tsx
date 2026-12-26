@@ -35,6 +35,7 @@ export function ProjectSettings({ project, roles, folders, locations, settings, 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [allowGuestMentions, setGuestMentions] = useState(project?.allowGuestMentions !== false)
+  const [overviewPrivate, setOverviewPrivate] = useState(project?.overviewPrivate === true)
   const [inviteAllowed, setInviteAllowed] = useState(String(project?.aiInvites?.allowed ?? ''))
   const [inviteLimit, setInviteLimit] = useState(String(project?.aiInvites?.limit ?? ''))
   const [validation, setValidation] = useState('')
@@ -88,7 +89,7 @@ export function ProjectSettings({ project, roles, folders, locations, settings, 
     setValidation('')
     await action.run(async () => {
       const saved = await projectApi!['project-save']({
-        id: project?.id, name: name.trim(), allowGuestMentions, roleIds: members,
+        id: project?.id, name: name.trim(), allowGuestMentions, overviewPrivate, roleIds: members,
         directories: directories.map(({ locationId, path }) => ({ locationId, path: path.trim() })),
         roleDuties: Object.fromEntries(members.filter(id => Object.hasOwn(duties, id)).map(id => [id, duties[id]])),
         aiInvites: { ...(inviteAllowed && { allowed: inviteAllowed === 'true' }), ...(inviteLimit && { limit: Number(inviteLimit) }) },
@@ -176,6 +177,10 @@ export function ProjectSettings({ project, roles, folders, locations, settings, 
 
       <section className="project-settings-pane" role="tabpanel" id="project-settings-pane-collaboration"
         aria-labelledby="project-settings-tab-collaboration" hidden={tab !== 'collaboration'}>
+        <h3>AI 项目总览</h3>
+        <label className="check-row"><input type="checkbox" name="overviewPrivate" checked={overviewPrivate}
+          aria-describedby="project-overview-hint" onChange={event => setOverviewPrivate(event.target.checked)} />设为私有项目</label>
+        <p id="project-overview-hint">其他项目的 AI 看不到本项目。本项目的 AI 也只能在项目内查看总览和准备转交。你仍可手动跨项目转交。</p>
         <h3>AI 邀请</h3>
         <label>允许 AI 邀请其他成员<select value={inviteAllowed} onChange={event => setInviteAllowed(event.target.value)}>
           <option value="">继承全局</option><option value="false">禁止</option><option value="true">允许</option>

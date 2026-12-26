@@ -1491,12 +1491,56 @@ async function verifyAgentUpdates(page, store, emit, cliUpdates, cliLocationScan
   }
 }
 
+async function verifyOverview(page, mode, store, fixture) {
+  const legacy = mode === 'legacy';
+  const select = legacy ? '#s-workspace-overview' : 'select[name=workspaceOverview]';
+  const privacy = legacy ? '#p-overview-private' : 'input[name=overviewPrivate]';
+  const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = async selector => {
+    await untilPage(page, element(selector) + '?.offsetWidth > 0 && !' + element(selector) + '.matches(":disabled")');
+    await page(element(selector) + '.click()');
+  };
+  const projectSettings = async () => {
+    await click(legacy ? '#project-edit' : '.title-project-picker button[aria-label=项目设置]');
+    await click(legacy ? '#p-tab-collaboration' : '#project-settings-tab-collaboration');
+    await untilPage(page, element(privacy) + '?.offsetWidth > 0');
+    assert.match(await page(element(privacy) + '.labels[0].innerText'), /设为私有项目/);
+    assert.match(await page('document.getElementById(' + element(privacy) + '.getAttribute("aria-describedby")).innerText'), /手动跨项目转交/);
+  };
+  await untilPage(page, 'window.desk?.snapshot().then(s => s.projects[0].id === ' + JSON.stringify(fixture.project.id) + ')');
+  await click(legacy ? '[data-page=settings]' : '.rail button[title=设置]');
+  await untilPage(page, element(select) + '?.value === "metadata"');
+  assert.deepEqual(await page('Array.from(' + element(select) + '.options, option => option.text)'),
+    ['关闭', '项目和会话清单', '清单、已有摘要与目标待办']);
+  for (const mode of ['off', 'summary']) {
+    await fieldValue(page, select, mode);
+    await click(legacy ? '#settings-form button[type=submit]' : '.management-editor form button[type=submit]');
+    await untilPage(page, 'window.desk.snapshot().then(s => s.settings.workspaceOverview === ' + JSON.stringify(mode) + ')');
+    assert.equal(store.persisted().settings.workspaceOverview, mode);
+  }
+  await click(legacy ? '[data-page=projects]' : '.rail button[title=项目]');
+  await projectSettings();
+  assert.equal(await page(element(privacy) + '.checked'), false);
+  await click(privacy);
+  await click(legacy ? '#dialog-submit' : '.project-settings button[type=submit]');
+  await untilPage(page, '!document.querySelector("dialog[open]") && window.desk.snapshot().then(s => s.projects[0].overviewPrivate)');
+  assert.equal(store.persisted().projects[0].overviewPrivate, true);
+  await projectSettings();
+  assert.equal(await page(element(privacy) + '.checked'), true);
+  console.log('Workspace overview settings smoke passed (' + mode + ')');
+}
+
 async function run(window, { mode, store, emit, phoneBridge, agents, accountUsage, modelCatalogs, cliUpdates, cliLocationScan }) {
   const evaluate = expression => window.webContents.executeJavaScript(expression).catch(error => {
     throw new Error('Renderer evaluation failed: ' + expression, { cause: error });
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--overview-only')) {
+    const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    emit();
+    return verifyOverview(evaluate, mode, store, fixture);
+  }
   if (process.argv.includes('--memory-only')) {
     const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
     emit();

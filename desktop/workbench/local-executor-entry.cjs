@@ -10,7 +10,7 @@ const { Backend } = require('../backend.cjs');
 const { ProxyRouter } = require('./proxy.cjs');
 const { Agents } = require('./agents.cjs');
 const { Skills } = require('./skills.cjs');
-const { readSkillAvailability } = require('./workspace-db.cjs');
+const { readSkillAvailability, readOverview } = require('./workspace-db.cjs');
 
 function launch(directory) {
   const workspace = path.dirname(path.dirname(directory));
@@ -44,11 +44,12 @@ function launch(directory) {
     const network = new ProxyRouter(store, electron);
     const fetch = (input, options) => net.fetch(input, options);
     const agents = new Agents(store, vault, locations, save, {fetch, network});
+    store.database = { use(fn) {
+      const db = new (require('node:sqlite').DatabaseSync)(path.join(workspace,'workspace.sqlite'), { readOnly:true, timeout:500 });
+      try { return fn(db); } finally { db.close(); }
+    }};
+    store.readOverview = action => store.database.use(db => readOverview(db, action));
     if (request.memorySelection) {
-      store.database = { use(fn) {
-        const db = new (require('node:sqlite').DatabaseSync)(path.join(workspace,'workspace.sqlite'), { readOnly:true, timeout:500 });
-        try { return fn(db); } finally { db.close(); }
-      }};
       agents.memory = new (require('./memory-library.cjs').MemoryLibrary)({store, vault, readOnly:true});
     }
     const skills = new Skills({

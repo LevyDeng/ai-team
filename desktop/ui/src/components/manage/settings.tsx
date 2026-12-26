@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { actionError, desk, themePreferences, type AppUpdate, type ThemePreference, type WorkspaceSnapshot } from '@/api/desk'
+import { actionError, desk, themePreferences, type AppUpdate, type ThemePreference, type WorkspaceOverview, type WorkspaceSnapshot } from '@/api/desk'
 import type { CliRow, PhoneState } from '@/api/management'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -120,15 +120,17 @@ function GeneralSettings({ value }: { value: WorkspaceSnapshot['settings'] }) {
   const action = useManagementAction()
   const [keepAwake, setKeepAwake] = useState(Boolean(value.keepAwake))
   const [maxJobs, setMaxJobs] = useState(String(value.maxJobs))
+  const [workspaceOverview, setWorkspaceOverview] = useState<WorkspaceOverview>(value.workspaceOverview ?? 'metadata')
   const [inviteAllowed, setInviteAllowed] = useState(value.aiInvites?.allowed === true ? 'true' : 'false')
   const [inviteLimit, setInviteLimit] = useState(String(value.aiInvites?.limit ?? 2))
 
   useEffect(() => {
     setKeepAwake(Boolean(value.keepAwake))
     setMaxJobs(String(value.maxJobs))
+    setWorkspaceOverview(value.workspaceOverview ?? 'metadata')
     setInviteAllowed(value.aiInvites?.allowed === true ? 'true' : 'false')
     setInviteLimit(String(value.aiInvites?.limit ?? 2))
-  }, [value.keepAwake, value.maxJobs, value.aiInvites?.allowed, value.aiInvites?.limit])
+  }, [value.keepAwake, value.maxJobs, value.workspaceOverview, value.aiInvites?.allowed, value.aiInvites?.limit])
 
   return <div className="management-editor">
     <header><h2>通用设置</h2></header><Feedback {...action} />
@@ -153,6 +155,7 @@ function GeneralSettings({ value }: { value: WorkspaceSnapshot['settings'] }) {
         await desk!.settings({
           keepAwake,
           maxJobs: Number(maxJobs),
+          workspaceOverview,
           aiInvites: { allowed: inviteAllowed === 'true', limit: Number(inviteLimit) },
         })
         action.setNotice('运行与协作设置已保存。')
@@ -165,6 +168,16 @@ function GeneralSettings({ value }: { value: WorkspaceSnapshot['settings'] }) {
           <p className="tool-empty">防止显示器自动休眠，仍可手动锁屏。</p>
           <label>同时运行的讨论上限<input name="maxJobs" type="number" min={1} max={8} required value={maxJobs}
             onChange={(event) => setMaxJobs(event.target.value)} /></label>
+        </Section>
+        <Section title="AI 项目总览">
+          <label>允许 AI 按需查看<select name="workspaceOverview" value={workspaceOverview}
+            aria-describedby="workspace-overview-hint" onChange={event => setWorkspaceOverview(event.target.value as WorkspaceOverview)}>
+            <option value="off">关闭</option>
+            <option value="metadata">项目和会话清单</option>
+            <option value="summary">清单、已有摘要与目标待办</option>
+          </select></label>
+          <p className="tool-empty" id="workspace-overview-hint">清单包含可见项目的会话名称、成员、进度和最近活动时间。允许查看摘要后，其他项目的 AI 也能看到已有的讨论总结、主持人摘要和目标待办。总览不开放聊天记录。</p>
+          <p className="tool-empty">关闭总览后，AI 只能在本项目内准备转交。要单独隐藏项目，请前往「项目设置 → 协作」。</p>
         </Section>
         <Section title="AI 邀请">
           <div className="management-fields">

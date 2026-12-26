@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {limitedJson}=require('./skills-json.cjs');
 const imageModels=require('./image-models.cjs');
-const {handoffTargets,prepareHandoff}=require('./chat-branch.cjs');
+const {handoffTargets,handoffProposal}=require('./chat-branch.cjs');
 const {SystemSkills}=require('./system-skills.cjs');
 const slug=/^[a-z][a-z0-9-]{0,62}$/;
 function endpoint(value){const url=new URL(String(value));if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol)||url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw new Error('Use an HTTPS API base URL, or HTTP on localhost.');return url.href.replace(/\/+$/,'');}
@@ -25,7 +25,7 @@ class Skills{
         command='handoff-'+suffix;name='Handoff-'+suffix;suffix++;
       }
       const instructions=body(fs.readFileSync(path.join(__dirname,'skills/handoff/SKILL.md'),'utf8'));
-      const skill=this.save({command,name,description:'Prepare a task for selected roles in another conversation.',kind:'prompt',instructions});
+      const skill=this.save({command,name,description:'为其他会话的指定角色准备任务转交草稿。',kind:'prompt',instructions});
       store.state.handoffSkillInitialized=true;
       store.state.handoffSkillId=skill.id;
       store.save();
@@ -107,8 +107,8 @@ class Skills{
     ];
     const handoff=this.handoffSkill(list);
     if(handoff)tools.push(
-      {name:'skill_handoff_targets',description:'When the user asks to hand off a task, find destination conversations and their participant IDs. Returns only names and IDs. Read the '+handoff.command+' skill for instructions.',
-        inputSchema:{type:'object',properties:{query:{type:'string',maxLength:100}},additionalProperties:false}},
+      {name:'skill_handoff_targets',description:'For a requested handoff, find up to 20 visible conversations by name or pass targetChatId from project_chats to check a particular destination. Returns only names and recipient IDs. Read the '+handoff.command+' skill for instructions.',
+        inputSchema:{type:'object',properties:{query:{type:'string',maxLength:100},targetChatId:{type:'string',minLength:1,maxLength:256}},additionalProperties:false}},
       {name:'skill_handoff_prepare',description:'When the user asks for a handoff, prepare a review card in this chat with a written prompt and selected recipients. The user reviews and sends the draft. Counts toward the shared skill budget. Reuse requestId on retry.',
         inputSchema:{type:'object',properties:{targetChatId:{type:'string'},recipientIds:{type:'array',items:{type:'string'},minItems:1,uniqueItems:true},prompt:{type:'string',maxLength:16000},requestId:{type:'string',minLength:1,maxLength:100}},required:['targetChatId','recipientIds','prompt','requestId'],additionalProperties:false}}
     );
@@ -126,8 +126,8 @@ class Skills{
     if(!skill)throw new Error('Enable the handoff skill in the App first.');
     const source=this.store.get('chats',scope.chatId);
     if(name==='skill_handoff_targets'){
-      if(!args||Object.keys(args).some(key=>key!=='query'))throw new Error('Invalid handoff search arguments.');
-      return {targets:handoffTargets(this.store,source,args.query)};
+      if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(key=>!['query','targetChatId'].includes(key)))throw new Error('请检查转交查询的关键词或目标会话标识。');
+      return {targets:handoffTargets(this.store,source,args.query,args.targetChatId)};
     }
     if(!args||Object.keys(args).some(key=>!['targetChatId','recipientIds','prompt','requestId'].includes(key))
       ||typeof args.targetChatId!=='string'||typeof args.requestId!=='string'
@@ -136,14 +136,10 @@ class Skills{
     return this.run(scope,skill.id,args.prompt,args.requestId,{targetChatId:args.targetChatId,recipientIds:args.recipientIds});
   }
   validate(id,prompt){const skill=this.get(id);if(!skill.enabled)throw new Error('This skill is disabled.');if(typeof prompt!=='string'||!prompt.trim()||prompt.length>16000)throw new Error('Enter a skill request of at most 16,000 characters.');if(skill.kind==='image'&&!this.vault.has('skill:'+id))throw new Error('请先到“技能”配置生图服务的 API Key；模型可以留空自动选择。');return skill;}
-  run(scope,id,prompt,requestId,destination){if(this.closed)throw new Error('ai-team is closing.');const skill=structuredClone(this.validate(id,prompt));const source=this.store.get('chats',scope.chatId);if(scope.depth)throw new Error('Nested skill execution is not allowed.');if(requestId!==undefined&&(typeof requestId!=='string'||!requestId||requestId.length>100))throw new Error('Invalid request ID.');
+  run(scope,id,prompt,requestId,destination){if(this.closed)throw new Error('ai-team is closing.');const skill=structuredClone(this.validate(id,prompt));this.store.get('chats',scope.chatId);if(scope.depth)throw new Error('Nested skill execution is not allowed.');if(requestId!==undefined&&(typeof requestId!=='string'||!requestId||requestId.length>100))throw new Error('Invalid request ID.');
+    // Recheck the destination even on retries after a visibility change.
+    const handoff = destination && handoffProposal(this.store,scope.chatId,destination,prompt);
     const retryKey=requestId?scope.taskId+':'+scope.roleId+':'+requestId:null;const signature=JSON.stringify([id,prompt,destination]);if(retryKey&&this.retries.has(retryKey)){const prior=this.retries.get(retryKey);if(prior.signature!==signature)throw new Error('Request ID was already used for a different request.');return prior.promise;}
-    let handoff;
-    if(destination){
-      const target=this.store.get('chats',destination.targetChatId);
-      const {recipientIds,recipientNames}=prepareHandoff(source,target,this.store.state.roles,destination.recipientIds,prompt);
-      handoff={targetChatId:target.id,targetName:target.name,projectName:this.store.get('projects',target.projectId).name,recipientIds,recipientNames};
-    }
     const task=this.begin(scope.taskId);if(task.used>=3)throw new Error('本次任务已达到 3 次技能调用上限；如需继续，请发送一条新消息。');if(task.active||skill.kind==='image'&&this.jobs.size>=2)throw new Error('A skill is already running. Wait for it to finish.');task.used++;task.active++;
     const promise=this.execute({...scope,depth:1},skill,prompt,handoff).then(result=>({...result,budget:{used:task.used,limit:3}})).finally(()=>{task.active--;});if(retryKey)this.retries.set(retryKey,{signature,promise});return promise;
   }
@@ -152,7 +148,7 @@ class Skills{
       ? {workflowAttemptId:scope.taskId,workflowBatchKeys:scope.workflowBatchKeys} : {};
     if(handoff){
       const message=this.store.message(scope.chatId,{kind:'skill',skillId:skill.id,skillName:skill.name,command:skill.command,workflowRunId:scope.workflowRunId,
-        ...batch,callerRoleId:scope.roleId||null,text:'A task handoff is ready for user review.',request:prompt,status:'complete',handoff});
+        ...batch,callerRoleId:scope.roleId||null,text:'转交草稿已准备好，请核对后发送。',request:prompt,status:'complete',handoff});
       this.emit({chatId:scope.chatId,message});
       return {messageId:message.id,status:'ready_for_review',...handoff};
     }

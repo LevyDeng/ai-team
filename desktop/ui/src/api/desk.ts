@@ -14,11 +14,12 @@ export const themePreferences = [
 ] as const
 
 export type ThemePreference = typeof themePreferences[number][0]
+export type WorkspaceOverview = 'off' | 'metadata' | 'summary'
 
 export interface InvitePolicy { allowed?: boolean; limit?: number }
 export interface Project {
   id: string; name: string; roleIds: string[]; directories: { path: string; locationId: string }[]
-  roleDuties?: Record<string, string>; allowGuestMentions?: boolean; aiInvites?: InvitePolicy
+  roleDuties?: Record<string, string>; allowGuestMentions?: boolean; overviewPrivate?: boolean; aiInvites?: InvitePolicy
 }
 export interface Role { id: string; name: string; folderId?: string; enabled?: boolean; engine?: string; avatarUrl?: string; model?: string; effort?: string }
 export interface RoleFolder { id: string; name: string; parentId: string }
@@ -120,7 +121,7 @@ export interface WorkspaceSnapshot {
   running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean; stopping?: boolean; terminal?: boolean }>
-  settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }
+  settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string; workspaceOverview?: WorkspaceOverview }
   interfaceMode?: { mode: 'legacy' | 'v2'; v2Available: boolean }
   appPackaged?: boolean
   sourceAppUpdate?: AppUpdate & { build: 'git' | 'zip' }
@@ -133,7 +134,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   platform?: 'darwin' | 'win32' | 'linux'
   isMobileWeb?: boolean
   snapshot(): Promise<WorkspaceSnapshot>
-  settings(input: { keepAwake: boolean; maxJobs: number; theme?: ThemePreference; aiInvites?: InvitePolicy }): Promise<void>
+  settings(input: { keepAwake: boolean; maxJobs: number; theme?: ThemePreference; aiInvites?: InvitePolicy; workspaceOverview?: WorkspaceOverview }): Promise<void>
   'theme-set'(theme: ThemePreference): Promise<void>
   'ui-switch'(mode: 'legacy' | 'v2'): Promise<boolean>
   'cli-location-scan'(id: string, engine?: string): Promise<WorkspaceSnapshot>

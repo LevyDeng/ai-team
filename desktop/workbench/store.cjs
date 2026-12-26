@@ -16,6 +16,7 @@ const collaboration = require('./collaboration.js');
 const themes = require('./themes.js');
 const { WorkspaceDatabase, messageView } = require('./workspace-db.cjs');
 const { messageText } = require('./attachment-text.js');
+const { overviewMode } = require('./workspace-overview.cjs');
 const projectOrders = ['recent', 'name', 'created', 'manual'];
 const id = () => crypto.randomUUID();
 function atomic(file, value) {
@@ -490,14 +491,30 @@ class Store {
     return next;
   }
   saveLocationProxy(id, value) { const location = this.get('locations', id); location.proxy = proxySettings(value); this.save(); return location; }
+  saveSettings(value) {
+    const previous = this.state.settings;
+    const maxJobs = Number(value.maxJobs);
+    if (!Number.isInteger(maxJobs) || maxJobs < 1 || maxJobs > 8) throw new Error('同时运行的讨论上限须为 1 到 8。');
+    const theme = value.theme ?? previous.theme;
+    if (!themes.isValid(theme)) throw new Error('请选择可用的界面主题。');
+    const next = { ...previous, maxJobs, theme, keepAwake: value.keepAwake === true };
+    if (value.aiInvites !== undefined) next.aiInvites = collaboration.normalizePolicy(value.aiInvites);
+    if (value.workspaceOverview !== undefined) next.workspaceOverview = overviewMode(value.workspaceOverview);
+    this.state.settings = next;
+    try { this.save(); }
+    catch (error) { this.state.settings = previous; throw error; }
+  }
   saveProject(value) {
     const previous = value.id ? this.get('projects', value.id) : { id: id(), createdAt: Date.now() };
     if (value.allowGuestMentions !== undefined && typeof value.allowGuestMentions !== 'boolean') {
       throw new Error('请选择是否允许点名未入群的项目角色。');
     }
+    if (value.overviewPrivate !== undefined && typeof value.overviewPrivate !== 'boolean') {
+      throw new Error('请选择是否将此项目设为总览中的私有项目。');
+    }
     const name = text(value.name, 100);
-    if (!name || /[()（）]/.test(name)) throw new Error('Project names cannot contain parentheses.');
-    if (!Array.isArray(value.directories) || !value.directories.length || value.directories.length > 12) throw new Error('Configure between 1 and 12 directories.');
+    if (!name || /[()（）]/.test(name)) throw new Error('请填写项目名称，名称中不能包含括号。');
+    if (!Array.isArray(value.directories) || !value.directories.length || value.directories.length > 12) throw new Error('请为项目配置 1 到 12 个工作目录。');
     const directories = value.directories.map(d => {
       const location = this.get('locations', d.locationId); const folder = text(d.path, 2000);
       if (!folder || /[\0\r\n]/.test(folder) || (location.type === 'local' && !path.isAbsolute(folder)) || (location.type === 'ssh' && location.os === 'linux' && !/^(?:\/|~\/)/.test(folder))) throw new Error('Enter an absolute project directory for each location.');
@@ -505,6 +522,7 @@ class Store {
     });
     const next = { ...previous, name, directories,
       allowGuestMentions: value.allowGuestMentions ?? previous.allowGuestMentions ?? true,
+      overviewPrivate: value.overviewPrivate ?? previous.overviewPrivate ?? false,
       roleIds: [...new Set(value.roleIds || [])].filter(r => this.state.roles.some(x => x.id === r)) };
     if (value.aiInvites !== undefined) next.aiInvites = collaboration.normalizePolicy(value.aiInvites);
     if (value.roleDuties !== undefined || next.roleDuties) {
@@ -512,7 +530,12 @@ class Store {
     }
     const index = this.state.projects.findIndex(p => p.id === next.id);
     if (index < 0) this.state.projects.push(next); else this.state.projects[index] = next;
-    this.save(); return next;
+    try { this.save(); }
+    catch (error) {
+      if (index < 0) this.state.projects.pop(); else this.state.projects[index] = previous;
+      throw error;
+    }
+    return next;
   }
   createChat(value, seed = {}) {
     const project = this.get('projects', value.projectId);

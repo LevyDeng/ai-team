@@ -1787,11 +1787,14 @@ function openProject(p) {
       <div class="project-roles-layout"><div id="p-role-list" aria-label="项目成员分工"></div><div id="p-role-duty" hidden></div></div>
     </section>
     <section id="p-panel-collaboration" role="tabpanel" aria-labelledby="p-tab-collaboration" hidden>
+      <h3>AI 项目总览</h3>
+      <label class="check-option"><input type="checkbox" id="p-overview-private" aria-describedby="p-overview-hint" ${p?.overviewPrivate?'checked':''}>设为私有项目</label>
+      <p id="p-overview-hint" class="hint">其他项目的 AI 看不到本项目。本项目的 AI 也只能在项目内查看总览和准备转交。你仍可手动跨项目转交。</p>
       <h3>AI 邀请</h3><div id="p-ai-invites"></div>
       <div class="project-guest-setting"><label class="check-option"><input type="checkbox" id="p-guest-mentions" aria-describedby="project-mention-hint" ${p?.allowGuestMentions!==false?'checked':''}>用户可点名未入群的项目角色</label><p id="project-mention-hint" class="hint">被点名的角色只参与这次任务。</p></div>
     </section>`, async () => {
     const result = await api['project-save']({ id: p?.id, name: $('p-name').value,
-      allowGuestMentions: $('p-guest-mentions').checked, aiInvites: readPolicy(), roleDuties: duties,
+      allowGuestMentions: $('p-guest-mentions').checked, overviewPrivate: $('p-overview-private').checked, aiInvites: readPolicy(), roleDuties: duties,
       directories: [...$('directory-rows').querySelectorAll('.directory-row')].map(row => ({ locationId: row.querySelector('select').value, path: row.querySelector('input').value })), roleIds: selected });
     state = await api.snapshot();
     projectId = result.id; if (chat()?.projectId !== result.id) chatId = chats()[0]?.id; renderSidebar(); activateChat();
@@ -3094,7 +3097,17 @@ function renderSettings() {
   ];
   const swatches = themeList.map(theme => `<button type="button" class="theme-swatch" data-theme-choice="${theme.id}" aria-pressed="${state.settings.theme === theme.id}"><span class="theme-swatch-preview" aria-hidden="true">${theme.swatches.map(color => `<span style="background:${color}"></span>`).join('')}</span><span class="theme-swatch-text"><strong>${esc(theme.label)}</strong><small>${esc(theme.description)}</small></span></button>`).join('');
   $('editor-view').innerHTML = `<form class="editor simple-form" id="settings-form"><header><h1>通用设置</h1><button class="primary" type="submit">保存设置</button></header><div class="setting-card"><h3>运行与唤醒</h3><div class="checks"><label><input type="checkbox" id="s-awake" ${state.settings.keepAwake ? 'checked' : ''}>保持电脑唤醒（前台和后台）</label></div><p>防止显示器自动休眠，仍可手动锁屏。</p><label class="field"><span>同时运行的讨论上限</span><input id="s-limit" type="number" min="1" max="8" value="${state.settings.maxJobs}"></label><p>群聊中的角色依次发言。</p></div><div class="setting-card"><h3>外观</h3><label class="field"><span>界面主题</span><select id="s-theme">${options(themeList.map(theme => [theme.id, theme.label]), state.settings.theme)}</select></label><div class="theme-swatches" role="group" aria-label="主题色预设">${swatches}</div><p>切换后立即生效，提供护眼绿、暖纸米、雾霭蓝与低蓝光深色主题。</p></div><div class="form-actions"><span class="hint">设置保存后即时生效</span></div></form>`;
-  $('settings-form').querySelector('.form-actions').insertAdjacentHTML('beforebegin','<section class="setting-card"><h3>AI 邀请</h3><div id="s-ai-invites"></div></section>');
+  $('settings-form').querySelector('.form-actions').insertAdjacentHTML('beforebegin',`
+    <section class="setting-card"><h3>AI 项目总览</h3>
+      <label class="field"><span>允许 AI 按需查看</span>
+        <select id="s-workspace-overview" aria-describedby="s-overview-hint">${options([
+          ['off','关闭'],['metadata','项目和会话清单'],['summary','清单、已有摘要与目标待办']
+        ], state.settings.workspaceOverview ?? 'metadata')}</select>
+      </label>
+      <p id="s-overview-hint">清单包含可见项目的会话名称、成员、进度和最近活动时间。允许查看摘要后，其他项目的 AI 也能看到已有的讨论总结、主持人摘要和目标待办。总览不开放聊天记录。</p>
+      <p>关闭总览后，AI 只能在本项目内准备转交。要单独隐藏项目，请前往「项目设置 → 协作」。</p>
+    </section>
+    <section class="setting-card"><h3>AI 邀请</h3><div id="s-ai-invites"></div></section>`);
   const switchAvailable = state.interfaceMode?.v2Available;
   if (api.isMobileWeb ? switchAvailable : api['ui-switch'] && switchAvailable) {
     $('settings-form').querySelector('.form-actions').insertAdjacentHTML('beforebegin',
@@ -3105,7 +3118,7 @@ function renderSettings() {
     };
   }
   const readPolicy = window.deskCollaborationUI.policyEditor($('s-ai-invites'), 'global', state.settings);
-  $('settings-form').onsubmit = e => { e.preventDefault(); action(async () => { await api.settings({ keepAwake: $('s-awake').checked, maxJobs: Number($('s-limit').value), theme: $('s-theme').value, aiInvites:readPolicy() }); toast('设置已保存'); }); };
+  $('settings-form').onsubmit = e => { e.preventDefault(); action(async () => { await api.settings({ keepAwake: $('s-awake').checked, maxJobs: Number($('s-limit').value), theme: $('s-theme').value, workspaceOverview: $('s-workspace-overview').value, aiInvites:readPolicy() }); toast('设置已保存'); }); };
   const applyThemeChoice = chosen => {
     $('s-theme').value = chosen;
     for (const button of $('editor-view').querySelectorAll('[data-theme-choice]')) {

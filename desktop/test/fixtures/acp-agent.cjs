@@ -113,9 +113,8 @@ input.on('line',line=>{
         notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PAGED_CONTEXT_COMPLETE '+messages.length}});send({id:message.id,result:{stopReason:'end_turn'}});
       })().catch(error=>send({id:message.id,error:{code:-32603,message:error.message}}));return;
     }
-    if(text.includes('CREATE_WORKFLOW_FIXTURE')){
+    if(text.includes('CREATE_WORKFLOW_FIXTURE') || text.includes('WORKSPACE_OVERVIEW_FIXTURE')){
       (async()=>{
-        if(!text.includes('workflow_propose_create')) throw new Error('Missing workflow creation instructions');
         const server=servers.find(item=>item.env?.some(variable=>variable.name==='RELAY_TOOLS_URL'));
         const env=Object.fromEntries(server.env.map(variable=>[variable.name,variable.value]));
         async function call(name,args){
@@ -125,6 +124,18 @@ input.on('line',line=>{
           if(result.isError) throw new Error(result.content[0].text);
           return JSON.parse(result.content[0].text);
         }
+        if (text.includes('WORKSPACE_OVERVIEW_FIXTURE')) {
+          if (!text.includes('workspace_overview')) throw new Error('Missing overview instructions');
+          if (text.includes('Design review') || text.includes('HIDDEN_PROJECT')) throw new Error('Unexpected workspace injection');
+          const {projects} = await call('workspace_overview', {});
+          const project = projects.find(p => p.name === 'Design');
+          const {chats} = await call('project_chats', {projectId:project.projectId});
+          const detail = await call('chat_overview', {chatId:chats[0].chatId});
+          if (JSON.stringify([projects,chats,detail]).includes('HIDDEN_')) throw new Error('Unexpected hidden data');
+          notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:detail.projectName + ' / ' + detail.name + ' / ' + detail.status}});
+          return send({id:message.id,result:{stopReason:'end_turn'}});
+        }
+        if(!text.includes('workflow_propose_create')) throw new Error('Missing workflow creation instructions');
         const listing=await call('workflow_list',{});
         if(listing.workflows.length) throw new Error('Expected a conversation with no saved workflows');
         const proposal=await call('workflow_propose_create',{draft:listing.example,summary:'Create the fixture review cycle.'});

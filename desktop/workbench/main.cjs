@@ -1925,7 +1925,13 @@ handle('theme-set', theme => {
   updateWindowAppearance();
   emit();
 });
-handle('settings', value => { const n = Number(value.maxJobs); if (!Number.isInteger(n) || n < 1 || n > 8) throw new Error('Choose between 1 and 8 concurrent discussions.'); const theme = value.theme ?? store.state.settings.theme; if (!themes.isValid(theme)) throw new Error('Choose a supported appearance.'); const aiInvites = value.aiInvites === undefined ? undefined : collaboration.normalizePolicy(value.aiInvites); if (aiInvites) store.state.settings.aiInvites = aiInvites; store.state.settings.theme = theme; nativeTheme.themeSource = themes.themeSource(theme); updateWindowAppearance(); store.state.settings.keepAwake = value.keepAwake === true; store.state.settings.maxJobs = n; store.save(); keepAwake.setEnabled(store.state.settings.keepAwake); emit(); });
+handle('settings', value => {
+  store.saveSettings(value);
+  nativeTheme.themeSource = themes.themeSource(store.state.settings.theme);
+  updateWindowAppearance();
+  keepAwake.setEnabled(store.state.settings.keepAwake);
+  emit();
+});
 handle('pick', async (kind, initialPath) => {
   const options = { properties: [kind === 'folder' ? 'openDirectory' : 'openFile', ...(kind === 'files' ? ['multiSelections'] : [])] };
   const validPath = value => typeof value === 'string' && value.length <= 4096 && path.isAbsolute(value) && !/[\x00-\x1f]/.test(value);
