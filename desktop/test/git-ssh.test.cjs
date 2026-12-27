@@ -98,7 +98,12 @@ test('Linux SSH uses literal arguments, preserves NUL records, and isolates chat
   assert.equal((await service.directory('test',0,'chat')).path,base);
   assert.equal((await service.directory('test',1,'chat')).path,binding.path);
   assert.equal((await service.rpc({...target,action:'status'})).branch,'test/ssh');
-  assert.equal((await service.rpc({...target,action:'trees'})).entries[1].chats[0].id,'chat');
+  const [,child] = (await service.rpc({...target,action:'trees'})).entries;
+  assert.equal(child.chats[0].id,'chat');
+  assert.equal(child.origin.kind,'recorded');
+  assert.equal(child.origin.parentRoot,folder);
+  assert.equal(child.origin.baseBranch,'main');
+  assert.ok(Object.values(data.gitWorktreeOrigins)[0][0].sourceId);
   await service.validate(chat);
   assert.deepEqual(projectForChat(project,chat).directories[1].gitWorktree,{root:binding.root,source:folder});
   if (process.env.AI_TEAM_GIT_WSL) {

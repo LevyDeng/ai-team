@@ -10,6 +10,14 @@
 #git-tools .git-file button:first-child { flex:1; min-width:0; }
 #git-tools .git-body section { border:1px solid var(--border); border-radius:9px; padding:10px; }
 #git-tools .git-body section p { margin:6px 0; }
+#git-tools .git-body [aria-pressed=true] { background:var(--green-soft); color:var(--green-dark); }
+#git-tools .git-basic-tree { padding:6px 0; font-size:13px; }
+#git-tools .git-basic-tree summary { cursor:pointer; font-weight:550; }
+#git-tools .git-basic-tree p { margin-block:5px; }
+#git-tools .git-basic-node > button { float:right; }
+#git-tools .git-basic-children { clear:both; margin-left:6px; }
+#git-tools .git-basic-children > .git-basic-node { padding-left:12px; border-left:1px solid var(--muted); }
+#git-tools .git-basic-children > .git-basic-node.inferred { border-left-style:dashed; }
 #git-tools .git-body pre { white-space:pre; overflow:auto; padding:10px; font:13px/1.6 Consolas,monospace; background:var(--code); }
 #git-tools.shared-git { padding:0 12px 10px; }
 .shared-git {

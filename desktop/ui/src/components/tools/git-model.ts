@@ -4,6 +4,7 @@ import type { DiffScope, GitFile, GitPatch, GitRefs, GitResult, GitStatus, GitTa
 export type DiffRequest = {
   title: string; scope: DiffScope | 'task'; path?: string; commit?: string; stash?: string
   ref?: string; refHead?: string; tipRef?: string; tipHead?: string; messageId?: string; review?: boolean
+  sourceRoot?: string; sourceHead?: string; root?: string; targetHead?: string
 }
 export type Detail = DiffRequest & { patch: GitPatch; token: string }
 export type OpenTree = (tree: GitTree, mode: 'files' | 'terminal' | 'setup') => Promise<void>

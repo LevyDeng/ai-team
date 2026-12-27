@@ -1,10 +1,12 @@
 const { gitRunner } = require('./git-runner.cjs');
 const git = require('./git-repository.cjs');
+const origins = require('./git-origins.cjs');
 const { bindingFor, projectForChat } = require('./project-directories.cjs');
 
 const readOnly = new Set(['status','refs','log','stashes','diff','trees','task','removal-info']);
 const switching = new Set(['worktree-add','bind']);
-const safeDuringTask = new Set(['fetch','worktree-lock','worktree-unlock','worktree-remove','worktree-add','bind']);
+// Parent merges check both endpoints separately, which may not include the active chat's tree.
+const safeDuringTask = new Set(['fetch','worktree-lock','worktree-unlock','worktree-remove','worktree-add','bind','integrate-parent']);
 
 function treeByRoot(repo, trees, root) {
   const tree = typeof root === 'string' && trees.find(item => repo.key(item.root) === repo.key(root));
@@ -150,6 +152,7 @@ class GitService {
       }
       return item;
     });
+    await origins.annotate(this.store,ctx,entries);
     return { entries, parent, current:repo.folder, configuredRoot };
   }
 
@@ -164,6 +167,7 @@ class GitService {
 
   async createTree(ctx, input) {
     const {config,repo,configuredRoot} = ctx;
+    if (input.sourceRoot !== undefined && (input.ref || input.existing)) throw new Error('请只选择一个工作树或起始分支。');
     const ref = input.ref && await git.branchRef(repo,input.ref,input.refHead,Boolean(input.existing));
     if (input.existing && !ref) throw new Error('请选择要检出的已有本地分支。');
     const name = input.existing ? ref.name : await git.newBranch(repo,input.name);
@@ -173,14 +177,31 @@ class GitService {
       throw new Error('工作树必须位于指定的根目录下且不能放在 Git 元数据目录中。');
     }
     const state = await git.status(repo);
-    const baseHead = ref ? ref.head : state.head;
-    if (!baseHead) throw new Error('当前仓库还没有提交，请先完成首次提交。');
     if (input.token && input.token !== state.token) throw new Error(git.stale);
+    let source = state;
+    if (input.sourceRoot !== undefined) {
+      const tree = treeByRoot(repo,await git.worktrees(repo),input.sourceRoot);
+      const checkout = repo.at(tree.root);
+      await verifyCheckout(checkout,tree.root,ctx.common);
+      source = await git.status(checkout);
+      if (source.token !== input.sourceToken) throw new Error(git.stale);
+    }
+    const baseHead = ref ? ref.head : source.head;
+    const baseBranch = input.existing ? '' : ref?.name || source.branch;
+    if (!baseHead) throw new Error('当前仓库还没有提交，请先完成首次提交。');
+    let sourceRoot = ref ? undefined : source.root;
+    if (ref && !ref.remote && !input.existing) {
+      const matches = (await git.worktrees(repo)).filter(tree => !tree.bare && !tree.prunable &&
+        tree.branch === ref.name && tree.head === ref.head);
+      if (matches.length === 1) sourceRoot = matches[0].root;
+    }
     const args = input.existing ? [folder,name] : ['--no-track','-b',name,folder,baseHead];
     await repo.read(['worktree','add',...args], {timeout:120000});
     try {
+      await origins.remember(this.store,ctx,{root:folder,branch:name,baseHead,baseBranch,sourceRoot,
+        existing:!!input.existing,remote:!!ref?.remote,createdAt:Date.now()});
       if (!input.existing) await git.verifyNoUpstream(repo.at(folder),name);
-      const binding = await this.makeBinding(ctx,folder,{baseHead,baseBranch:input.existing ? '' : ref?.name || state.branch});
+      const binding = await this.makeBinding(ctx,folder,{baseHead,baseBranch});
       if (!binding) throw new Error('未创建独立工作树。');
       return binding;
     } catch (error) {
@@ -297,16 +318,49 @@ class GitService {
     return {ignored:items.slice(0,25),total:items.length,ignoredToken:git.hash(state.token + '\0' + ignored)};
   }
 
+  async compareTrees(ctx,input) {
+    const {repo} = ctx;
+    const trees = await git.worktrees(repo);
+    const source = treeByRoot(repo,trees,input.sourceRoot);
+    if (source.head !== input.sourceHead) throw new Error(git.stale);
+    if (input.root) {
+      const target = treeByRoot(repo,trees,input.root);
+      if (source === target || target.head !== input.targetHead) throw new Error(git.stale);
+      return git.compare(repo,target.head,source.head);
+    }
+    const origin = (await origins.recorded(this.store,ctx,trees)).get(source);
+    if (!origin || origin.baseHead !== input.targetHead) throw new Error(git.stale);
+    return git.compare(repo,origin.baseHead,source.head,true);
+  }
+
   async treeAction(ctx, input) {
     const {repo} = ctx;
     git.confirmed(input);
-    const tree = treeByRoot(repo,await git.worktrees(repo),input.root);
-    if (input.action === 'integrate') {
-      if (repo.key(repo.folder) === repo.key(tree.root)) throw new Error('请选择其他工作树作为合并目标。');
+    const trees = await git.worktrees(repo);
+    const tree = treeByRoot(repo,trees,input.root);
+    if (input.action === 'integrate' || input.action === 'integrate-parent') {
+      const toParent = input.action === 'integrate-parent';
+      const source = treeByRoot(repo,trees,toParent ? input.sourceRoot : repo.folder);
+      if (source === tree) throw new Error('请选择其他工作树作为合并目标。');
+      const sourceRepo = toParent ? repo.at(source.root) : repo;
+      if (toParent) await verifyCheckout(sourceRepo,source.root,ctx.common);
       await verifyCheckout(repo.at(tree.root),tree.root,ctx.common);
-      const [from, target] = await Promise.all([git.status(repo),git.status(repo.at(tree.root))]);
-      if (!from.branch || from.token !== input.token || target.token !== input.targetToken) throw new Error(git.stale);
-      if (from.files.length) throw new Error('请先提交或贮藏当前工作树的修改，再合并到目标分支。');
+      const [from, target] = await Promise.all([git.status(sourceRepo),git.status(repo.at(tree.root))]);
+      if (!from.branch || from.token !== (toParent ? input.sourceToken : input.token) || target.token !== input.targetToken) throw new Error(git.stale);
+      if (from.files.length) throw new Error('请先提交或贮藏源工作树的修改，再合并到目标分支。');
+      if (toParent) {
+        const origin = (await origins.recorded(this.store,ctx,trees)).get(source);
+        if (origin?.kind !== 'recorded' || !git.oid.test(origin.baseHead) || origin.parentRoot !== tree.root || origin.branch !== from.branch ||
+            !target.branch || origin.baseBranch !== target.branch || origin.baseHead !== input.baseHead) {
+          throw new Error('无法确认创建时的父工作树和分支，请刷新后核对来源。');
+        }
+        for (const tip of [from.head,target.head]) {
+          if ((await repo.exec(['merge-base','--is-ancestor',origin.baseHead,tip],{accept:[0,1]})).code) {
+            throw new Error('分支历史已改变，请先核对来源提交，再手动选择合并目标。');
+          }
+        }
+        if (this.occupancy(ctx,source.root).chats.some(chat => chat.running)) throw new Error('源工作树中有正在运行的对话，请稍后合并。');
+      }
       if (this.occupancy(ctx,tree.root).chats.some(chat => chat.running)) throw new Error('目标工作树中有正在运行的对话，请稍后合并。');
       return git.merge(repo.at(tree.root),target,from);
     }
@@ -316,7 +370,9 @@ class GitService {
       if (info.total && info.ignoredToken !== input.ignoredToken) {
         throw new Error('工作树含被 Git 忽略的文件，请重新检查并确认后再移除。');
       }
+      const ids = await repo.worktreeIds([tree.root]).catch(() => new Map());
       await repo.read(['worktree','remove',tree.root], {timeout:90000});
+      origins.forget(this.store,ctx,tree.root,ids.get(repo.key(tree.root)));
     } else {
       if (input.action === 'worktree-lock' && tree.locked || input.action === 'worktree-unlock' && !tree.locked) throw new Error(git.stale);
       await repo.read(['worktree', input.action === 'worktree-lock' ? 'lock' : 'unlock',tree.root]);
@@ -345,7 +401,7 @@ class GitService {
         if (!safeDuringTask.has(action) && this.occupancy(ctx,ctx.repo.folder).chats.some(c => c.running)) {
           throw new Error('工作树中有正在运行的对话，请在任务结束后操作。');
         }
-        if (['integrate','worktree-lock','worktree-unlock','worktree-remove'].includes(action)) return this.treeAction(ctx,input);
+        if (['integrate','integrate-parent','worktree-lock','worktree-unlock','worktree-remove'].includes(action)) return this.treeAction(ctx,input);
         return git.mutate(ctx.repo,await git.status(ctx.repo),input);
       });
     }
@@ -356,6 +412,7 @@ class GitService {
     if (action === 'refs') return git.refs(repo);
     if (action === 'stashes') return git.stashes(repo);
     if (action === 'task') return require('./git-task.cjs').taskDiff(ctx,input);
+    if (action === 'diff' && input.scope === 'worktree') return this.compareTrees(ctx,input);
     const state = await git.status(repo);
     if (action === 'log') return state.head ? git.log(repo,{skip:input.skip}) : {commits:[],more:false};
     if (action === 'diff') return git.diff(repo,state,input);

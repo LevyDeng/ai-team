@@ -1,29 +1,31 @@
 import { useEffect, useState } from 'react'
 import { GitBranch } from 'lucide-react'
 import { actionError, desk, type Chat, type Project } from '@/api/desk'
-import { bindingFor, branchName, git, type GitChoice, type GitRefs, type GitTrees } from '@/api/git'
+import { bindingFor, branchName, git, short, type GitChoice, type GitRefs, type GitTree, type GitTrees } from '@/api/git'
 
-export function NewTreeFields({ choice, change, refs, trees }: {
-  choice: GitChoice; change: (value: GitChoice) => void; refs?: GitRefs; trees?: GitTrees
+export function NewTreeFields({ choice, change, refs, trees, source }: {
+  choice: GitChoice; change: (value: GitChoice) => void; refs?: GitRefs; trees?: GitTrees; source?: GitTree
 }) {
   const available = refs?.branches.filter(branch => !choice.existing ||
     !branch.remote && !trees?.entries.some(item => item.branch === branch.name)) || []
   return <div className="git-fields">
-    <label className="dialog-field">分支方式
-      <select value={choice.existing ? 'existing' : 'new'} onChange={event =>
-        change({ ...choice, existing:event.target.value === 'existing', ref:undefined, refHead:undefined })}>
-        <option value="new">创建新分支</option><option value="existing">检出空闲的本地分支</option>
-      </select>
-    </label>
-    <label className="dialog-field">{choice.existing ? '检出分支' : '起始版本'}
-      <select value={choice.ref || ''} required={choice.existing} onChange={event => {
-        const branch = available.find(item => item.ref === event.target.value)
-        change({ ...choice, ref:branch?.ref, refHead:branch?.head })
-      }}>
-        <option value="">{choice.existing ? (available.length ? '请选择分支' : '暂无空闲分支') : '当前提交（HEAD）'}</option>
-        {available.map(branch => <option key={branch.ref} value={branch.ref}>{branch.name}{branch.remote ? ' · 远程' : ''}</option>)}
-      </select>
-    </label>
+    {source ? <p className="git-hint">来源工作树 <bdi>{source.branch || '分离头指针'} · {short(source.head)}</bdi><br />{source.root}</p> : <>
+      <label className="dialog-field">分支方式
+        <select value={choice.existing ? 'existing' : 'new'} onChange={event =>
+          change({ ...choice, existing:event.target.value === 'existing', ref:undefined, refHead:undefined })}>
+          <option value="new">创建新分支</option><option value="existing">检出空闲的本地分支</option>
+        </select>
+      </label>
+      <label className="dialog-field">{choice.existing ? '检出分支' : '起始版本'}
+        <select value={choice.ref || ''} required={choice.existing} onChange={event => {
+          const branch = available.find(item => item.ref === event.target.value)
+          change({ ...choice, ref:branch?.ref, refHead:branch?.head })
+        }}>
+          <option value="">{choice.existing ? (available.length ? '请选择分支' : '暂无空闲分支') : '当前提交（HEAD）'}</option>
+          {available.map(branch => <option key={branch.ref} value={branch.ref}>{branch.name}{branch.remote ? ' · 远程' : ''}</option>)}
+        </select>
+      </label>
+    </>}
     {!choice.existing && <label className="dialog-field">新分支名
       <input value={choice.name || ''} required maxLength={220} placeholder="例如 feat/chat-search" autoCapitalize="off"
         spellCheck={false} onChange={event => change({...choice,name:event.target.value})} />

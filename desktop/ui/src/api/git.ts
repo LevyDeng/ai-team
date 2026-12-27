@@ -16,11 +16,16 @@ export type GitStatus = {
   head: string; branch: string; upstream: string; ahead: number; behind: number; files: GitFile[]
   root: string; configuredRoot: string; folder: string; relative: string; chats: GitChat[]; token: string
 }
+export type GitOrigin = {
+  kind: 'recorded' | 'inferred' | 'history' | 'branch' | 'unknown'
+  branch?: string; baseBranch?: string; baseHead?: string; createdAt?: number; existing?: boolean; remote?: boolean
+  parentRoot?: string; sourceRoot?: string; changed?: boolean; merged?: boolean; pending?: boolean
+}
 export type GitTree = {
   path: string
   root: string; main: boolean; branch: string; head: string; current: boolean; configured: boolean
   locked?: string | boolean; prunable?: string | boolean; bare?: boolean; unavailable?: boolean
-  chats: GitChat[]; projects: string[]; dirty?: number; terminals: number; token: string
+  chats: GitChat[]; projects: string[]; dirty?: number; terminals: number; token: string; origin?: GitOrigin
 }
 export type GitTrees = { entries: GitTree[]; current: string; configuredRoot: string; parent: string }
 export type GitBranch = {
@@ -33,7 +38,7 @@ export type GitChange = {
   projectPath: string; locationId: string; root: string; branch: string; base: string; head: string; startBranch: string
   added: number; removed: number; files: number; count: number; untracked: number; dirty: number; initialDirty: number
 }
-export type DiffScope = 'working' | 'untracked' | 'staged' | 'commit' | 'compare' | 'stash'
+export type DiffScope = 'working' | 'untracked' | 'staged' | 'commit' | 'compare' | 'stash' | 'worktree'
 export type GitPatch = {
   text: string; truncated: boolean; digest: string; message?: string
   added?: number; removed?: number; files?: { path: string; original?: string; added: number; removed: number; binary?: boolean }[]; count?: number
@@ -46,7 +51,7 @@ export type GitOpen = {
 export type GitRequest = GitOpen & { chatId?: string; sequence: number }
 export type GitWrite = 'parallel' | 'stage' | 'unstage' | 'discard' | 'commit' | 'switch' | 'branch-create' | 'branch-delete' |
   'merge' | 'fetch' | 'push' | 'pull' | 'stash-save' | 'stash-apply' | 'stash-drop' | 'worktree-add' |
-  'worktree-remove' | 'worktree-lock' | 'worktree-unlock' | 'bind' | 'integrate'
+  'worktree-remove' | 'worktree-lock' | 'worktree-unlock' | 'bind' | 'integrate' | 'integrate-parent'
 export type GitResult = { ok?: boolean; blocked?: boolean; conflicts?: string[]; binding?: GitBinding; branch?: string; warning?: string; chatIds?: string[] }
 type GitResponses = {
   'removal-info': { ignored:string[]; total:number; ignoredToken:string }

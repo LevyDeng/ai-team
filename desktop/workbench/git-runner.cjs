@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { stat } = require('node:fs/promises');
 const path = require('node:path');
 const { shellQuote } = require('../config.cjs');
 
@@ -113,6 +114,29 @@ async function gitRunner(location, locations) {
     const rest = paths.relative(root, folder);
     return !paths.isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + paths.sep);
   }
+  // A branch, a commit and even a directory name can all be reused after worktree removal.
+  // Fingerprint the .git entry, never HEAD or the index, which change during normal use.
+  async function worktreeIds(roots) {
+    const files = roots.map(root => paths.join(root,'.git'));
+    const ids = new Map();
+    if (remote) {
+      for (let i = 0; i < files.length; i += 64) {
+        const batch = files.slice(i,i+64);
+        const script = 'for file in ' + batch.map(shellQuote).join(' ') +
+          '; do TZ=UTC0 stat -c "%i:%w" -- "$file" 2>/dev/null || echo -; done';
+        const lines = (await locations.exec(location.id,script,10000)).trimEnd().split('\n');
+        if (lines.length === batch.length) lines.forEach((line,n) => {
+          if (/^\d+:/.test(line)) ids.set(key(roots[i+n]),line);
+        });
+      }
+    } else {
+      await Promise.all(files.map(async (file,i) => {
+        const info = await stat(file,{bigint:true}).catch(() => null);
+        if (info) ids.set(key(roots[i]),info.ino + ':' + info.birthtimeNs);
+      }));
+    }
+    return ids;
+  }
   function at(folder) {
     const exec = async (args, options = {}) => {
       // Stash invokes git clean with its own pathspecs. A global literal override leaves untracked files behind.
@@ -121,7 +145,7 @@ async function gitRunner(location, locations) {
       return remote ? remoteGit(locations, location.id, argv, options) : localGit(argv, options);
     };
     const read = async (args, options) => (await exec(args, options)).output;
-    return { exec, read, folder, at, key, paths, inside, absolute, remote };
+    return { exec, read, folder, at, key, paths, inside, absolute, remote, worktreeIds };
   }
   return at;
 }

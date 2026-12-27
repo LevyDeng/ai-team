@@ -156,13 +156,15 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
         insert={value => { insertReview(value); setReview(undefined) }} /></div> :
         detail ? <DiffView key={details.length} model={model} detail={detail} back={() => setDetails(items => items.slice(0,-1))}
           done={() => setDetails([])} /> :
-        <div className="git-scroll" key={page}>
+        page === 'trees' ? null : <div className="git-scroll" key={page}>
           {page === 'changes' && <Changes model={model} message={message} setMessage={setMessage} />}
           {page === 'history' && <HistoryPage model={model} key={state.head + revision} />}
           {page === 'branches' && <Branches model={model} />}
-          {page === 'trees' && <Trees model={model} startCreate={initial?.create} />}
           {page === 'stashes' && <Stashes model={model} />}
         </div>}
+      {page === 'trees' && <div className="git-scroll" style={detail || review ? {display:'none'} : undefined}>
+        <Trees model={model} startCreate={initial?.create} />
+      </div>}
     </>}
   </div>
 }

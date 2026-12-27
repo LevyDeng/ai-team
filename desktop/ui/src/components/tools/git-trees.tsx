@@ -1,26 +1,35 @@
-import { useState } from 'react'
-import { Folder, GitCompare, GitMerge, Lock, Plus, Terminal, Unlock } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Folder, GitCompare, GitFork, GitMerge, List, ListTree, Lock, Plus, Terminal, Unlock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { bindingFor, branchName, refParams, short, type GitChoice, type GitTree } from '@/api/git'
 import type { RoleSettings } from '@/api/management'
 import { NewTreeFields } from './git-choice'
 import type { GitModel } from './git-model'
+import { TreeMap } from './git-tree-map'
 
-function CreateTree({model,close}:{model: GitModel; close: () => void}) {
+function CreateTree({model,source,close}:{model: GitModel; source?: GitTree; close: (root?: string) => void}) {
   const [choice,setChoice] = useState<GitChoice>({directory:model.target.directory,mode:'new'})
-  const [bind,setBind] = useState(!!model.chat)
-  return <form className="git-section" onSubmit={async event => {
+  const [bind,setBind] = useState(!!model.chat && !source)
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    form.current?.scrollIntoView({block:'nearest'})
+    form.current?.querySelector<HTMLInputElement>('input[required]')?.focus({preventScroll:true})
+  },[source])
+  return <form ref={form} className="git-section" onSubmit={async event => {
     event.preventDefault()
     const name = choice.existing ? choice.ref?.replace('refs/heads/','') : choice.name
-    if (!confirm('创建工作树「' + name + '」' + (bind ? '并绑定当前对话？下次发言将建立新的原生会话。' : '？'))) return
-    if (await model.write('worktree-add',{...choice,bind},bind ? '已创建并绑定工作树' : '已创建独立工作树')) close()
+    const from = source ? '从「' + (source.branch || '分离头指针') + ' · ' + short(source.head) + '」' : ''
+    if (!confirm(from + '创建工作树「' + name + '」' + (bind ? '并绑定当前对话？下次发言将建立新的原生会话。' : '？'))) return
+    const base = source ? {sourceRoot:source.root,sourceToken:source.token} : {}
+    const result = await model.write('worktree-add',{...choice,bind,...base},bind ? '已创建并绑定工作树' : '已创建独立工作树')
+    if (result) close(result.binding?.root)
   }}>
-    <h3>创建工作树</h3>
-    <NewTreeFields choice={choice} change={setChoice} refs={model.refs} trees={model.trees} />
+    <h3>{source ? '从此节点创建工作树' : '创建工作树'}</h3>
+    <NewTreeFields choice={choice} change={setChoice} refs={model.refs} trees={model.trees} source={source} />
     {model.chat && <label className="git-check"><input type="checkbox" checked={bind} onChange={e => setBind(e.target.checked)} />绑定当前对话</label>}
     <div className="git-actions">
       <Button type="submit" size="sm" disabled={model.readOnly || model.busy || !model.trees}>创建工作树</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={close}>取消</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => close()}>取消</Button>
     </div>
   </form>
 }
@@ -65,7 +74,63 @@ function Parallel({model,close}:{model: GitModel; close: () => void}) {
   </form>
 }
 
-function TreeRow({tree,model}:{tree: GitTree; model: GitModel}) {
+function TreeOrigin({tree,model}:{tree: GitTree; model: GitModel}) {
+  const origin = tree.origin
+  if (tree.main) return null
+  if (!origin) return <p className="git-hint">来源未知</p>
+  const parent = model.trees?.entries.find(item => item.root === origin.parentRoot)
+  const inferred = origin.kind === 'inferred'
+  const compareParent = parent && !origin.changed && parent.head ? parent : undefined
+  const base = compareParent?.head || origin.baseHead
+  const label = origin.kind === 'history' ? '历史来源' : inferred ? '推测来源' : origin.kind === 'unknown' ?
+    (origin.existing ? '检出已有分支' : '来源未知') : origin.remote ? '起始远程分支' : '创建自'
+  const canMerge = origin.kind === 'recorded' && !origin.changed && parent?.branch && tree.branch &&
+    parent.head !== tree.head && tree.head !== origin.baseHead && !origin.merged
+  const busy = tree.chats.some(chat => chat.running) || parent?.chats.some(chat => chat.running)
+  const dirty = tree.dirty || parent?.dirty
+  const canCompare = tree.head && base && (!inferred || compareParent) && !tree.unavailable && !tree.prunable
+  const date = origin.createdAt && new Date(origin.createdAt)
+  return <div className="git-origin">
+    <div className="git-meta">
+      <span>{label} <bdi>{origin.baseBranch || (origin.existing ? origin.branch : origin.baseHead && '分离头指针')}</bdi></span>
+      {origin.baseHead && <button type="button" className="git-link git-source-commit"
+        title={'查看起始提交 ' + origin.baseHead} aria-label={'查看起始提交 ' + short(origin.baseHead)}
+        disabled={model.busy} onClick={() => model.show({scope:'commit',commit:origin.baseHead,title:'起始提交 · ' + short(origin.baseHead)})}>
+        <code>{short(origin.baseHead)}</code></button>}
+      {origin.merged && <span className="git-clean">已合入父分支</span>}
+      {origin.pending && <span className="git-warning">有待合并提交</span>}
+      {date ? <time dateTime={date.toISOString()}>创建于 {date.toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short',hour12:false})}</time> :
+        <span>创建时间未记录</span>}
+    </div>
+    {origin.kind === 'history' && <p className="git-hint">原父工作树已移除或不可用 <bdi>{origin.sourceRoot}</bdi></p>}
+    {origin.changed && <p className="git-hint">创建后已切换分支或起始版本，可对比创建时的提交。</p>}
+    {inferred && <p className="git-hint">未找到确切的父工作树记录，请核对分支后手动选择合并目标。</p>}
+    {canCompare && <div className="git-actions">
+      <Button variant="ghost" size="sm" disabled={model.busy} onClick={() => {
+        const source = branchName(tree.branch,tree.head)
+        const target = compareParent ? branchName(compareParent.branch,base) : short(base)
+        model.show({scope:'worktree',title:target + ' → ' + source,sourceRoot:tree.root,sourceHead:tree.head,
+          root:compareParent?.root,targetHead:base})
+      }}><GitCompare />{compareParent ? '与父节点对比' : '与起始提交对比'}</Button>
+      {compareParent && !inferred && origin.baseHead && origin.baseHead !== compareParent.head && origin.baseHead !== tree.head &&
+        <Button variant="ghost" size="sm" disabled={model.busy} onClick={() => model.show({scope:'worktree',
+          title:short(origin.baseHead) + ' → ' + branchName(tree.branch,tree.head),sourceRoot:tree.root,
+          sourceHead:tree.head,targetHead:origin.baseHead})}><GitCompare />与起始提交对比</Button>}
+      {canMerge && parent && <Button variant="outline" size="sm" disabled={!!(model.readOnly || model.busy || dirty || busy)}
+        onClick={() => {
+          if (confirm('将「' + tree.branch + '」合并到父分支「' + parent.branch + '」？\n源工作树：' + tree.root +
+            '\n父工作树：' + parent.root + '\n将先检查冲突，保留两个工作树。')) {
+            void model.write('integrate-parent',{root:parent.root,targetToken:parent.token,sourceRoot:tree.root,
+              sourceToken:tree.token,baseHead:origin.baseHead},'已合并到父分支 ' + parent.branch)
+          }
+        }}><GitMerge />合并到父节点</Button>}
+    </div>}
+    {canMerge && (busy || !!dirty) && <p className="git-hint">{busy ? '请等待两个工作树中的任务结束后再合并。' :
+      '请先提交或贮藏两个工作树中的修改。'}</p>}
+  </div>
+}
+
+function TreeRow({tree,model,create}:{tree: GitTree; model: GitModel; create: (tree: GitTree) => void}) {
   const {state,chat,project,target,write,openTree,refs} = model
   const config = project.directories[target.directory]
   const binding = bindingFor(chat,config)
@@ -90,6 +155,7 @@ function TreeRow({tree,model}:{tree: GitTree; model: GitModel}) {
       {!!tree.terminals && <span>{tree.terminals} 个活动终端</span>}
       {tree.head && <code>{short(tree.head)}</code>}
     </div>
+    <TreeOrigin tree={tree} model={model} />
     {!!tree.chats.length && <details open={active || tree.chats.length <= 3}>
       <summary>关联对话 · {tree.chats.length}{active && ' · 正在运行'}</summary>
       {tree.chats.map(item => <button type="button" className="git-chat" key={item.id} disabled={item.id === chat?.id}
@@ -100,6 +166,8 @@ function TreeRow({tree,model}:{tree: GitTree; model: GitModel}) {
     </details>}
     {!tree.prunable && !tree.bare && !tree.unavailable && <>
       <div className="git-actions">
+        <Button size="sm" variant="outline" disabled={disabled || !tree.head} onClick={() => create(tree)}>
+          <GitFork />从此节点创建工作树</Button>
         {!tree.current && chat && <Button size="sm" variant="outline" disabled={disabled} onClick={() => {
           if (confirm('将本对话切换到「' + name + '」？原工作树会保留，下次发言将建立新的原生会话。')) {
             void write('bind',{root},'已切换工作树')
@@ -123,7 +191,7 @@ function TreeRow({tree,model}:{tree: GitTree; model: GitModel}) {
           if (confirm('将当前分支「' + state.branch + '」合并到「' + tree.branch + '」？\n目标工作树：' + root + '\n将先检查冲突，保留源工作树。')) {
             void write('integrate',{root,targetToken:tree.token},'已合并到 ' + tree.branch)
           }
-        }}><GitMerge />合并到此处</Button>
+        }}><GitMerge />将当前分支合并到此处</Button>
       </div>}
       {!tree.main && <div className="git-actions">
         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => {
@@ -145,18 +213,49 @@ function TreeRow({tree,model}:{tree: GitTree; model: GitModel}) {
   </section>
 }
 
+const modeKey = 'ai-team.git.worktree-view'
+
 export function Trees({model,startCreate}:{model: GitModel; startCreate?: boolean}) {
-  const [form,setForm] = useState<'create' | 'parallel' | undefined>(startCreate ? 'create' : undefined)
-  const items = model.trees?.entries.slice().sort((a,b) => Number(b.current) - Number(a.current))
+  const [form,setForm] = useState<'create' | 'parallel' | GitTree | undefined>(startCreate ? 'create' : undefined)
+  const [mode,setMode] = useState(() => {
+    try { return localStorage.getItem(modeKey) === 'list' ? 'list' : 'tree' }
+    catch { return 'tree' }
+  })
+  const [selection,select] = useState<string>()
+  const items = model.trees?.entries
+  const selected = items?.find(item => item.root === selection) || items?.find(item => item.current) || items?.[0]
   const first = model.project.directories.findIndex(dir => dir.locationId === model.project.directories[model.target.directory].locationId)
+  function changeMode(next: 'list' | 'tree') {
+    setMode(next)
+    try { localStorage.setItem(modeKey,next) } catch {}
+  }
+  function close(root?: string) {
+    setForm(undefined)
+    if (root) select(root)
+  }
   return <>
-    {form === 'create' ? <CreateTree model={model} close={() => setForm(undefined)} /> :
-      form === 'parallel' ? <Parallel model={model} close={() => setForm(undefined)} /> : <div className="git-actions">
-        <Button size="sm" disabled={model.busy || model.readOnly} onClick={() => setForm('create')}><Plus />新建工作树</Button>
-        {first === model.target.directory && <Button size="sm" variant="outline" disabled={model.busy || model.readOnly || !model.state.head}
-          onClick={() => setForm('parallel')}>并行方案</Button>}
+    {form === 'parallel' ? <Parallel model={model} close={close} /> :
+      form ? <CreateTree key={typeof form === 'string' ? form : form.root} model={model}
+        source={typeof form === 'string' ? undefined : form} close={close} /> :
+      <div className="git-tree-controls">
+        <div className="git-actions">
+          <Button size="sm" disabled={model.busy || model.readOnly} onClick={() => setForm('create')}><Plus />新建工作树</Button>
+          {first === model.target.directory && <Button size="sm" variant="outline" disabled={model.busy || model.readOnly || !model.state.head}
+            onClick={() => setForm('parallel')}>并行方案</Button>}
+        </div>
+        <div className="git-view-mode" role="group" aria-label="工作树视图">
+          <button type="button" aria-pressed={mode === 'tree'} onClick={() => changeMode('tree')}><ListTree />树状图</button>
+          <button type="button" aria-pressed={mode === 'list'} onClick={() => changeMode('list')}><List />列表</button>
+        </div>
       </div>}
     {!items && <p className="git-hint">正在检查工作树和关联对话…</p>}
-    {items?.map(tree => <TreeRow key={tree.root} tree={tree} model={model} />)}
+    {items && !items.length && <p className="git-hint">当前仓库没有可用的工作树。</p>}
+    {items && selected && (mode === 'list' ?
+      items.slice().sort((a,b) => Number(b.current) - Number(a.current)).map(tree =>
+        <TreeRow key={tree.root} tree={tree} model={model} create={setForm} />) :
+      <div className="git-tree-workspace">
+        <TreeMap entries={items} selected={selected} select={select} />
+        <TreeRow key={selected.root} tree={selected} model={model} create={setForm} />
+      </div>)}
   </>
 }

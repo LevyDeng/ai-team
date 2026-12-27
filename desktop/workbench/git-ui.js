@@ -54,7 +54,8 @@
     let state,view = 0;
     const write = async (action,values,question) => {
       if (!current() || chat?.disbandedAt || question && !confirm(question)) return;
-      await get(action,{token:state?.token,confirm:true,...values});
+      const result = await get(action,{token:state?.token,confirm:true,...values});
+      if (result?.blocked) throw new Error('合并已停止，请先处理冲突文件。\n' + result.conflicts.join('\n'));
       if (current()) await refresh();
     };
     const diff = async (params,back) => {
@@ -108,21 +109,60 @@
       const at = ++view;
       const {entries} = await get('trees');
       if (!current() || at !== view) return;
+      const key = 'ai-team.git.worktree-view';
+      let list = false;
+      try { list = localStorage.getItem(key) === 'list'; } catch {}
       panel.replaceChildren();
+      const change = next => {
+        try { localStorage.setItem(key,next); } catch {}
+        return trees();
+      };
+      const modes = el('div','','tool-actions');
+      const outline = button('树状图',()=>change('tree')), flat = button('列表',()=>change('list'));
+      outline.setAttribute('aria-pressed',String(!list));
+      flat.setAttribute('aria-pressed',String(list));
+      modes.append(outline,flat);
+      panel.append(modes);
       if (!chat?.disbandedAt) {
         const input = el('input','');
         input.placeholder = '新工作树分支名';input.setAttribute('aria-label',input.placeholder);
         panel.append(input,button(chat ? '创建并绑定工作树' : '创建工作树',()=>write('worktree-add',{name:input.value.trim(),bind:!!chat},
           '从当前提交创建工作树「' + input.value.trim() + '」？' + (chat ? '下次发言将建立新的原生会话。' : ''))));
       }
-      for (const item of entries) {
-        const box = el('section','');
-        const label = item.branch || '分离头指针';
-        box.append(el('strong',label + (item.current ? ' · 当前' : '') + (item.main ? ' · 主工作树' : '')),el('p',item.root,'hint'));
+      const roots = new Map(entries.map(item=>[item.root,item]));
+      function row(item) {
+        const box = el(list ? 'section' : 'details','','git-basic-tree');
+        const label = item.branch || '分离头指针 · ' + item.head.slice(0,8);
+        const origin = item.origin, parent = roots.get(origin?.parentRoot);
+        const inferred = origin?.kind === 'inferred';
+        if (!list) box.open = item.current;
+        box.append(el(list ? 'strong' : 'summary',label + (item.current ? ' · 当前' : '') + (item.main ? ' · 主工作树' : '') +
+          (inferred ? ' · 推测' : '') + (item.dirty ? ' · ' + item.dirty + ' 个文件修改' : '')),el('p',item.root,'hint'));
+        if (origin?.baseHead) box.append(el('p',(inferred ? '推测来源 ' : origin.existing ? '检出已有分支 ' :
+          origin.kind === 'history' ? '历史来源 ' : '创建自 ') + (origin.baseBranch || origin.branch || '分离头指针') +
+          ' · ' + origin.baseHead.slice(0,8) + (origin.createdAt ? ' · 创建于 ' + new Date(origin.createdAt).toLocaleString('zh-CN') : ''),'hint'));
+        if (origin?.kind === 'history') box.append(el('p','原父工作树已移除或不可用 ' + origin.sourceRoot,'hint'));
+        if (origin?.changed) box.append(el('p','创建后已切换分支。','hint'));
         if (item.bare || item.prunable || item.unavailable) box.append(el('p','工作树不可用。','hint'));
         else {
           box.append(el('p',item.dirty ? item.dirty + ' 个文件修改' : '工作区干净','hint'));
-          for (const c of item.chats) box.append(el('p',c.name + ' · ' + (c.running ? '运行中' : '空闲'),'hint'));
+          for (const c of item.chats) box.append(button(c.name + ' · ' + (c.running ? '运行中' : '空闲'),
+            ()=>options.openChat(c.id,c.projectId),c.id===chat?.id));
+          if (item.head && !chat?.disbandedAt) {
+            const create = el('details',''), name = el('input','');
+            name.placeholder = '新分支名';name.setAttribute('aria-label',name.placeholder);
+            create.append(el('summary','从此节点创建工作树'),name,button('创建工作树',()=>write('worktree-add',
+              {name:name.value.trim(),sourceRoot:item.root,sourceToken:item.token},'从「' + label + '」创建工作树「' + name.value.trim() + '」？')));
+            box.append(create);
+          }
+          const live = parent?.head && !origin.changed;
+          if (origin?.baseHead && item.head) box.append(button(live ? '与父节点对比' : '与起始提交对比',
+            ()=>diff({scope:'worktree',sourceRoot:item.root,sourceHead:item.head,root:live ? parent.root : undefined,
+              targetHead:live ? parent.head : origin.baseHead},trees)));
+          if (live && origin.kind === 'recorded' && !origin.merged && !chat?.disbandedAt && item.branch && parent.branch &&
+              item.head !== parent.head && item.head !== origin.baseHead) box.append(button('合并到父节点',()=>write('integrate-parent',
+            {root:parent.root,targetToken:parent.token,sourceRoot:item.root,sourceToken:item.token,baseHead:origin.baseHead},
+            '将「' + label + '」合并到父分支「' + parent.branch + '」？\n父工作树：' + parent.root),Boolean(item.dirty || parent.dirty)));
           if (chat && !chat.disbandedAt && !item.current) box.append(button(item.configured ? '恢复默认目录' : '绑定此对话',
             ()=>write('bind',{root:item.root},'切换到「' + label + '」？下次发言将建立新的原生会话。')));
           if (!item.main && !chat?.disbandedAt) {
@@ -133,7 +173,31 @@
               Boolean(item.dirty || item.locked || item.chats.length || item.terminals || item.projects.length || !item.branch)));
           }
         }
-        panel.append(box);
+        if (list) return box;
+        const group = el('div','','git-basic-node');
+        if (inferred) group.classList.add('inferred');
+        const children = entries.filter(child => child.origin?.parentRoot === item.root);
+        if (children.length) {
+          const branches = el('div','','git-basic-children');
+          const toggle = button('折叠',()=>{
+            branches.hidden = !branches.hidden;
+            toggle.textContent = branches.hidden ? '展开' : '折叠';
+            toggle.setAttribute('aria-expanded',String(!branches.hidden));
+          });
+          toggle.setAttribute('aria-expanded','true');
+          toggle.setAttribute('aria-label','展开或折叠「' + label + '」的子工作树');
+          branches.append(...children.map(row));
+          group.append(toggle,box,branches);
+        } else group.append(box);
+        return group;
+      }
+      if (list) panel.append(...entries.map(row));
+      else {
+        panel.append(...entries.filter(item=>item.main).map(row));
+        for (const [kind,title] of [['history','历史来源'],['branch','起始分支'],['unknown','来源未知']]) {
+          const items = entries.filter(item=>!item.main && (item.origin?.kind || 'unknown') === kind);
+          if (items.length) panel.append(el('strong',title),...items.map(row));
+        }
       }
     }
     host.replaceChildren(info,tabs,notice,panel);

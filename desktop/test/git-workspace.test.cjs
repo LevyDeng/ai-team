@@ -198,6 +198,160 @@ test('Bound subdirectories isolate conversations, enforce activity guards and pr
   assert.equal(run(root,'branch','--list','feat/isolation').trim(),'feat/isolation');
 });
 
+test('Recorded origins follow nested checkouts without binding, compare and merge only into the verified parent', async t => {
+  const {root,run,chat,rpc,change,ref,busy,peer} = fixture(t);
+  const trees = async () => (await rpc('trees')).entries;
+  const {binding:a} = await change('worktree-add',{name:'feat/parent',bind:true});
+  await rpc('bind',{confirm:true});
+  assert.deepEqual(chat.gitWorktrees,[]);
+  const [main,parent] = await trees();
+  assert.equal(parent.origin.kind,'recorded');
+  assert.equal(parent.origin.parentRoot,root);
+  assert.equal(parent.origin.baseHead,main.head);
+  assert.ok(parent.origin.createdAt > 0);
+  const at = {sourceRoot:parent.root,sourceToken:parent.token};
+  await assert.rejects(change('worktree-add',{name:'bad-root',...at,sourceRoot:path.dirname(root)}),/不存在/);
+  await assert.rejects(change('worktree-add',{name:'bad-base',...at,...await ref('main')}),/起始分支/);
+  await assert.rejects(change('worktree-add',{name:'stale',...at,sourceToken:'wrong'}),/刷新/);
+  const {binding:b} = await change('worktree-add',{name:'fix/child',...at});
+  assert.equal(b.baseBranch,'feat/parent');
+  assert.deepEqual(chat.gitWorktrees,[]);
+  fs.writeFileSync(path.join(b.root,'one.txt'),'new work\n');
+  run(b.root,'commit','-am','child change');
+  const child = (await trees()).find(item => item.root === b.root);
+  assert.equal(child.origin.parentRoot,a.root);
+  assert.equal(child.origin.kind,'recorded');
+  assert.equal(child.origin.pending,true);
+  assert.equal(child.origin.baseHead,parent.head);
+  const compare = {scope:'worktree',sourceRoot:b.root,sourceHead:child.head,root:a.root,targetHead:parent.head};
+  const patch = await rpc('diff',compare);
+  assert.equal(patch.count,1);
+  assert.match(patch.text,/\+new work/);
+  await assert.rejects(rpc('diff',{...compare,targetHead:child.head}),/刷新/);
+  const action = {sourceRoot:b.root,sourceToken:child.token,baseHead:child.origin.baseHead,root:a.root,targetToken:parent.token};
+  await assert.rejects(rpc('integrate-parent',action),/确认/);
+  await assert.rejects(change('integrate-parent',{...action,root,targetToken:main.token}),/父工作树/);
+  await assert.rejects(change('integrate-parent',{...action,sourceToken:'wrong'}),/刷新/);
+  await assert.rejects(change('integrate-parent',{...action,targetToken:'wrong'}),/刷新/);
+  peer.gitWorktrees = [b];
+  busy.add(peer.id);
+  await assert.rejects(change('integrate-parent',action),/源工作树/);
+  peer.gitWorktrees = [a];
+  await assert.rejects(change('integrate-parent',action),/目标工作树/);
+  busy.clear();
+  peer.gitWorktrees = [];
+  run(a.root,'switch','--no-track','-c','other');
+  const switched = await trees();
+  assert.ok(switched.find(tree => tree.root === b.root).origin.changed);
+  await assert.rejects(change('integrate-parent',{...action,targetToken:switched.find(tree => tree.root === a.root).token}),/父工作树/);
+  run(a.root,'switch','feat/parent');
+  busy.add(chat.id);
+  await change('integrate-parent',action);
+  busy.clear();
+  assert.equal(run(root,'rev-parse','HEAD'),main.head);
+  assert.equal(run(a.root,'rev-parse','HEAD'),child.head);
+  assert.equal((await trees()).find(tree => tree.root === b.root).origin.merged,true);
+});
+
+test('Parent merge preflights conflicts and refuses dirty checkouts or rewritten history', async t => {
+  const {root,run,git,write,rpc,change} = fixture(t);
+  const initial = git('rev-parse','HEAD');
+  write('one.txt','base\n');
+  git('commit','-am','base');
+  const {binding} = await change('worktree-add',{name:'topic'});
+  const sourceRoot = binding.root;
+  const merge = async () => {
+    const [parent,child] = (await rpc('trees')).entries;
+    return change('integrate-parent',{root,sourceRoot,baseHead:binding.baseHead,sourceToken:child.token,targetToken:parent.token});
+  };
+  fs.writeFileSync(path.join(sourceRoot,'one.txt'),'child\n');
+  await assert.rejects(merge(),/源工作树的修改/);
+  run(sourceRoot,'commit','-am','child');
+  write('one.txt','parent\n');
+  await assert.rejects(merge(),/未提交的修改/);
+  git('commit','-am','parent');
+  const before = git('rev-parse','HEAD');
+  const blocked = await merge();
+  assert.deepEqual(blocked.conflicts,['one.txt']);
+  assert.equal(git('rev-parse','HEAD'),before);
+  assert.equal(git('status','--porcelain'),'');
+  assert.equal(run(sourceRoot,'status','--porcelain'),'');
+  run(sourceRoot,'reset','--keep',initial);
+  await assert.rejects(merge(),/分支历史已改变/);
+  assert.equal(git('rev-parse','HEAD'),before);
+});
+
+test('A removed or reused parent retains its historical source and can never receive a parent merge', async t => {
+  const {root,git,rpc,change,ref} = fixture(t);
+  const {binding:a} = await change('worktree-add',{name:'first'});
+  const {binding:b} = await change('worktree-add',{name:'second',...await ref('first')});
+  const trees = async () => (await rpc('trees')).entries;
+  const [main,first,second] = await trees();
+  assert.equal(main.root,root);
+  assert.equal(second.origin.parentRoot,a.root);
+  await change('worktree-remove',{root:first.root,targetToken:first.token});
+  const [,orphan] = await trees();
+  assert.equal(orphan.origin.kind,'history');
+  assert.equal(orphan.origin.sourceRoot,a.root);
+  assert.equal(orphan.origin.baseBranch,'first');
+  assert.equal(orphan.origin.parentRoot,undefined);
+  const patch = await rpc('diff',{scope:'worktree',sourceRoot:b.root,sourceHead:orphan.head,targetHead:orphan.origin.baseHead});
+  assert.equal(patch.count,0);
+  git('worktree','add',a.root,'first');
+  const [,replacement,child] = await trees();
+  assert.notEqual(replacement.origin.kind,'recorded');
+  assert.equal(child.origin.kind,'history');
+  await assert.rejects(change('integrate-parent',{sourceRoot:b.root,sourceToken:child.token,baseHead:child.origin.baseHead,
+    root:a.root,targetToken:replacement.token}),/父工作树/);
+});
+
+test('Moving a checkout and reusing its old path cannot steal its origin or children', async t => {
+  const {base,root,git,rpc,change,state,ref} = fixture(t);
+  const {binding:parent} = await change('worktree-add',{name:'first'});
+  const {binding:child} = await change('worktree-add',{name:'second',...await ref('first')});
+  const moved = path.join(base,'moved');
+  git('worktree','move',parent.root,moved);
+  const {binding:replacement} = await change('worktree-add',{name:'third',folder:'first'});
+  assert.equal(replacement.root,parent.root);
+  const {entries} = await rpc('trees');
+  const active = entries.find(item=>item.root===moved);
+  assert.equal(active.origin.kind,'recorded');
+  assert.equal(active.origin.parentRoot,root);
+  assert.equal(entries.find(item=>item.root===child.root).origin.parentRoot,moved);
+  assert.equal(entries.find(item=>item.root===replacement.root).origin.branch,'third');
+  await change('worktree-remove',{root:moved,targetToken:active.token});
+  assert.deepEqual(Object.values(state.gitWorktreeOrigins)[0].map(record=>record.branch),['second','third']);
+  const fresh = (await rpc('trees')).entries.find(item=>item.root===child.root);
+  assert.equal(fresh.origin.kind,'history');
+  assert.equal(fresh.origin.baseBranch,'first');
+});
+
+test('External source hints are conservative, untrusted, and independent of the selected chat', async t => {
+  const {base,git,run,root,rpc,change,ref} = fixture(t);
+  const external = path.join(base,'external');
+  git('worktree','add','--no-track','-b','external',external,'main');
+  const detached = path.join(base,'detached');
+  git('worktree','add','--detach',detached,'HEAD');
+  git('branch','--no-track','idle','main');
+  await change('worktree-add',{name:'starting-elsewhere',...await ref('idle')});
+  await change('worktree-add',{existing:true,...await ref('idle')});
+  const items = (await rpc('trees')).entries;
+  const origin = items.find(t => t.root === external).origin;
+  assert.equal(origin.kind,'inferred');
+  assert.equal(origin.parentRoot,root);
+  assert.equal(origin.baseHead,run(external,'rev-parse','HEAD'));
+  assert.equal(items.find(t => t.root === detached).origin.kind,'unknown');
+  const branchOnly = items.find(t => t.branch === 'starting-elsewhere').origin;
+  assert.equal(branchOnly.kind,'branch');
+  assert.equal(branchOnly.baseBranch,'idle');
+  assert.equal(branchOnly.parentRoot,undefined);
+  const checkout = items.find(t => t.branch === 'idle');
+  assert.equal(checkout.origin.existing,true);
+  assert.notEqual(checkout.origin.kind,'recorded');
+  await assert.rejects(change('integrate-parent',{sourceRoot:external,sourceToken:items.find(t => t.root === external).token,
+    root,targetToken:items[0].token,baseHead:origin.baseHead}),/父工作树/);
+});
+
 test('Chat creation can inherit, detach, or select a verified checkout, with no fallback if the checkout disappears', async t => {
   const {base,root,git,chat,project,api,rpc,ref} = fixture(t);
   project.directories[0].worktreeRoot = path.join(base,'shared worktrees');
@@ -391,6 +545,14 @@ test('SQLite preserves verified chat bindings and task summaries and guards chan
   assert.match((await reopened.rpc({...scope,action:'task',messageId:message.id})).text,/persist/);
   assert.throws(()=>store.saveProject({...project,directories:[{locationId:'local',path:base}]}),/解除绑定/);
   await reopened.rpc({...scope,action:'bind',confirm:true});
+  assert.equal('gitWorktreeOrigins' in store.summary(),false);
+  store.close();
+  store = new Store(directory,root);
+  const trees = await new GitService({store}).rpc({...scope,action:'trees'});
+  assert.equal(trees.entries[1].origin.kind,'recorded');
+  assert.equal(trees.entries[1].origin.parentRoot,root);
+  assert.equal(trees.entries[1].origin.baseHead,chat.gitWorktrees[0].baseHead);
+  assert.deepEqual(trees.entries[1].chats,[]);
   store.saveProject({...project,directories:[{locationId:'local',path:base}]});
   assert.ok(fs.existsSync(working.directories[0].path));
 });

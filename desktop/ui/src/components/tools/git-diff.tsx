@@ -43,6 +43,7 @@ export function DiffView({detail,model,back,done}:{detail: Detail; model: GitMod
       {model.canReview && <Button className="git-submit" size="sm" variant="outline" onClick={() => model.review(detail)}>邀请审查</Button>}
     </div>
     <h3>{detail.title}</h3>
+    {scope === 'worktree' && <p className="git-hint">仅对比已提交的改动，不包含工作区文件。{short(detail.targetHead)} → {short(detail.sourceHead)}</p>}
     {patch.message && <p className="git-commit-body">{patch.message}</p>}
     {patch.summary && <p className="git-hint">起始版本 {short(patch.summary.base)} · 结束版本 {short(patch.summary.head)}
       {!!patch.summary.initialDirty && ' · 开始时已有改动，统计可能包含原有修改'}
@@ -92,9 +93,10 @@ export function Review({model,detail,back,insert}:{model: GitModel; detail?: Det
   const paths = detail?.patch.files?.map(f => f.original ? f.original + ' → ' + f.path : f.path) ||
     (detail ? detail.path ? [detail.path] : [] : state.files.map(f => f.path))
   const context = [
-    '仓库目录 ' + state.root,
+    '仓库目录 ' + (detail?.sourceRoot || state.root),
     '审查范围 ' + scope,
-    '分支 ' + (task ? branchName(task.branch,task.head) : branchName(state.branch,state.head)),
+    detail?.scope === 'worktree' ? '对比已提交的改动 ' + detail.targetHead + (detail.root ? '...' : '..') + detail.sourceHead :
+      '分支 ' + (task ? branchName(task.branch,task.head) : branchName(state.branch,state.head)),
     detail?.commit && '提交 ' + detail.commit,
     detail?.refHead && '对比基准 ' + detail.refHead,
     detail?.tipHead && '目标版本 ' + detail.tipHead,

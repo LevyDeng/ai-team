@@ -159,7 +159,7 @@ class Store {
   snapshot() { return structuredClone(this.state); }
   summary() {
     const {privateRuns,publicMessage}=require('./conversations.cjs');
-    const { chats, ...workspace } = this.state;
+    const { chats, gitWorktreeOrigins, ...workspace } = this.state;
     return structuredClone({ ...workspace, chats: chats.map(chat => {
       const hidden=privateRuns(chat);
       const { messages, nativeSessions, interactiveTerminals, moderatorMemory, nativeHandoffs, voice, roleVoices, workflowRuns, workflow, scheduledTasks, ...metadata } = chat;
