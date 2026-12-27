@@ -21,12 +21,14 @@ function create(options) {
     return {
       config, projectId, items, hasKey: !!config.endpoint && vault.has('memory:' + digest(config.endpoint)),
       projects: projects.map(({id,name}) => ({id,name})),
-      roles: roles.map(({id,name,engine,enabled,model,locationId}) => ({
-        id,name,engine,enabled,model,member:project?.roleIds.includes(id),
-        location:store.state.locations.find(l => l.id === locationId)?.name
-      })),
+      roles: roles.map(role => {
+        const {id,name,engine,enabled,model,locationId} = role;
+        return {id,name,engine,enabled,model,member:project?.roleIds.includes(id),
+          canSummarize:organizer.canSummarize(role,project),
+          location:store.state.locations.find(l => l.id === locationId)?.name};
+      }),
       chats: chats.filter(c => c.projectId === projectId && !c.disbandedAt)
-        .map(({id,name,roleIds}) => ({id,name,roleIds})),
+        .map(c => ({id:c.id,name:c.name,roleIds:c.roleIds,historyBlock:organizer.historyBlock(c,config)})),
       status: organizer.status()
     };
   }
@@ -35,7 +37,7 @@ function create(options) {
       if (input.action === 'view') return view(input);
       if (input.action === 'status') return organizer.status();
       if (input.action === 'settings') return library.configure(input);
-      if (input.action === 'history') return organizer.history(input.projectId,input.ids);
+      if (input.action === 'history') return organizer.history(input.projectId,input.ids,input.historyRoleId);
       if (input.action === 'save' || input.action === 'delete') return library.change(input);
       if (input.action === 'message') {
         const {chat} = library.context(input);

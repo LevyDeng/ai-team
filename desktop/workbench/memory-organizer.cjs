@@ -91,23 +91,38 @@ class Organizer {
       this.enqueue(chat, messages, turn.eligible, workflow);
     } catch { this.notice = '未能加入记忆整理队列，聊天记录已保留。'; }
   }
-  history(projectId, ids) {
-    const config = this.library.config();
-    if (!config.modelRoleId) throw new Error('请先在记忆设置中选择整理角色。');
+  historyBlock(chat, config) {
+    if (config.privateChats.includes(chat.id)) return '无记忆会话';
+    if (!config.enabled && !config.collectWhileOff) return '总开关已关闭';
+    if (chat.roleIds.some(id => this.collect(chat,id,config))) return '';
+    const roles = this.store.state.roles.filter(r => chat.roleIds.includes(r.id) && r.enabled !== false);
+    if (!roles.length) return '没有已启用的角色';
+    if (roles.every(r => ['slack-chat','gemini-web'].includes(r.engine))) return '外部会话不支持整理';
+    return '当前生效范围不允许整理';
+  }
+  canSummarize(role, project) {
+    return !!role && role.enabled !== false && ['claude','codex'].includes(role.engine) &&
+      !!project?.directories.some(d => d.locationId === role.locationId);
+  }
+  history(projectId, ids, historyRoleId = this.library.config().modelRoleId) {
+    const {project} = this.library.context({projectId});
+    if (!historyRoleId) throw new Error('请先选择本次整理角色。');
+    const role = this.store.state.roles.find(r => r.id === historyRoleId);
+    if (!this.canSummarize(role, project)) throw new Error('本次整理角色不可用，请选择在本项目有运行目录的 Codex 或 Claude 角色。');
     if (!Array.isArray(ids) || !ids.length) throw new Error('请先选择会话。');
     const chats = [...new Set(ids)].map(chatId => this.library.context({projectId,chatId}).chat);
     let count = 0;
-    for (const chat of chats) count += this.enqueue(chat,chat.messages,chat.roleIds,true);
-    if (!count) throw new Error('没有可整理的消息，请检查会话模式、角色范围和原始记录。');
+    for (const chat of chats) count += this.enqueue(chat,chat.messages,chat.roleIds,true,historyRoleId);
+    if (!count) throw new Error('没有新增的可整理消息。请检查会话是否为空、已在队列中或受生效范围限制。');
     return count;
   }
-  enqueue(chat, messages, roleIds, immediate) {
+  enqueue(chat, messages, roleIds, immediate, historyRoleId) {
     const count = this.store.database.use(db => transaction(db, () => {
       const config = configFor(db);
       const eligible = roleIds.filter(id => this.collect(chat, id, config));
-      if (!eligible.length || chat.disbandedAt || !config.modelRoleId) return 0;
-      const existing = db.prepare('SELECT data FROM memory_tasks WHERE chat=?').all(chat.id);
-      const seen = new Set(existing.map(row => JSON.parse(row.data).source.id));
+      if (!eligible.length || chat.disbandedAt || !(historyRoleId || config.modelRoleId)) return 0;
+      const existing = db.prepare('SELECT data FROM memory_tasks WHERE chat=?').all(chat.id).map(row => JSON.parse(row.data));
+      const seen = new Set(existing.map(task => task.source.id));
       const insert = db.prepare('INSERT INTO memory_tasks VALUES(?,?,?,?)');
       const positions = new Map(chat.messages.map((message,index) => [message,index]));
       let added = 0;
@@ -120,22 +135,25 @@ class Organizer {
             (chat.relayReplies === false || !eligible.includes(message.roleId))) continue;
         const source = sourceFor(chat,message,positions.get(message));
         if (suppressed(db,source)) continue;
-        insert.run(randomUUID(),chat.id,Date.now()+60000,JSON.stringify({source,eligible:message.roleId ? [message.roleId] : eligible}));
+        insert.run(randomUUID(),chat.id,immediate ? 0 : Date.now()+60000,
+          JSON.stringify({source,historyRoleId,eligible:message.roleId ? [message.roleId] : eligible}));
         added++;
       }
-      if (immediate || existing.length + added >= 8) db.prepare('UPDATE memory_tasks SET due=0 WHERE chat=?').run(chat.id);
+      if (!historyRoleId && (immediate || existing.filter(task => !task.historyRoleId).length + added >= 8)) {
+        db.prepare("UPDATE memory_tasks SET due=0 WHERE chat=? AND json_extract(data,'$.historyRoleId') IS NULL").run(chat.id);
+      }
       return added;
     }));
     this.schedule();
     return count;
   }
   invalidate(config) {
-    const filter = (id, roles) => {
+    const filter = (id, roles, historyRoleId) => {
       const chat = this.store.state.chats.find(c => c.id === id && !c.disbandedAt);
-      return chat && config.modelRoleId ? roles.filter(r => this.collect(chat,r,config)) : [];
+      return chat && (historyRoleId || config.modelRoleId) ? roles.filter(r => this.collect(chat,r,config)) : [];
     };
-    if (this.active && (this.active.roleId !== config.modelRoleId ||
-        this.active.rows.some(row => !filter(row.source.chatId,row.eligible).length))) this.active.controller.abort();
+    if (this.active && (this.active.roleId !== (this.active.historyRoleId || config.modelRoleId) ||
+        this.active.rows.some(row => !filter(row.source.chatId,row.eligible,this.active.historyRoleId).length))) this.active.controller.abort();
     for (const [id, turn] of this.turns) {
       turn.eligible = filter(id,turn.eligible);
       if (!turn.eligible.length) this.turns.delete(id);
@@ -143,7 +161,7 @@ class Organizer {
     this.store.database.use(db => transaction(db, () => {
       for (const row of db.prepare('SELECT * FROM memory_tasks').all()) {
         const task = JSON.parse(row.data);
-        task.eligible = filter(row.chat,task.eligible);
+        task.eligible = filter(row.chat,task.eligible,task.historyRoleId);
         if (!task.eligible.length) db.prepare('DELETE FROM memory_tasks WHERE id=?').run(row.id);
         else db.prepare('UPDATE memory_tasks SET data=? WHERE id=?').run(JSON.stringify(task),row.id);
       }
@@ -157,12 +175,19 @@ class Organizer {
     this.timer.unref();
   }
   take(db,config) {
-    const first = db.prepare('SELECT chat FROM memory_tasks WHERE due<=? ORDER BY due,rowid LIMIT 1').get(Date.now());
+    const first = db.prepare("SELECT chat,json_extract(data,'$.historyRoleId') AS historyRoleId FROM memory_tasks WHERE due<=? ORDER BY due,rowid LIMIT 1").get(Date.now());
     if (!first) return;
+    const roleId = first.historyRoleId || config.modelRoleId;
     const chat = this.store.state.chats.find(c => c.id === first.chat);
+    // A manual batch must never borrow or change the automatic organizer's account.
+    const group = "chat=? AND json_extract(data,'$.historyRoleId') IS ?";
+    if (roleId && this.busy(roleId)) {
+      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group+' AND due<=?').run(Date.now()+10000,first.chat,first.historyRoleId,Date.now());
+      return;
+    }
     const rows = [];
     let bytes = 0;
-    for (const row of db.prepare('SELECT * FROM memory_tasks WHERE chat=? ORDER BY rowid LIMIT 24').all(first.chat)) {
+    for (const row of db.prepare('SELECT * FROM memory_tasks WHERE '+group+' ORDER BY rowid LIMIT 24').all(first.chat,first.historyRoleId)) {
       const {source,eligible} = JSON.parse(row.data);
       const message = chat && this.library.source(db,source,chat.projectId);
       if (!message || suppressed(db,source) || !eligible.some(id => this.collect(chat,id,config))) {
@@ -174,11 +199,11 @@ class Organizer {
       rows.push({source, message, eligible, id:row.id});
     }
     if (!rows.length) return;
-    const role = this.store.state.roles.find(r => r.id === config.modelRoleId && r.enabled !== false && ['claude','codex'].includes(r.engine));
+    const role = this.store.state.roles.find(r => r.id === roleId);
     const project = this.store.state.projects.find(p => p.id === chat.projectId);
-    if (!role || !project?.directories.some(d => d.locationId === role.locationId)) {
+    if (!this.canSummarize(role, project)) {
       this.notice = '整理角色不可用或项目没有对应运行目录，请检查记忆设置。';
-      db.prepare('UPDATE memory_tasks SET due=? WHERE chat=?').run(Date.now()+300000,chat.id);
+      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group).run(Date.now()+300000,chat.id,first.historyRoleId);
       return;
     }
     if (used(db) >= config.dailyLimit) {
@@ -186,7 +211,7 @@ class Organizer {
       return;
     }
     db.prepare('INSERT INTO memory_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1').run(day());
-    return { rows, role, project };
+    return { rows, role, project, historyRoleId:first.historyRoleId };
   }
   async pump() {
     if (this.closed || this.active) return;
@@ -195,14 +220,13 @@ class Organizer {
     let wait = 10000;
     try {
       const config = this.library.config();
-      if (!config.modelRoleId || !(config.enabled || config.collectWhileOff) || !this.status().pending) return;
-      if (this.busy(config.modelRoleId)) return;
+      if (!(config.enabled || config.collectWhileOff) || !this.status().pending) return;
       batch = this.store.database.use(db => transaction(db, () => this.take(db,config)));
       if (!batch) return;
       const {rows, role, project} = batch;
       const task = extraction(rows);
       controller = new AbortController();
-      this.active = {controller, roleId:role.id, rows};
+      this.active = {controller, roleId:role.id, rows, historyRoleId:batch.historyRoleId};
       timeout = setTimeout(() => controller.abort(new Error('timeout')), 120000);
       const result = await this.agents.run(null,role,project,controller.signal,false,{moderatorTask:task});
       if (controller.signal.aborted || this.closed) return;
@@ -210,7 +234,7 @@ class Organizer {
       this.store.database.use(db => transaction(db, () => {
         const current = configFor(db);
         const chat = this.store.state.chats.find(c => c.id === rows[0].source.chatId);
-        if (!chat || current.modelRoleId !== role.id || !rows.every(row =>
+        if (!chat || (batch.historyRoleId || current.modelRoleId) !== role.id || !rows.every(row =>
             row.eligible.some(id => this.collect(chat,id,current)) &&
             this.library.source(db,row.source,project.id) && !suppressed(db,row.source))) return;
         task.apply(db,project.id,result.text);

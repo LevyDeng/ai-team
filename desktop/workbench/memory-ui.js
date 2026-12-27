@@ -124,7 +124,7 @@
       if (!config.enabled) body.append(el('p',config.collectWhileOff ?
         '总开关已关闭。回复不带入记忆，允许整理的范围仍会在后台处理新消息并消耗额度。' :
         '总开关已关闭。已有记忆会保留，回复不带入记忆，后台不收集也不补采。','mem-callout'));
-      if (enabled() && !config.modelRoleId && tab !== 'auto') body.append(hint('尚未选择整理角色。请在「自动整理」中设置后再使用模型总结。'));
+      if (enabled() && !config.modelRoleId && !['auto','history'].includes(tab)) body.append(hint('尚未选择后台整理角色，可在「自动整理」中设置。'));
       if (['library','scope','history'].includes(tab) && !message && data.projects.length) {
         const projects = select(pairs(data.projects),projectId,'选择项目');
         projects.onchange = () => run(() => {projectId=projects.value; chatId=roleId=undefined; return load();});
@@ -200,22 +200,58 @@
         endpoint:endpoint.value,embeddingModel:model.value,apiKey:apiKey.value,removeKey:remove.firstChild.checked}),'mem-primary')));
     }
     function historyPage() {
-      body.append(hint('仅手动选择后才会读取已有聊天，包括以前暂停整理期间的普通记录。按当前范围筛选，跳过无记忆会话、已遗忘来源、工具输出和工作流内部指令。'));
+      if (!data.chats.length) { body.append(hint('这个项目还没有会话。')); return; }
+      const models = data.roles.filter(r => r.canSummarize);
+      const initial = models.some(r => r.id === config.modelRoleId) ? config.modelRoleId : '';
+      const organizer = select([['','请选择整理角色'], ...models.map(r =>
+        [r.id,[r.name,r.model || '默认模型',r.location].join(' · ')])],initial,'本次整理角色');
+      organizer.disabled = !models.length;
+      body.append(field('本次整理角色',organizer),hint(models.length
+        ? '仅用于本次任务，不改变自动整理设置。所选会话中暂停期间的普通消息也会纳入整理。'
+        : '没有可用的整理角色。请启用 Codex 或 Claude 角色，并在项目中配置对应位置的目录。'));
       const list = el('div',null,'mem-list');
       const selected = new Set();
+      const choices = new Map();
       for (const c of data.chats) {
-        const allowed = !!config.modelRoleId && c.roleIds.some(id => resolve(config,{projectId,chatId:c.id,roleId:id,engine:data.roles.find(r=>r.id===id)?.engine}).collect);
-        const option = toggle(c.name + (allowed ? '' : '（整理未开启）'),false,checked => checked ? selected.add(c.id) : selected.delete(c.id));
-        option.firstChild.disabled = !allowed;
+        const option = toggle(c.name + (c.historyBlock ? '（'+c.historyBlock+'）' : ''),false,checked => {
+          if (checked) selected.add(c.id); else selected.delete(c.id);
+          update();
+        });
+        option.firstChild.disabled = !!c.historyBlock;
+        if (!c.historyBlock) choices.set(c.id,option.firstChild);
         list.append(option);
       }
+      const all = button('全选',() => {
+        const checked = selected.size !== choices.size;
+        selected.clear();
+        for (const [id,box] of choices) {
+          box.checked = checked;
+          if (checked) selected.add(id);
+        }
+        update();
+      });
+      all.disabled = !choices.size;
+      const countLabel = hint('');
+      countLabel.setAttribute('role','status');
       const start = button('整理所选会话',async () => {
-        if (!selected.size) throw new Error('请先选择要整理的会话。');
-        if (!confirm('将把所选会话中符合条件的历史消息交给整理角色，可能消耗额度。继续吗？')) return;
-        const count = await rpc({action:'history',projectId,ids:[...selected]});
+        const historyRoleId = organizer.value;
+        if (!selected.size || !historyRoleId) return;
+        if (!confirm('将把所选的 '+selected.size+' 个会话中符合条件的历史消息交给「'+organizer.selectedOptions[0].text+'」整理，可能消耗额度。继续吗？')) return;
+        const count = await rpc({action:'history',projectId,ids:[...selected],historyRoleId});
         await load('已加入 ' + count + ' 条消息，可在记忆库中查看整理结果。');
       },'mem-primary');
-      body.append(data.chats.length ? list : hint('这个项目还没有会话。'),row(start));
+      function update() {
+        all.textContent = choices.size && selected.size === choices.size ? '取消全选' : '全选';
+        countLabel.textContent = '已选 '+selected.size+' / '+choices.size+' 个可选会话' +
+          (selected.size && !organizer.value ? ' · 请选择本次整理角色' : '');
+        start.disabled = !selected.size || !organizer.value;
+      }
+      organizer.onchange = update;
+      update();
+      const actions = row(all,countLabel,start);
+      actions.classList.add('mem-history-actions');
+      if (!choices.size) body.append(hint(enabled() ? '暂无可选会话，请检查「生效范围」和角色启用状态。' : '请开启总开关后再选择会话。'));
+      body.append(actions,list);
     }
     function libraryPage() {
       const filters = select([['all','全部记忆'],['pending','待确认'],['inactive','已停用'],['invalid','已失效'],
