@@ -48,20 +48,29 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     assert.equal(await ready(),false);
     await press('全选');
     const original = agents.run;
+    let release;
+    const response = new Promise(resolve=>{release=resolve;});
     agents.run = async (id,role,project,signal,summary,{moderatorTask:task}) => {
       assert.equal(id,null);
       assert.equal(task.kind,'memory');
+      await response;
       return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]}),
         cacheUsage:{inputTokens:1000,outputTokens:120,cachedInputTokens:550}};
     };
     try {
       await evaluate('window.confirm=text=>text.includes("预估输入约"); true');
       await press('整理所选会话');
+      await done('已入队，等待调度');
+      assert.equal(await evaluate(dialog+'.innerText.includes("等待模型返回用量")'),false);
+      await done('每批完成后更新进度');
+      release();
+      await press('刷新');
       await done('已完成');
       await done('实际用量 1,120 Token');
       await done('缓存命中率 55.0%');
       assert.equal((await view()).status.used,0);
     } finally {
+      release();
       await evaluate('delete window.confirm');
       agents.run = original;
     }

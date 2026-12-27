@@ -11,6 +11,7 @@ const {Agents} = require('../workbench/agents.cjs');
 const {create} = require('../workbench/memory-service.cjs');
 const {resolve} = require('../workbench/memory-policy.js');
 const {prepare,select} = require('../workbench/memory-recall.cjs');
+const {waitReason} = require('../workbench/memory-organizer.cjs');
 
 function fixture(t, {fetch, locations={}} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'team-memory-'));
@@ -343,6 +344,59 @@ test('Manual history works without an automatic model, excludes private chats an
   f.global({enabled:false});
   assert.equal(f.organizer.status().pending,0);
 });
+test('An isolated manual run can share a local chat role while automatic jobs still yield',async t=>{
+  const f=fixture(t);
+  f.global({});
+  const job={roleId:f.a.id,roleIds:[f.a.id],localExecutor:true};
+  const state={running:new Map([['one',job],['two',{...job}]]),terminals:[],maxJobs:2};
+  f.organizer.busy=(id,manual)=>waitReason(f.store.get('roles',id),manual,state);
+  f.turn('Waiting automatic source');
+  f.due();
+  f.user('Manual source');
+  f.organizer.history(f.project.id,[f.chat.id],f.a.id);
+  const report=()=>f.organizer.status(f.project.id).reports.find(r=>!r.day);
+  let release;
+  f.agents.run=(id,role,project,signal,summary,{moderatorTask:task})=>{
+    assert.equal(id,null);
+    assert.equal(role.id,f.a.id);
+    assert.match(task.prompt,/Manual source/);
+    assert.doesNotMatch(task.prompt,/Waiting automatic/);
+    return new Promise(resolve=>{release=()=>resolve({status:'complete',text:JSON.stringify({
+      nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]})});});
+  };
+  await f.organizer.pump();
+  assert.equal(release,undefined);
+  assert.match(report().waiting,/并发已满/);
+  state.maxJobs=8;
+  const pending=f.organizer.pump();
+  assert.equal(report().batch.name,f.chat.name);
+  assert.equal(report().batch.size,1);
+  assert.ok(report().batch.startedAt);
+  release();
+  await pending;
+  assert.equal(report().completed,1);
+  assert.equal(report().remaining,0);
+  assert.equal(f.organizer.status().pending,1);
+  assert.equal(f.organizer.status().used,0);
+});
+test('Manual work respects terminal, login, workflow, update, remote and capacity guards',()=>{
+  const role={id:'role',locationId:'local'};
+  const task={roleIds:[role.id],phase:'participant'};
+  const context={running:new Map([['chat',task]]),terminals:[],maxJobs:2};
+  assert.equal(waitReason(role,true,context),'');
+  assert.ok(waitReason(role,false,context));
+  assert.ok(waitReason({...role,locationId:'remote'},true,context));
+  for (const guard of ['login','installing','quitting']) assert.ok(waitReason(role,true,{...context,[guard]:true}));
+  context.terminals=[{roleId:'other',state:'ready'}];
+  assert.ok(waitReason(role,true,context));
+  context.maxJobs=8;
+  context.terminals[0].roleId=role.id;
+  assert.ok(waitReason(role,true,context));
+  context.terminals[0].state='ended';
+  assert.equal(waitReason(role,true,context),'');
+  task.workflow=true;
+  assert.ok(waitReason(role,true,context));
+});
 test('A busy manual organizer does not block other history requests or change their recipient',async t=>{
   const f=fixture(t);
   f.global({modelRoleId:''});
@@ -357,6 +411,7 @@ test('A busy manual organizer does not block other history requests or change th
     return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]})};
   };
   await f.organizer.pump();
+  assert.equal(calls.length,1);
   await f.organizer.pump();
   assert.equal(calls.length,1);
   assert.equal(calls[0].id,f.b.id);

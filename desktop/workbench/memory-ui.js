@@ -99,6 +99,11 @@
           progress.value = report.messages-remaining;
           progress.setAttribute('aria-label','历史消息处理进度');
           const skipped = report.messages-completed-failed-remaining;
+          if (report.waiting) item.append(hint(report.waiting+'。'));
+          if (report.batch) {
+            const seconds = Math.max(0,Math.floor((Date.now()-report.batch.startedAt)/1000));
+            item.append(hint('正在处理「'+(report.batch.name || '当前会话')+'」 · 本批 '+report.batch.size+' 条 · 已用 '+seconds+' 秒。每批完成后更新进度。'));
+          }
           item.append(progress,hint((report.migrated ? '接续原队列 · ' : '')+estimateText(report)),
             el('p','已整理 '+number(completed)+' 条　剩余 '+number(remaining)+' 条'+
               (failed ? '　失败 '+number(failed)+' 条' : '')+(skipped ? '　跳过 '+number(skipped)+' 条' : '')));
@@ -110,8 +115,7 @@
             })));
           }
         }
-        if (!usage.replies) item.append(hint('等待模型返回用量。'));
-        else {
+        if (usage.replies) {
           const partial = usage.recorded < usage.replies || usage.partial;
           const cache = usage.cacheInputTokens ? (100*usage.cachedInputTokens/usage.cacheInputTokens).toFixed(1)+'%'+
             '（'+number(usage.cachedInputTokens)+' / '+number(usage.cacheInputTokens)+'）' : '未上报';
@@ -120,7 +124,7 @@
             el('p','缓存命中率 '+cache));
           if (partial || usage.cacheInputTokens < usage.inputTokens) item.append(hint('统计仅包含模型已上报的数据。'));
         }
-        item.append(hint('已返回 '+number(usage.replies)+' 次 · 更新于 '+new Date(report.updatedAt).toLocaleString('zh-CN')));
+        item.append(hint('已返回 '+number(usage.replies)+' 次 · '+(usage.replies?'最近更新':'加入队列')+'于 '+new Date(report.updatedAt).toLocaleString('zh-CN')));
         list.append(item);
       }
     }

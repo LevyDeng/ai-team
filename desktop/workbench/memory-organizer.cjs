@@ -76,6 +76,24 @@ function estimate(groups) {
   return {messages,calls,inputTokens};
 }
 
+// Manual summaries run in their own ephemeral, read-only CLI process. A regular
+// local chat need not reserve the whole role when another slot is available.
+function waitReason(role, manual, {running,terminals,maxJobs,login,installing,quitting}) {
+  if (quitting) return '工作台正在关闭';
+  if (login) return '正在等待角色登录完成';
+  if (installing) return '正在等待 CLI 更新完成';
+  const open = terminals.filter(t => t.state !== 'ended');
+  if (running.size + open.length >= maxJobs) return '并发已满，正在等待空闲名额';
+  if (open.some(t => t.roleId === role.id)) return '正在等待该角色的交互终端关闭';
+  for (const job of running.values()) {
+    if (job.roleId !== role.id && !job.roleIds.includes(role.id)) continue;
+    const ordinary = job.localExecutor || job.phase === 'participant';
+    if (manual && role.locationId === 'local' && ordinary && !job.workflow && !job.controller?.signal.aborted) continue;
+    return '该角色正在执行其他任务，空闲后继续';
+  }
+  return '';
+}
+
 class Organizer {
   constructor(library, agents, busy = () => false) {
     this.library = library;
@@ -91,8 +109,21 @@ class Organizer {
     return this.store.database.use(db => ({
       used: used(db), pending: db.prepare('SELECT COUNT(*) AS n FROM memory_tasks').get().n,
       running: !!this.active, notice: this.notice,
-      ...(projectId && {reports:reports.recent(db,projectId),activeRun:this.active?.runId})
+      ...(projectId && {reports:reports.recent(db,projectId).map(report => this.describe(report)),activeRun:this.active?.runId})
     }));
+  }
+  describe(report) {
+    if (!report.remaining || report.paused) return report;
+    if (this.active?.runId === report.id) {
+      const source = this.active.rows[0].source;
+      const chat = this.store.state.chats.find(c=>c.id===source.chatId && c.projectId===report.projectId);
+      return {...report, batch:{name:chat?.name, size:this.active.rows.length,startedAt:this.active.startedAt}};
+    }
+    const role = this.store.state.roles.find(r=>r.id===report.roleId);
+    const project = this.store.state.projects.find(p=>p.id===report.projectId);
+    const reason = !this.canSummarize(role,project) ? '整理角色不可用或项目缺少对应运行目录' :
+      this.active ? '正在等待另一批记忆整理完成' : this.busy(role.id,true);
+    return {...report, waiting:reason === true ? '正在等待角色空闲' : reason || '已入队，等待调度'};
   }
   collect(chat, id, config) {
     const role = this.store.state.roles.find(r => r.id === id);
@@ -236,17 +267,26 @@ class Organizer {
   take(db,config) {
     const limited = config.dailyLimit > 0 && used(db) >= config.dailyLimit;
     const scope = limited ? " AND json_extract(data,'$.historyRoleId') IS NOT NULL" : '';
-    const first = db.prepare("SELECT chat,json_extract(data,'$.historyRoleId') AS historyRoleId,json_extract(data,'$.runId') AS runId FROM memory_tasks WHERE due<=?"+scope+" ORDER BY due,rowid LIMIT 1").get(Date.now());
+    const ready = db.prepare("SELECT chat,json_extract(data,'$.historyRoleId') AS historyRoleId,json_extract(data,'$.runId') AS runId FROM memory_tasks WHERE due<=?"+scope+" ORDER BY due,rowid");
+    // Skip a blocked role for this pass without rescheduling every chat it owns.
+    let first;
+    const blocked = new Set();
+    for (const next of ready.iterate(Date.now())) {
+      if (blocked.has(next.historyRoleId)) continue;
+      const id = next.historyRoleId || config.modelRoleId;
+      if (id && this.busy(id,Boolean(next.historyRoleId))) {
+        blocked.add(next.historyRoleId);
+        continue;
+      }
+      first = next;
+      break;
+    }
     if (!first) return;
     const roleId = first.historyRoleId || config.modelRoleId;
     const chat = this.store.state.chats.find(c => c.id === first.chat);
     // A manual batch must never borrow or change the automatic organizer's account.
     const group = "chat=? AND json_extract(data,'$.historyRoleId') IS ? AND json_extract(data,'$.runId') IS ?";
     const params = [first.chat,first.historyRoleId,first.runId];
-    if (roleId && this.busy(roleId)) {
-      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group+' AND due<=?').run(Date.now()+10000,...params,Date.now());
-      return;
-    }
     const candidates = [];
     for (const row of db.prepare('SELECT * FROM memory_tasks WHERE '+group+' ORDER BY rowid LIMIT ?').all(...params,maxRows)) {
       const {source,eligible} = JSON.parse(row.data);
@@ -288,7 +328,7 @@ class Organizer {
       const {rows, role, project} = batch;
       const task = extraction(rows);
       controller = new AbortController();
-      this.active = {controller, roleId:role.id, rows, historyRoleId:batch.historyRoleId,runId:batch.runId};
+      this.active = {controller, roleId:role.id, rows, historyRoleId:batch.historyRoleId,runId:batch.runId,startedAt:Date.now()};
       timeout = setTimeout(() => controller.abort(new Error('timeout')), 120000);
       result = await this.agents.run(null,role,project,controller.signal,false,{moderatorTask:task});
       if (controller.signal.aborted || this.closed) return;
@@ -332,4 +372,4 @@ class Organizer {
     this.active?.controller.abort();
   }
 }
-module.exports = { Organizer, extraction };
+module.exports = { Organizer, extraction, waitReason };

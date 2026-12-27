@@ -194,8 +194,15 @@ const mcpTunnels = new (require('./mcp-tunnels.cjs').McpTunnels)({
   },
 });
 const agents = new Agents(store, vault, locations, publishMessage, { fetch: providerFetch, network });
+const {waitReason:memoryWaitReason} = require('./memory-organizer.cjs');
 const memory = require('./memory-service.cjs').create({
-  store, agents, vault, busy: id => quitting || busyRole(id) || running.size >= store.state.settings.maxJobs
+  store, agents, vault, busy: (id,manual) => {
+    const role = store.state.roles.find(r=>r.id===id);
+    return role && memoryWaitReason(role,manual,{
+      running,terminals:interactiveAgents.list(),maxJobs:store.state.settings.maxJobs,quitting,
+      login:localLogins.has(id),installing:cliUpdates.isInstalling(role)
+    });
+  }
 });
 if (process.platform === 'win32') agents.mcpTunnels = mcpTunnels;
 const projectImporter = new (require('./import-projects.cjs').ProjectImporter)({ store, locations, agents, emit });
