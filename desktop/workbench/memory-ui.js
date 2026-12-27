@@ -276,7 +276,7 @@
         ? '手动整理不计入每日自动整理上限，仍消耗所选账号额度。包含暂停期间的普通消息。'
         : '没有可用的整理角色。请启用 Codex 或 Claude 角色，并在项目中配置对应位置的目录。'));
       if (consolidate) body.append(el('p','仅回查本项目自动记忆对应的原文，可精简已有条目、归档缺乏长期价值的内容。跳过旧摘要、手动记忆、置顶内容及受限来源。归档后可恢复。','mem-callout'));
-      else body.append(hint('先筛选有长期价值的原文，再交给模型。分支状态、单次验收、任务进度等不进入长期记忆。'));
+      else body.append(hint('先在本机筛选跨任务的习惯和规范，再把候选句与同一条消息中的相关上下文交给模型。跳过转发派单、待评审的引文、单个功能的默认设置和任务进度。'));
       const list = el('div',null,'mem-list');
       const selected = new Set();
       const choices = new Map();

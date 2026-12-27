@@ -95,6 +95,89 @@ test('Skip chatter, commands, one-off measurements, quotes and assistant suggest
   f.settings('private',{private:true});
   assert.equal((await select(f.library,{...f.ctx,chatId:chat.id},'构建符号表')).refs.length,0);
 });
+test('Product defaults, an optional control and a forwarded implementation plan are not standing decisions',async t=>{
+  const f=fixture(t);
+  f.global({});
+  const control='”下一轮“其实不需要，因为默认动作就是下一轮。';
+  const feature='新建群聊工作流默认独立运行，群内保留一张运行卡，结束时只带回交付结果；';
+  for (const text of [
+    '@alice 说一说我的意见\n4. 关于循环接入点，我觉得'+control+' 当然加上也没事。',
+    control,feature,'以后'+feature,
+    '@bob\n\n【来自 优化】\n请按计划执行。\n以后发布构建默认保留符号表。'+feature,
+    '请在当前检出中按 S1–S6 实施这份修改计划。\n本项目统一使用简体中文。',
+    'Implement the following plan.\nAlways retain the run card.',
+    'Always show the next round button by default.',
+    '以后统一使用封面。这个也无所谓，看哪个好实现。',
+    '进去以后看不到缓存命中。','看着运行结束了，始终没有结束。','每次修改还是会单独请求。',
+    '我们只需要把每次请求的缓存命中率显示出来。','模型额度耗尽时暂停，避免反复失败。',
+    '我觉得以后就这么做。','以后都按这个来。','我喜欢这里的设计。','每次我打开控件都会卡死。',
+    '我还不确定以后要不要统一使用短报告。','以后回复尽量简短。\n我还不确定。',
+    '我更喜欢英文回复。\n这只是举个例子。','以后所有文档都用 PDF。\n这是一次临时要求。'
+  ]) f.turn(text);
+  assert.equal(f.organizer.status().pending,0);
+  assert.equal(f.organizer.history(f.project.id,[f.chat.id],f.a.id,{preview:true}).calls,0);
+  assert.deepEqual(await extract(f,[proposal(control)]),[]);
+});
+test('Distinguish a recurring practice from the same words in quoted advice awaiting review',async t=>{
+  const f=fixture(t);
+  f.global({});
+  const rule='如果某个特效确实需要参考前面做过的旧特效，让模型自己用工具去读对应文件或调 chat_history_read，不要默认塞进上下文。';
+  for (const text of [
+    '@alice 看一下优化建议和分析，你觉得合理吗？\n\n“先看“范围”。\n\n'+rule+'\n\n其余内容。”',
+    '以下是某位成员的建议：\n\n'+rule,
+    '「提案\n'+rule+'\n」',
+    'Assistant wrote:\nAlways cache all old examples.',
+    'Wendy said:\nAlways cache all old examples.',
+    '他跟我说：\n以后所有文件都要放进公开目录。',
+    '同事说“我更喜欢发布前直接修改线上配置。”',
+    "'Proposed change\nAlways cache the whole history.\nEnd of quote'",
+    '> Quoted text\nAlways cache old examples.',
+    '~~~text\nAlways cache old examples.\n~~~',
+    '@reviewer "Proposal\nAlways reuse old examples.\nEnd"',
+    '“Read only.\nAlways use explicit review.\n”'
+  ]) f.turn(text);
+  assert.equal(f.organizer.status().pending,0);
+  const source=f.turn('“别人提出的做法：\n以后默认附上全部历史记录。\n”\n'+rule);
+  const [prompt]=await extract(f,[proposal(rule,{subject:'Reference loading'})]);
+  assert.ok(prompt.includes(rule));
+  assert.doesNotMatch(prompt,/全部历史记录|别人提出/);
+  assert.deepEqual(f.list().map(e=>[e.text,e.sources[0].id]),[[rule,source.id]]);
+});
+test('Context is bounded, untrusted, included in preview and confined to the same eligible message',async t=>{
+  const f=fixture(t);
+  f.global({});
+  f.user('UNRELATED_MESSAGE');
+  const rule='I prefer short reports for code reviews.';
+  const qualifier='Include details in release reviews.';
+  f.user(['Team reports are for internal review only.',rule,qualifier,
+    '~~~text','PASTED_CODE','~~~','> QUOTED_REPLY','','Local file references (paths only; not uploaded).','LOCAL_PATH'].join('\n'));
+  const input={action:'history',projectId:f.project.id,ids:[f.chat.id],historyRoleId:f.a.id};
+  const preview=f.rpc({...input,preview:true});
+  assert.equal(preview.messages,1);
+  f.rpc({...input,fingerprint:preview.fingerprint});
+  const [prompt]=await extract(f,[proposal(qualifier),proposal('Always generate public reports',{statement:1})]);
+  assert.equal(preview.inputTokens,Math.ceil(prompt.length/4));
+  assert.doesNotMatch(prompt,/UNRELATED_MESSAGE|PASTED_CODE|QUOTED_REPLY|LOCAL_PATH/);
+  const [record]=JSON.parse(prompt.split('Evidence: ').at(-1));
+  assert.deepEqual(record.evidence,[rule]);
+  assert.ok(record.context.includes('internal review only') && record.context.includes(qualifier));
+  assert.deepEqual(f.list(),[]);
+});
+test('Recognize user-owned work habits and project conventions without learning a product default',async t=>{
+  for (const text of [
+    '我觉得以后你们都用中文回答比较好。','默认用简体中文回复。','我希望你每次都按中文回复。',
+    '我希望以后 AI 回答尽量简短。','默认让 AI 用中文回答。','我希望模型在不明确的地方先问我。',
+    '无论什么项目，我都喜欢先给结论，再解释原因。','对于不确定的内容，我习惯让 AI 先向我确认。',
+    '我觉得做类似的功能以后都要考虑手机端使用体验。','涉及生产环境时请先提供回滚方案。',
+    '我习惯先看结果，再看过程。','能用算法解决的就优先用算法，不要依赖模型手动调整。',
+    '所有界面文案都必须使用简体中文。','这个项目以后都要把文案写成中文。'
+  ]) assert.deepEqual(evidence({kind:'user',text}),[text],text);
+  const f=fixture(t);
+  f.global({});
+  f.turn('我更喜欢先看结果，再看过程；');
+  await extract(f,[proposal('我更喜欢先看结果，再看过程；')]);
+  assert.deepEqual(f.list().map(e=>e.text),['我更喜欢先看结果，再看过程。']);
+});
 test('Do not infer a new value, remove conditions or recreate forgotten text from a duplicate source',async t=>{
   const f=fixture(t);
   f.global({});

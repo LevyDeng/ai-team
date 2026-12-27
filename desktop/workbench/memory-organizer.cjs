@@ -2,8 +2,8 @@ const { randomUUID } = require('node:crypto');
 const { resolve } = require('./memory-policy.js');
 const { configFor, transaction, sourceFor, suppressed, visible, secret, remember, digest, entriesFor, automatic } = require('./memory-library.cjs');
 const reports = require('./memory-reports.cjs');
-const {extraction,applyItems,statements,references,instructions}=require('./memory-extraction.cjs');
-const {direct,evidence,correction}=require('./memory-evidence.cjs');
+const {extraction,applyItems,record,references,instructions}=require('./memory-extraction.cjs');
+const {direct,analyze,evidence,correction}=require('./memory-evidence.cjs');
 
 const day = () => new Date().toLocaleDateString('sv-SE');
 const used = db => db.prepare('SELECT calls FROM memory_usage WHERE day=?').get(day())?.calls || 0;
@@ -14,9 +14,9 @@ function* batches(rows) {
   let batch = [], bytes = 0;
   for (const row of rows) {
     if (!row.message) continue;
-    const parts = statements(row);
-    if (!parts.length) continue;
-    const size = Buffer.byteLength(JSON.stringify(parts));
+    const content = record(row,batch.length);
+    if (!content.evidence.length) continue;
+    const size = Buffer.byteLength(JSON.stringify(content));
     if (batch.length && (batch.length >= maxRows || bytes + size > 20000)) {
       yield batch;
       batch = [];
@@ -122,17 +122,17 @@ class Organizer {
         if (!included.has(source.id) || suppressed(db,source) || this.active?.rows.some(r=>r.id===row.id) ||
             !eligible.some(id=>this.collect(chat,id,config))) continue;
         const message=this.library.source(db,source,chat.projectId);
-        const statements=evidence(message);
+        const {statements,context}=analyze(message);
         // Corrections require the current target and version, unavailable in a shared call.
         if (!statements.length || secret(message.text) || statements.some(s=>correction.test(s))) continue;
-        ready.push({source,eligible,message,statements,id:row.id});
+        ready.push({source,eligible,message,statements,context,id:row.id});
         if (ready.length>=maxRows) break;
       }
       return ready;
     });
     if (!rows.length) return;
     // Keep the shared prompt small, even when earlier history is paged.
-    const records=rows.map((row,source)=>({source,speaker:row.message.kind,evidence:row.statements}));
+    const records=rows.map(record);
     while (records.length && Buffer.byteLength(JSON.stringify(records))>4096) records.pop();
     if (!records.length) return;
     rows.length=records.length;
@@ -255,11 +255,11 @@ class Organizer {
           chat.messages.findLast(m => m.workflowAttemptId && !m.workflowRunId && m.kind === 'assistant' && m.status === 'complete') !== message)) continue;
       if (message.kind === 'assistant' && !message.workflowResult &&
           (chat.relayReplies === false || !eligible.includes(message.roleId))) continue;
-      const statements = evidence(message);
+      const {statements,context} = analyze(message);
       if (!statements.length) continue;
       const source = sourceFor(chat,message,positions.get(message));
       if (suppressed(db,source)) continue;
-      rows.push({message,statements,task:{source,historyRoleId,eligible:message.roleId ? [message.roleId] : eligible}});
+      rows.push({message,statements,context,task:{source,historyRoleId,eligible:message.roleId ? [message.roleId] : eligible}});
     }
     return {rows,queued:existing.filter(task=>!task.historyRoleId).length};
   }
@@ -333,12 +333,12 @@ class Organizer {
     for (const row of db.prepare('SELECT * FROM memory_tasks WHERE '+group+' ORDER BY rowid LIMIT ?').all(...params,maxRows)) {
       const {source,eligible,consolidate} = JSON.parse(row.data);
       const message = chat && this.library.source(db,source,chat.projectId);
-      const statements=evidence(message);
+      const {statements,context}=analyze(message);
       if (!statements.length || secret(message.text) || suppressed(db,source) || !eligible.some(id => this.collect(chat,id,config))) {
         db.prepare('DELETE FROM memory_tasks WHERE id=?').run(row.id);
         continue;
       }
-      candidates.push({source, message, statements, eligible, consolidate, id:row.id});
+      candidates.push({source, message, statements, context, eligible, consolidate, id:row.id});
     }
     const [rows] = batches(candidates);
     if (!rows) return;
