@@ -127,4 +127,4 @@ function roleUsageStats({chats,roles}, query = {}, now = Date.now()) {
   };
 }
 
-module.exports = {roleUsageStats};
+module.exports = {roleUsageStats, replyUsage, emptyUsage:empty, addUsage:add};

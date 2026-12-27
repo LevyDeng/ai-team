@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { resolve } = require('./memory-policy.js');
-const { configFor, transaction, sourceFor, suppressed, visible, secret, insertExtracted } = require('./memory-library.cjs');
+const { configFor, transaction, sourceFor, suppressed, visible, secret, insertExtracted, digest } = require('./memory-library.cjs');
+const reports = require('./memory-reports.cjs');
 const { responseObject } = require('./moderator.cjs');
 
 const day = () => new Date().toLocaleDateString('sv-SE');
@@ -44,6 +45,37 @@ function extraction(rows) {
   };
 }
 
+const maxRows = 24;
+function* batches(rows) {
+  let batch = [], bytes = 0;
+  for (const row of rows) {
+    if (!row.message) continue;
+    const size = Buffer.byteLength(JSON.stringify(clip(row.message.text,3500)));
+    if (batch.length && (batch.length >= maxRows || bytes + size > 20000)) {
+      yield batch;
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(row);
+    bytes += size;
+  }
+  if (batch.length) yield batch;
+}
+function estimate(groups) {
+  let messages = 0, calls = 0, inputTokens = 0;
+  for (const rows of groups) {
+    messages += rows.length;
+    for (const batch of batches(rows)) {
+      calls++;
+      // Approximate the app's serialized prompt only. CLI and provider framing is unknown.
+      let units = 0;
+      for (const ch of extraction(batch).prompt) units += ch.codePointAt(0) <= 127 ? 1 : 4;
+      inputTokens += Math.ceil(units / 4);
+    }
+  }
+  return {messages,calls,inputTokens};
+}
+
 class Organizer {
   constructor(library, agents, busy = () => false) {
     this.library = library;
@@ -52,12 +84,14 @@ class Organizer {
     this.store = library.store;
     this.notice = '';
     this.turns = new Map();
+    reports.adoptPending(library,estimate);
     library.onChange = config => this.invalidate(config);
   }
-  status() {
+  status(projectId) {
     return this.store.database.use(db => ({
       used: used(db), pending: db.prepare('SELECT COUNT(*) AS n FROM memory_tasks').get().n,
-      running: !!this.active, notice: this.notice
+      running: !!this.active, notice: this.notice,
+      ...(projectId && {reports:reports.recent(db,projectId),activeRun:this.active?.runId})
     }));
   }
   collect(chat, id, config) {
@@ -104,45 +138,70 @@ class Organizer {
     return !!role && role.enabled !== false && ['claude','codex'].includes(role.engine) &&
       !!project?.directories.some(d => d.locationId === role.locationId);
   }
-  history(projectId, ids, historyRoleId = this.library.config().modelRoleId) {
+  history(projectId, ids, historyRoleId = this.library.config().modelRoleId, {preview=false, fingerprint, limit=0}={}) {
     const {project} = this.library.context({projectId});
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('本次调用上限请填正整数，留空或填 0 表示不限。');
     if (!historyRoleId) throw new Error('请先选择本次整理角色。');
     const role = this.store.state.roles.find(r => r.id === historyRoleId);
     if (!this.canSummarize(role, project)) throw new Error('本次整理角色不可用，请选择在本项目有运行目录的 Codex 或 Claude 角色。');
     if (!Array.isArray(ids) || !ids.length) throw new Error('请先选择会话。');
     const chats = [...new Set(ids)].map(chatId => this.library.context({projectId,chatId}).chat);
-    let count = 0;
-    for (const chat of chats) count += this.enqueue(chat,chat.messages,chat.roleIds,true,historyRoleId);
-    if (!count) throw new Error('没有新增的可整理消息。请检查会话是否为空、已在队列中或受生效范围限制。');
-    return count;
+    const result = this.store.database.use(db => {
+      const groups = chats.map(chat => this.candidates(db,chat,chat.messages,chat.roleIds,historyRoleId).rows);
+      const plan = estimate(groups);
+      const signature = digest([projectId,historyRoleId,groups.map(rows=>rows.map(row=>row.task))]);
+      if (preview === true) return {...plan,fingerprint:signature};
+      if (fingerprint && fingerprint !== signature) throw new Error('可整理的消息已变化，请重新核对预估用量。');
+      if (!plan.messages) throw new Error('没有新增的可整理消息。请检查会话是否为空、已在队列中或受生效范围限制。');
+      return transaction(db,()=>{
+        const report = reports.create(projectId,historyRoleId,plan);
+        reports.save(db,{...report,limit,increment:limit});
+        for (const rows of groups) this.insert(db,rows,0,report.id);
+        return plan.messages;
+      });
+    });
+    if (!preview) this.schedule();
+    return result;
   }
-  enqueue(chat, messages, roleIds, immediate, historyRoleId) {
+  resume(projectId,runId) {
+    this.library.context({projectId});
+    this.store.database.use(db=>reports.resume(db,projectId,runId));
+    this.notice = '';
+    this.schedule();
+  }
+  candidates(db,chat,messages,roleIds,historyRoleId) {
+    const config = configFor(db);
+    const eligible = roleIds.filter(id => this.collect(chat, id, config));
+    if (!eligible.length || chat.disbandedAt || !(historyRoleId || config.modelRoleId)) return {rows:[],queued:0};
+    const existing = db.prepare('SELECT data FROM memory_tasks WHERE chat=?').all(chat.id).map(row => JSON.parse(row.data));
+    const seen = new Set(existing.map(task => task.source.id));
+    const positions = new Map(chat.messages.map((message,index) => [message,index]));
+    const rows = [];
+    for (const message of messages) {
+      if (seen.has(message.id) || !visible(message,chat) || secret(message.text) || message.summary ||
+          message.kind === 'user' && (message.workflowAttemptId || direct(message.text))) continue;
+      if (message.workflowAttemptId && !message.workflowResult && (!chat.workflow || chat.workflow.status !== 'complete' ||
+          chat.messages.findLast(m => m.workflowAttemptId && !m.workflowRunId && m.kind === 'assistant' && m.status === 'complete') !== message)) continue;
+      if (message.kind === 'assistant' && !message.workflowResult &&
+          (chat.relayReplies === false || !eligible.includes(message.roleId))) continue;
+      const source = sourceFor(chat,message,positions.get(message));
+      if (suppressed(db,source)) continue;
+      rows.push({message,task:{source,historyRoleId,eligible:message.roleId ? [message.roleId] : eligible}});
+    }
+    return {rows,queued:existing.filter(task=>!task.historyRoleId).length};
+  }
+  insert(db,rows,due,runId) {
+    const insert = db.prepare('INSERT INTO memory_tasks VALUES(?,?,?,?)');
+    for (const {task} of rows) insert.run(randomUUID(),task.source.chatId,due,JSON.stringify({...task,runId}));
+  }
+  enqueue(chat, messages, roleIds, immediate) {
     const count = this.store.database.use(db => transaction(db, () => {
-      const config = configFor(db);
-      const eligible = roleIds.filter(id => this.collect(chat, id, config));
-      if (!eligible.length || chat.disbandedAt || !(historyRoleId || config.modelRoleId)) return 0;
-      const existing = db.prepare('SELECT data FROM memory_tasks WHERE chat=?').all(chat.id).map(row => JSON.parse(row.data));
-      const seen = new Set(existing.map(task => task.source.id));
-      const insert = db.prepare('INSERT INTO memory_tasks VALUES(?,?,?,?)');
-      const positions = new Map(chat.messages.map((message,index) => [message,index]));
-      let added = 0;
-      for (const message of messages) {
-        if (seen.has(message.id) || !visible(message,chat) || secret(message.text) || message.summary ||
-            message.kind === 'user' && (message.workflowAttemptId || direct(message.text))) continue;
-        if (message.workflowAttemptId && !message.workflowResult && (!chat.workflow || chat.workflow.status !== 'complete' ||
-            chat.messages.findLast(m => m.workflowAttemptId && !m.workflowRunId && m.kind === 'assistant' && m.status === 'complete') !== message)) continue;
-        if (message.kind === 'assistant' && !message.workflowResult &&
-            (chat.relayReplies === false || !eligible.includes(message.roleId))) continue;
-        const source = sourceFor(chat,message,positions.get(message));
-        if (suppressed(db,source)) continue;
-        insert.run(randomUUID(),chat.id,immediate ? 0 : Date.now()+60000,
-          JSON.stringify({source,historyRoleId,eligible:message.roleId ? [message.roleId] : eligible}));
-        added++;
-      }
-      if (!historyRoleId && (immediate || existing.filter(task => !task.historyRoleId).length + added >= 8)) {
+      const {rows,queued} = this.candidates(db,chat,messages,roleIds);
+      this.insert(db,rows,immediate ? 0 : Date.now()+60000);
+      if (immediate || queued + rows.length >= 8) {
         db.prepare("UPDATE memory_tasks SET due=0 WHERE chat=? AND json_extract(data,'$.historyRoleId') IS NULL").run(chat.id);
       }
-      return added;
+      return rows.length;
     }));
     this.schedule();
     return count;
@@ -175,48 +234,51 @@ class Organizer {
     this.timer.unref();
   }
   take(db,config) {
-    const first = db.prepare("SELECT chat,json_extract(data,'$.historyRoleId') AS historyRoleId FROM memory_tasks WHERE due<=? ORDER BY due,rowid LIMIT 1").get(Date.now());
+    const limited = config.dailyLimit > 0 && used(db) >= config.dailyLimit;
+    const scope = limited ? " AND json_extract(data,'$.historyRoleId') IS NOT NULL" : '';
+    const first = db.prepare("SELECT chat,json_extract(data,'$.historyRoleId') AS historyRoleId,json_extract(data,'$.runId') AS runId FROM memory_tasks WHERE due<=?"+scope+" ORDER BY due,rowid LIMIT 1").get(Date.now());
     if (!first) return;
     const roleId = first.historyRoleId || config.modelRoleId;
     const chat = this.store.state.chats.find(c => c.id === first.chat);
     // A manual batch must never borrow or change the automatic organizer's account.
-    const group = "chat=? AND json_extract(data,'$.historyRoleId') IS ?";
+    const group = "chat=? AND json_extract(data,'$.historyRoleId') IS ? AND json_extract(data,'$.runId') IS ?";
+    const params = [first.chat,first.historyRoleId,first.runId];
     if (roleId && this.busy(roleId)) {
-      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group+' AND due<=?').run(Date.now()+10000,first.chat,first.historyRoleId,Date.now());
+      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group+' AND due<=?').run(Date.now()+10000,...params,Date.now());
       return;
     }
-    const rows = [];
-    let bytes = 0;
-    for (const row of db.prepare('SELECT * FROM memory_tasks WHERE '+group+' ORDER BY rowid LIMIT 24').all(first.chat,first.historyRoleId)) {
+    const candidates = [];
+    for (const row of db.prepare('SELECT * FROM memory_tasks WHERE '+group+' ORDER BY rowid LIMIT ?').all(...params,maxRows)) {
       const {source,eligible} = JSON.parse(row.data);
       const message = chat && this.library.source(db,source,chat.projectId);
       if (!message || suppressed(db,source) || !eligible.some(id => this.collect(chat,id,config))) {
         db.prepare('DELETE FROM memory_tasks WHERE id=?').run(row.id);
         continue;
       }
-      bytes += Buffer.byteLength(JSON.stringify(clip(message.text,3500)));
-      if (bytes > 20000 && rows.length) break;
-      rows.push({source, message, eligible, id:row.id});
+      candidates.push({source, message, eligible, id:row.id});
     }
-    if (!rows.length) return;
+    const [rows] = batches(candidates);
+    if (!rows) return;
     const role = this.store.state.roles.find(r => r.id === roleId);
     const project = this.store.state.projects.find(p => p.id === chat.projectId);
     if (!this.canSummarize(role, project)) {
       this.notice = '整理角色不可用或项目没有对应运行目录，请检查记忆设置。';
-      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group).run(Date.now()+300000,chat.id,first.historyRoleId);
+      db.prepare('UPDATE memory_tasks SET due=? WHERE '+group).run(Date.now()+300000,...params);
       return;
     }
-    if (used(db) >= config.dailyLimit) {
-      this.notice = '已达到今日整理上限，剩余任务将在次日继续。';
-      return;
-    }
-    db.prepare('INSERT INTO memory_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1').run(day());
-    return { rows, role, project, historyRoleId:first.historyRoleId };
+    const startedDay = day();
+    if (!first.historyRoleId) db.prepare('INSERT INTO memory_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1').run(startedDay);
+    return {rows,role,project,historyRoleId:first.historyRoleId,runId:first.runId,startedDay};
+  }
+  record(db,batch,result,outcome) {
+    reports.record(db,batch,batch.startedDay,result,outcome);
+    const remove = db.prepare('DELETE FROM memory_tasks WHERE id=?');
+    for (const row of batch.rows) remove.run(row.id);
   }
   async pump() {
     if (this.closed || this.active) return;
     clearTimeout(this.timer);
-    let timeout, batch, controller;
+    let timeout, batch, controller, result;
     let wait = 10000;
     try {
       const config = this.library.config();
@@ -226,19 +288,21 @@ class Organizer {
       const {rows, role, project} = batch;
       const task = extraction(rows);
       controller = new AbortController();
-      this.active = {controller, roleId:role.id, rows, historyRoleId:batch.historyRoleId};
+      this.active = {controller, roleId:role.id, rows, historyRoleId:batch.historyRoleId,runId:batch.runId};
       timeout = setTimeout(() => controller.abort(new Error('timeout')), 120000);
-      const result = await this.agents.run(null,role,project,controller.signal,false,{moderatorTask:task});
+      result = await this.agents.run(null,role,project,controller.signal,false,{moderatorTask:task});
       if (controller.signal.aborted || this.closed) return;
       if (result.status !== 'complete') throw new Error('Unsuccessful extraction');
       this.store.database.use(db => transaction(db, () => {
         const current = configFor(db);
         const chat = this.store.state.chats.find(c => c.id === rows[0].source.chatId);
-        if (!chat || (batch.historyRoleId || current.modelRoleId) !== role.id || !rows.every(row =>
+        const valid = chat && (batch.historyRoleId || current.modelRoleId) === role.id && rows.every(row =>
             row.eligible.some(id => this.collect(chat,id,current)) &&
-            this.library.source(db,row.source,project.id) && !suppressed(db,row.source))) return;
-        task.apply(db,project.id,result.text);
+            this.library.source(db,row.source,project.id) && !suppressed(db,row.source));
+        if (valid) task.apply(db,project.id,result.text);
+        this.record(db,batch,result,valid ? 'complete' : 'skipped');
       }));
+      batch = null;
       this.notice = '';
       wait = 1000;
     } catch {
@@ -249,8 +313,14 @@ class Organizer {
       const timeoutExpired = controller?.signal.reason?.message === 'timeout';
       if (timeoutExpired) this.notice = unavailable;
       try {
-        if (batch && (!controller?.signal.aborted || timeoutExpired)) this.store.database.use(db => transaction(db, () => {
-          for (const row of batch.rows) db.prepare('DELETE FROM memory_tasks WHERE id=?').run(row.id);
+        if (batch && !this.closed) this.store.database.use(db => transaction(db, () => {
+          if (controller?.signal.aborted && !timeoutExpired) {
+            if (result) reports.record(db,batch,batch.startedDay,result,'skipped');
+          } else if (batch.runId && result && ['quota unavailable','quota_or_rate_limit','capacity','authentication']
+              .includes(require('./workflow.cjs').unavailable(result))) {
+            reports.record(db,batch,batch.startedDay,result,'blocked');
+            this.notice = '历史整理已暂停，请在「整理进度」中查看原因并继续。';
+          } else this.record(db,batch,result,'failed');
         }));
         if (!this.closed && this.status().pending) this.schedule(wait);
       } catch { this.notice = '无法更新整理队列，请检查工作区存储。'; }

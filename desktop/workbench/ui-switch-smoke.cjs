@@ -1548,7 +1548,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   if (process.argv.includes('--memory-only')) {
     const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
     emit();
-    return require('./memory-smoke.cjs').run({evaluate,until,fixture,mode,window});
+    return require('./memory-smoke.cjs').run({evaluate,until,fixture,mode,window,agents});
   }
   assert.equal(mode, stage === '2' ? 'v2' : 'legacy');
   if (stage === '1') {

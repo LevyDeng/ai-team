@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 
-async function run({evaluate,until,fixture,mode,window}) {
+async function run({evaluate,until,fixture,mode,window,agents}) {
   const dialog = 'document.querySelector("dialog.mem-center[open]")';
   const button = label => '[...' + dialog + '.querySelectorAll("button")].find(b=>b.textContent===' + JSON.stringify(label) + ')';
   const press = async label => {
@@ -41,10 +41,30 @@ async function run({evaluate,until,fixture,mode,window}) {
     assert.equal(await checked(),total);
     await select('本次整理角色',roles[0].id);
     assert.equal(await ready(),true);
+    await done('预估输入约');
     assert.equal((await view()).config.modelRoleId,'');
     await press('取消全选');
     assert.equal(await checked(),0);
     assert.equal(await ready(),false);
+    await press('全选');
+    const original = agents.run;
+    agents.run = async (id,role,project,signal,summary,{moderatorTask:task}) => {
+      assert.equal(id,null);
+      assert.equal(task.kind,'memory');
+      return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]}),
+        cacheUsage:{inputTokens:1000,outputTokens:120,cachedInputTokens:550}};
+    };
+    try {
+      await evaluate('window.confirm=text=>text.includes("预估输入约"); true');
+      await press('整理所选会话');
+      await done('已完成');
+      await done('实际用量 1,120 Token');
+      await done('缓存命中率 55.0%');
+      assert.equal((await view()).status.used,0);
+    } finally {
+      await evaluate('delete window.confirm');
+      agents.run = original;
+    }
     await press('生效范围');
     await select('选择会话',chat.id);
     await select('选择角色',roles[0].id);

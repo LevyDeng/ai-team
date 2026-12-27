@@ -81,10 +81,57 @@
     const refresh = button('刷新',() => load());
     const ctx = () => ({ projectId,chatId,roleId,engine:role?.engine });
     const enabled = () => config.enabled || config.collectWhileOff;
+    const number = n => n.toLocaleString('zh-CN');
+    const estimateText = plan => number(plan.messages)+' 条消息，预计调用 '+number(plan.calls)+' 次，预估输入约 '+number(plan.inputTokens)+' Token';
+    function renderReports(list, result) {
+      list.replaceChildren();
+      if (!result.reports?.length) list.append(hint('本项目暂无整理记录。提交历史整理后可在这里查看进度和用量。'));
+      for (const report of result.reports || []) {
+        const {usage,remaining,completed,failed} = report;
+        const item = el('article',null,'mem-item');
+        const roleName = data.roles.find(r=>r.id===report.roleId)?.name || '已移除角色';
+        const state = report.day ? '自动整理' : remaining ? report.paused ? '已暂停' : result.activeRun === report.id ? '整理中' : '排队中' :
+          failed ? '存在失败' : completed === report.messages ? '已完成' : '已结束';
+        item.append(el('strong',[report.day ? report.day : '历史整理',roleName,state].join(' · ')));
+        if (!report.day) {
+          const progress = el('progress');
+          progress.max = report.messages;
+          progress.value = report.messages-remaining;
+          progress.setAttribute('aria-label','历史消息处理进度');
+          const skipped = report.messages-completed-failed-remaining;
+          item.append(progress,hint((report.migrated ? '接续原队列 · ' : '')+estimateText(report)),
+            el('p','已整理 '+number(completed)+' 条　剩余 '+number(remaining)+' 条'+
+              (failed ? '　失败 '+number(failed)+' 条' : '')+(skipped ? '　跳过 '+number(skipped)+' 条' : '')));
+          if (remaining && report.paused) {
+            const extra = report.limit && usage.replies >= report.limit;
+            item.append(row(hint(report.paused),button(extra ? '再允许 '+report.increment+' 次' : '继续整理',async () => {
+              await rpc({action:'resume',projectId,runId:report.id});
+              await load('已恢复历史整理');
+            })));
+          }
+        }
+        if (!usage.replies) item.append(hint('等待模型返回用量。'));
+        else {
+          const partial = usage.recorded < usage.replies || usage.partial;
+          const cache = usage.cacheInputTokens ? (100*usage.cachedInputTokens/usage.cacheInputTokens).toFixed(1)+'%'+
+            '（'+number(usage.cachedInputTokens)+' / '+number(usage.cacheInputTokens)+'）' : '未上报';
+          item.append(el('p',usage.recorded ? (partial ? '已上报用量 ' : '实际用量 ')+number(usage.inputTokens+usage.outputTokens)+
+            ' Token　输入 '+number(usage.inputTokens)+'　输出 '+number(usage.outputTokens) : '实际用量未上报'),
+            el('p','缓存命中率 '+cache));
+          if (partial || usage.cacheInputTokens < usage.inputTokens) item.append(hint('统计仅包含模型已上报的数据。'));
+        }
+        item.append(hint('已返回 '+number(usage.replies)+' 次 · 更新于 '+new Date(report.updatedAt).toLocaleString('zh-CN')));
+        list.append(item);
+      }
+    }
     function showStatus(result) {
-      status.textContent = '今日整理 ' + result.used + ' / ' + config.dailyLimit + ' 次　' +
-        (result.running ? '整理中' : result.pending ? '等待整理 ' + result.pending + ' 条消息' : '暂无排队任务') +
+      data.status = result;
+      status.textContent = '今日自动整理 ' + result.used + (config.dailyLimit ? ' / ' + config.dailyLimit+' 次' : ' 次（不限）') + '　' +
+        (result.running ? '整理中 · ' : '') + (result.pending ? '队列中 ' + result.pending + ' 条消息' : '暂无排队任务') +
+        (config.dailyLimit && result.used >= config.dailyLimit ? '　自动整理已达上限，历史整理不受影响。' : '') +
         (result.notice ? '　' + result.notice : '');
+      const list = body.querySelector('.mem-reports');
+      if (list) renderReports(list,result);
     }
     async function load(note='') {
       data = await rpc({action:'view',projectId,chatId});
@@ -111,7 +158,7 @@
       }));
       master.classList.add('mem-master');
       head.append(master,refresh,close);
-      const pages = [['library','记忆库'],['scope','生效范围'],['auto','自动整理'],['history','历史整理']];
+      const pages = [['library','记忆库'],['scope','生效范围'],['auto','自动整理'],['history','历史整理'],['reports','整理进度']];
       if (message) pages.push(['message','记住消息'], ...(message.refs.length || message.warning ? [['used','本轮带入']] : []));
       tabs.replaceChildren();
       for (const [id,title] of pages) {
@@ -124,8 +171,8 @@
       if (!config.enabled) body.append(el('p',config.collectWhileOff ?
         '总开关已关闭。回复不带入记忆，允许整理的范围仍会在后台处理新消息并消耗额度。' :
         '总开关已关闭。已有记忆会保留，回复不带入记忆，后台不收集也不补采。','mem-callout'));
-      if (enabled() && !config.modelRoleId && !['auto','history'].includes(tab)) body.append(hint('尚未选择后台整理角色，可在「自动整理」中设置。'));
-      if (['library','scope','history'].includes(tab) && !message && data.projects.length) {
+      if (enabled() && !config.modelRoleId && !['auto','history','reports'].includes(tab)) body.append(hint('尚未选择后台整理角色，可在「自动整理」中设置。'));
+      if (['library','scope','history','reports'].includes(tab) && !message && data.projects.length) {
         const projects = select(pairs(data.projects),projectId,'选择项目');
         projects.onchange = () => run(() => {projectId=projects.value; chatId=roleId=undefined; return load();});
         body.append(field('当前项目',projects));
@@ -134,6 +181,11 @@
       if (!projectId) { body.append(hint('创建项目后可以设置项目范围和保存记忆。')); return; }
       if (tab === 'scope') return scopePage();
       if (tab === 'history') return historyPage();
+      if (tab === 'reports') {
+        const list = el('div',null,'mem-reports');
+        body.append(hint('显示本项目进行中的历史任务和最近 5 条记录。自动整理按天和角色汇总。缓存命中率按有缓存数据的输入 Token 计算。'),list);
+        return renderReports(list,data.status);
+      }
       if (tab === 'message') return edit();
       if (tab === 'used') {
         body.append(hint(message.reused ? '以下记忆沿用自同一原生会话，本轮未重复追加。' : '以下记忆已随请求发送，模型是否采纳由实际回复决定。'));
@@ -182,7 +234,7 @@
       const models = data.roles.filter(r => r.enabled !== false && ['codex','claude'].includes(r.engine));
       const roleInput = select([['','不调用整理模型'], ...models.map(r => [r.id,[r.name,r.model || '默认模型',r.location].join(' · ')])],config.modelRoleId,'整理角色');
       const budget = input(config.dailyLimit,'','number');
-      budget.min = '1'; budget.max = '500';
+      budget.min = '0'; budget.max = '500';
       const endpoint = input(config.endpoint,'http://127.0.0.1:11434/v1/embeddings');
       const model = input(config.embeddingModel,'与接口匹配的向量模型');
       const apiKey = input('',data.hasKey ? '已保存，留空保留原密钥' : '本地服务可以留空','password');
@@ -190,7 +242,7 @@
       const remove = toggle('移除此接口已保存的密钥',false);
       body.append(off,hint('默认关闭。勾选后仍遵守各层整理设置，可能消耗额度。不会补采暂停期间的对话。'),
         preferences,hint('只跨项目使用你手动指定的偏好。自动提取的内容始终留在来源项目。'),
-        el('h3','后台总结'),row(field('整理角色',roleInput),field('每日调用上限',budget)),
+        el('h3','后台总结'),row(field('整理角色',roleInput),field('自动整理每日上限（0 为不限）',budget)),
         hint('使用所选角色的模型、账号和运行位置。符合条件的消息会交给它处理，可能消耗额度。约 1 分钟后、累计 8 条消息或工作流结束后自动整理。'),
         el('h3','语义检索（可选）'),hint('默认只在本机按关键词匹配。填写兼容 OpenAI 的完整向量接口后，当前问题和可用记忆将发送给该服务。可使用本机服务。'),
         field('向量接口',endpoint),row(field('向量模型',model),field('接口密钥',apiKey)));
@@ -206,8 +258,10 @@
       const organizer = select([['','请选择整理角色'], ...models.map(r =>
         [r.id,[r.name,r.model || '默认模型',r.location].join(' · ')])],initial,'本次整理角色');
       organizer.disabled = !models.length;
-      body.append(field('本次整理角色',organizer),hint(models.length
-        ? '仅用于本次任务，不改变自动整理设置。所选会话中暂停期间的普通消息也会纳入整理。'
+      const limit = input('','不限','number');
+      limit.min = '0';
+      body.append(row(field('本次整理角色',organizer),field('本次调用上限（可选）',limit)),hint(models.length
+        ? '手动整理不计入每日自动整理上限，仍消耗所选账号额度。包含暂停期间的普通消息。'
         : '没有可用的整理角色。请启用 Codex 或 Claude 角色，并在项目中配置对应位置的目录。'));
       const list = el('div',null,'mem-list');
       const selected = new Set();
@@ -233,11 +287,23 @@
       all.disabled = !choices.size;
       const countLabel = hint('');
       countLabel.setAttribute('role','status');
+      const preview = hint('');
+      preview.setAttribute('role','status');
+      let timer, revision = 0;
+      const request = () => ({action:'history',projectId,ids:[...selected],historyRoleId:organizer.value});
       const start = button('整理所选会话',async () => {
-        const historyRoleId = organizer.value;
-        if (!selected.size || !historyRoleId) return;
-        if (!confirm('将把所选的 '+selected.size+' 个会话中符合条件的历史消息交给「'+organizer.selectedOptions[0].text+'」整理，可能消耗额度。继续吗？')) return;
-        const count = await rpc({action:'history',projectId,ids:[...selected],historyRoleId});
+        if (!selected.size || !organizer.value) return;
+        clearTimeout(timer);
+        revision++;
+        const input = request();
+        input.limit = Number(limit.value);
+        if (!limit.validity.valid || !Number.isSafeInteger(input.limit)) throw new Error('本次调用上限请填正整数，留空或填 0 表示不限。');
+        const plan = await rpc({...input,preview:true});
+        if (!plan.messages) throw new Error('没有新增可整理的消息，请在「整理进度」查看已排队的任务。');
+        const budget = input.limit ? '本次最多调用 '+input.limit+' 次，到达上限后暂停。' : '本次不限次数。';
+        if (!dialog.open || !confirm('交给「'+organizer.selectedOptions[0].text+'」整理？\n\n'+estimateText(plan)+'。\n预估不含模型输出和客户端附加内容。'+budget+'会消耗账号额度。')) return;
+        const count = await rpc({...input,fingerprint:plan.fingerprint});
+        tab = 'reports';
         await load('已加入 ' + count + ' 条消息，可在记忆库中查看整理结果。');
       },'mem-primary');
       function update() {
@@ -245,13 +311,27 @@
         countLabel.textContent = '已选 '+selected.size+' / '+choices.size+' 个可选会话' +
           (selected.size && !organizer.value ? ' · 请选择本次整理角色' : '');
         start.disabled = !selected.size || !organizer.value;
+        clearTimeout(timer);
+        const current = ++revision;
+        preview.hidden = start.disabled;
+        if (start.disabled) return;
+        preview.textContent = '正在预估输入用量…';
+        timer = setTimeout(async () => {
+          if (!preview.isConnected) return;
+          try {
+            const plan = await rpc({...request(),preview:true});
+            if (current !== revision) return;
+            preview.textContent = plan.messages ? estimateText(plan)+'（不含输出和客户端附加内容）' :
+              '没有新增可整理的消息，已排队的任务可在「整理进度」查看。';
+          } catch { if (current === revision) preview.textContent = '无法预估用量，请刷新后重新选择。'; }
+        },250);
       }
       organizer.onchange = update;
       update();
       const actions = row(all,countLabel,start);
       actions.classList.add('mem-history-actions');
       if (!choices.size) body.append(hint(enabled() ? '暂无可选会话，请检查「生效范围」和角色启用状态。' : '请开启总开关后再选择会话。'));
-      body.append(actions,list);
+      body.append(actions,preview,list);
     }
     function libraryPage() {
       const filters = select([['all','全部记忆'],['pending','待确认'],['inactive','已停用'],['invalid','已失效'],
@@ -359,7 +439,11 @@
     dialog.showModal();
     const timer = setInterval(async () => {
       if (!config || busy) return;
-      try { showStatus(await rpc({action:'status'})); } catch { status.textContent='无法读取整理状态，请刷新。'; }
+      const target = projectId;
+      try {
+        const result = await rpc({action:'status',projectId:target});
+        if (!busy && target === projectId) showStatus(result);
+      } catch { status.textContent='无法读取整理状态，请刷新。'; }
     },5000);
     dialog.onclose = () => {clearInterval(timer);dialog.remove();};
     head.append(el('h2','记忆中心'),close);

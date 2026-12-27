@@ -125,7 +125,9 @@ class MemoryLibrary {
       'CREATE TABLE IF NOT EXISTS memory_requests (id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL)',
       'CREATE TABLE IF NOT EXISTS memory_skipped (key TEXT PRIMARY KEY)',
       'CREATE TABLE IF NOT EXISTS memory_tasks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, due INTEGER, data TEXT NOT NULL)',
-      'CREATE TABLE IF NOT EXISTS memory_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)'
+      'CREATE TABLE IF NOT EXISTS memory_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS memory_reports (id TEXT PRIMARY KEY, project TEXT NOT NULL, updated INTEGER NOT NULL, data TEXT NOT NULL)',
+      'CREATE INDEX IF NOT EXISTS memory_report_project ON memory_reports(project,updated)'
     ].join(';\n')));
   }
   config() { return this.store.database.use(configFor); }
@@ -153,7 +155,7 @@ class MemoryLibrary {
       } else if (scope === 'global') {
         if (!Object.hasOwn(policy.modes, mode) ||
             ['enabled','collectWhileOff','preferences'].some(field => typeof input[field] !== 'boolean')) fail('请选择有效的记忆模式。');
-        if (!Number.isInteger(input.dailyLimit) || input.dailyLimit < 1 || input.dailyLimit > 500) fail('每日整理上限为 1 到 500 次。');
+        if (!Number.isInteger(input.dailyLimit) || input.dailyLimit < 0 || input.dailyLimit > 500) fail('每日自动整理上限为 1 到 500 次，填 0 表示不限。');
         if (input.modelRoleId && input.modelRoleId !== current.modelRoleId &&
             !this.store.state.roles.some(r => r.id === input.modelRoleId && ['codex','claude'].includes(r.engine) && r.enabled !== false)) fail('请选择可用的 Codex 或 Claude 整理角色。');
         const endpoint = input.endpoint?.trim() || '', embeddingModel = input.embeddingModel?.trim() || '';

@@ -50,6 +50,8 @@ dialog.mem-center::backdrop { background:#0a1a244d }
 .mem-center .mem-item .mem-hint { margin-right:auto }
 .mem-center .mem-text { font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere }
 .mem-center .mem-results,.mem-center .mem-list { min-width:0 }
+.mem-center .mem-reports progress { width:100%; height:8px; accent-color:var(--mem-brand) }
+.mem-center .mem-reports .mem-item { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
 .mem-center .mem-list { display:grid; border:1px solid var(--mem-line); border-radius:10px; padding:0 14px }
 .mem-center .mem-list label { display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; color:inherit; font-size:14px }
 .mem-center .mem-list .mem-toggle { justify-content:start }

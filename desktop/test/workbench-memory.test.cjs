@@ -179,7 +179,127 @@ test('Background summaries only see permitted rows and distinguish claims from e
   assert.equal(f.organizer.history(f.project.id,[f.chat.id]),1);
   await f.organizer.pump();
   assert.equal(f.organizer.status().used,1);
+  assert.equal(f.organizer.status().pending,0);
+  f.turn('Automatic work after the daily ceiling');
+  f.due();
+  await f.organizer.pump();
   assert.equal(f.organizer.status().pending,1);
+});
+test('History estimates use the actual batches, preserve the auto limit and aggregate reported usage once',async t=>{
+  const f=fixture(t);
+  f.global({dailyLimit:1});
+  const sends=[];
+  f.agents.run=async (id,role,p,s,summary,{moderatorTask:task})=>{
+    sends.push(task.prompt);
+    const usage = sends.length===2 ? {inputTokens:100,cachedInputTokens:80,outputTokens:10}
+      : {inputTokens:900,cachedInputTokens:180,outputTokens:90};
+    return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]}),
+      cacheUsage:usage,cacheRequests:[usage]};
+  };
+  f.turn('Auto request');
+  f.due();await f.organizer.pump();
+  f.turn('Waiting on auto budget');
+  f.due();
+  const chat=f.store.createChat({projectId:f.project.id,roleIds:[f.a.id]});
+  for(let i=0;i<25;i++) f.store.message(chat.id,{kind:'user',status:'accepted',text:'Sentence '+i});
+  const input={action:'history',projectId:f.project.id,ids:[chat.id],historyRoleId:f.a.id};
+  const preview=f.rpc({...input,preview:true});
+  assert.equal(preview.calls,2);
+  assert.equal(preview.messages,25);
+  assert.equal(f.organizer.status().pending,1);
+  assert.equal(sends.length,1);
+  assert.throws(()=>f.rpc({...input,fingerprint:'outdated'}));
+  assert.equal(f.rpc({...input,fingerprint:preview.fingerprint}),25);
+  assert.equal(f.rpc({...input,preview:true}).messages,0);
+  const report=()=>f.rpc({action:'status',projectId:f.project.id}).reports.find(r=>!r.day);
+  assert.equal(report().remaining,25);
+  await f.organizer.pump();
+  assert.equal(report().remaining,1);
+  await f.organizer.pump();
+  assert.equal(report().completed,25);
+  assert.equal(report().remaining,0);
+  assert.equal(report().usage.replies,2);
+  assert.equal(report().usage.inputTokens,1000);
+  assert.equal(report().usage.outputTokens,100);
+  assert.equal(report().usage.cachedInputTokens/report().usage.cacheInputTokens,0.26);
+  assert.equal(preview.inputTokens,sends.slice(1).reduce((sum,p)=>sum+Math.ceil(p.length/4),0));
+  assert.equal(f.organizer.status().used,1);
+  assert.equal(f.organizer.status().pending,1);
+  f.global({dailyLimit:0});
+  await f.organizer.pump();
+  assert.equal(f.organizer.status().pending,0);
+  assert.equal(f.organizer.status().used,2);
+  assert.equal(f.rpc({action:'status',projectId:'other'}).reports.length,0);
+  const store=new Store(f.dir,f.dir);
+  const other=create({store,vault:f.vault,agents:{}});
+  try {assert.deepEqual(other.organizer.status(f.project.id).reports.find(r=>!r.day),report());}
+  finally {other.organizer.close();store.close();}
+});
+test('Optional history ceilings and provider limits pause with remaining sources intact',async t=>{
+  const f=fixture(t);
+  f.global({});
+  for(let i=0;i<25;i++) f.user('Fixture '+i);
+  const input={action:'history',projectId:f.project.id,ids:[f.chat.id],historyRoleId:f.a.id};
+  assert.throws(()=>f.rpc({...input,limit:-1}));
+  f.rpc({...input,limit:1});
+  let calls=0;
+  f.agents.run=async (id,role,p,s,summary,{moderatorTask:task})=>{
+    calls++;
+    if (calls===2) return {status:'failed',note:'Quota exhausted'};
+    return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]})};
+  };
+  const report=()=>f.organizer.status(f.project.id).reports[0];
+  const resume=()=>f.rpc({action:'resume',projectId:f.project.id,runId:report().id});
+  await f.organizer.pump();await f.organizer.pump();
+  assert.equal(calls,1);
+  assert.ok(report().paused);
+  assert.equal(report().remaining,1);
+  resume();
+  await f.organizer.pump();await f.organizer.pump();
+  assert.equal(calls,2);
+  assert.ok(report().paused);
+  assert.equal(report().failed,0);
+  assert.equal(report().remaining,1);
+  resume();
+  await f.organizer.pump();
+  assert.equal(calls,3);
+  assert.equal(report().completed,25);
+  assert.equal(report().remaining,0);
+  assert.throws(resume);
+  assert.equal(f.organizer.status().used,0);
+});
+test('Legacy manual rows keep their role across restart and report failed and partially metered batches',async t=>{
+  const f=fixture(t);
+  f.global({modelRoleId:''});
+  for(let i=0;i<3;i++) f.user('文'.repeat(4000));
+  f.organizer.history(f.project.id,[f.chat.id],f.a.id);
+  f.organizer.close();
+  f.store.database.use(db=>db.exec("UPDATE memory_tasks SET data=json_remove(data,'$.runId'); DELETE FROM memory_reports"));
+  let count=0;
+  const agents={run:async(id,role,p,s,summary,{moderatorTask:task})=>{
+    count++;
+    assert.equal(role.id,f.a.id);
+    if (count===1) return {status:'failed',tokenUsage:{inputTokens:120,outputTokens:4}};
+    const text=JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]});
+    return count===2 ? {status:'complete',text,cacheRequests:[{inputTokens:80,outputTokens:6,cachedInputTokens:20}]} : {status:'complete',text};
+  }};
+  const {organizer}=create({store:f.store,vault:f.vault,agents});
+  t.after(()=>organizer.close());
+  const report=()=>organizer.status(f.project.id).reports[0];
+  assert.equal(report().migrated,true);
+  assert.equal(report().calls,3);
+  assert.equal(report().remaining,3);
+  for(let i=0;i<3;i++) await organizer.pump();
+  assert.equal(report().remaining,0);
+  assert.equal(report().completed,2);
+  assert.equal(report().failed,1);
+  assert.equal(report().usage.replies,3);
+  assert.equal(report().usage.recorded,2);
+  assert.equal(report().usage.inputTokens,200);
+  assert.equal(report().usage.cacheInputTokens,80);
+  assert.equal(report().usage.cachedInputTokens,20);
+  assert.equal(organizer.status().used,0);
+  assert.doesNotMatch(JSON.stringify(report()),/文/);
 });
 test('Manual history works without an automatic model, excludes private chats and keeps its own role',async t=>{
   const f=fixture(t);
@@ -374,6 +494,10 @@ test('Codex digest is a detached, tool-isolated job with a fixture upstream', {t
   assert.match(prompt,/Only this public request/);
   assert.match(prompt,/"nonce":"[^"]+"/);
   assert.equal(f.list()[0]?.text,'Fixture digest',f.organizer.status().notice);
+  const {usage} = f.organizer.status(f.project.id).reports[0];
+  assert.equal(usage.inputTokens,300);
+  assert.equal(usage.outputTokens,20);
+  assert.equal(usage.cacheInputTokens,0);
   assert.equal(f.chat.messages.length,1);
   assert.equal(f.chat.nativeSessions,undefined);
 });

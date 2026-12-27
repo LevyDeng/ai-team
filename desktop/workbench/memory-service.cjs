@@ -29,15 +29,16 @@ function create(options) {
       }),
       chats: chats.filter(c => c.projectId === projectId && !c.disbandedAt)
         .map(c => ({id:c.id,name:c.name,roleIds:c.roleIds,historyBlock:organizer.historyBlock(c,config)})),
-      status: organizer.status()
+      status: organizer.status(projectId)
     };
   }
   function rpc(input) {
     try {
       if (input.action === 'view') return view(input);
-      if (input.action === 'status') return organizer.status();
+      if (input.action === 'status') return organizer.status(input.projectId);
       if (input.action === 'settings') return library.configure(input);
-      if (input.action === 'history') return organizer.history(input.projectId,input.ids,input.historyRoleId);
+      if (input.action === 'history') return organizer.history(input.projectId,input.ids,input.historyRoleId,input);
+      if (input.action === 'resume') return organizer.resume(input.projectId,input.runId);
       if (input.action === 'save' || input.action === 'delete') return library.change(input);
       if (input.action === 'message') {
         const {chat} = library.context(input);

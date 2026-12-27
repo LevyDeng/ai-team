@@ -162,7 +162,11 @@ function parseEvent(engine, event, state, emit, role = {engine}) {
     if (event.type === 'turn.failed') { state.turnEnded='failed';state.completed = false; state.error = event.error?.message || 'Agent turn failed.'; }
     // Codex emits recoverable transport errors while retrying. Only the final turn event decides success.
     if (event.type === 'error') { state.warning = event.message || event.error?.message || 'Agent reported an error.'; terminal(state, '\r\n[CLI warning] ' + state.warning + '\r\n'); emit(state.text); }
-    if (event.type === 'turn.completed') { state.cacheUsage=promptCache.usage(engine,event.usage);state.turnEnded='complete';state.completed = true; state.error = '';state.activity='Finishing agent';emit(state.text); }
+    if (event.type === 'turn.completed') {
+      state.cacheUsage = promptCache.usage(engine,event.usage);
+      if (!state.cacheUsage) state.reportedTokens = promptCache.reportedTokens(engine,event.usage);
+      state.turnEnded='complete';state.completed = true; state.error = '';state.activity='Finishing agent';emit(state.text);
+    }
     if (event.type === 'item.started' && event.item?.type === 'command_execution') state.activity = 'Executing a command';
   } else if (engine === 'claude') {
     if (event.type==='system' && event.subtype==='compact_boundary') state.contextCompacted=true;
@@ -442,7 +446,7 @@ class Agents {
             outputTokens:observed.reduce((sum,entry)=>sum+entry.outputTokens,0),
             partial:observed.length !== providerTokens.length,
           };
-        } else if (state.reportedTokens) message.tokenUsage = state.reportedTokens;
+        } else if (state.reportedTokens && (role.engine !== 'codex' || moderation?.kind === 'memory')) message.tokenUsage = state.reportedTokens;
         if (requests.length) message.cacheRequests = Array.from(requests, entry=>entry || {});
         if (nativeSession && (!state.nativeSessionId || state.nativeSessionId === nativeSession.id)) {
           const singleInput = codexContext?.inputTokens || lastObservedRequest?.inputTokens;
