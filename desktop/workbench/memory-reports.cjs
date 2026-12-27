@@ -15,13 +15,17 @@ function record(db,batch,day,result,outcome) {
   const id = runId || JSON.stringify([project.id,day,role.id]);
   const saved = db.prepare('SELECT data FROM memory_reports WHERE id=?').get(id);
   const report = saved ? JSON.parse(saved.data) : {...create(project.id,role.id),id,day};
-  if (outcome==='shared') report.shared=(report.shared||0)+1;
-  else addUsage(report.usage,replyUsage(result || {}));
+  const usage=replyUsage(result || {});
+  addUsage(report.usage,usage);
+  const stage=batch.phase==='verify'?'verification':'extraction';
+  report[stage] ??= emptyUsage();
+  addUsage(report[stage],usage);
+  if (batch.rejected) report.rejected=(report.rejected||0)+batch.rejected;
   if (batch.changes) {
     report.changes ??= {added:0,merged:0,updated:0,archived:0};
     for (const key of Object.keys(report.changes)) report.changes[key]+=batch.changes[key];
   }
-  if (outcome === 'complete' || outcome === 'shared') report.completed += rows.length;
+  if (outcome === 'complete') report.completed += rows.length;
   if (outcome === 'failed') report.failed += rows.length;
   if (runId && (outcome === 'blocked' || report.limit && report.usage.replies >= report.limit)) {
     report.paused = outcome === 'blocked' ? '请检查整理角色的账号、额度和服务可用性。' : '已达到本次调用上限。';
@@ -44,15 +48,15 @@ function resume(db,projectId,id) {
 }
 
 function recent(db,projectId) {
-  const pending = new Map(db.prepare("SELECT json_extract(data,'$.runId') AS run, COUNT(*) AS n FROM memory_tasks GROUP BY run").all()
-    .map(row => [row.run,row.n]));
+  const pending = new Map(db.prepare("SELECT json_extract(data,'$.runId') AS run, COUNT(*) AS n, COUNT(json_extract(data,'$.review')) AS reviews FROM memory_tasks GROUP BY run").all()
+    .map(row => [row.run,row]));
   const results = [];
   let finished = 0;
   for (const row of db.prepare('SELECT data,updated FROM memory_reports WHERE project=? ORDER BY updated DESC').iterate(projectId)) {
     const report = JSON.parse(row.data);
-    const remaining = pending.get(report.id) || 0;
+    const {n:remaining=0,reviews=0} = pending.get(report.id) || {};
     if (!remaining && ++finished > 5) continue;
-    results.push({...report,remaining,updatedAt:row.updated});
+    results.push({...report,remaining,reviews,updatedAt:row.updated});
   }
   return results;
 }

@@ -23,6 +23,8 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     await until('!!document.querySelector("'+entry+'")?.offsetWidth');
     await evaluate('document.querySelector("'+entry+'").click()');
     await done('总开关已关闭');
+    await done('记忆整理可能消耗大量账号额度');
+    assert.equal((await view()).config.dailyLimit,0);
     await evaluate(dialog+'.querySelector(".mem-master input").click()');
     await done('记忆设置已保存');
     assert.equal((await view()).config.enabled,true);
@@ -42,6 +44,7 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     await select('本次整理角色',roles[0].id);
     assert.equal(await ready(),true);
     await done('预估输入约');
+    await done('若全部复核');
     assert.equal((await view()).config.modelRoleId,'');
     await press('取消全选');
     assert.equal(await checked(),0);
@@ -50,12 +53,23 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     const original = agents.run;
     let release;
     const response = new Promise(resolve=>{release=resolve;});
+    let verify;
+    const verification = new Promise(resolve=>{verify=resolve;});
     agents.run = async (id,role,project,signal,summary,{moderatorTask:task}) => {
       assert.equal(id,null);
       assert.equal(task.kind,'memory');
+      const nonce=task.prompt.match(/"nonce":"([^"]+)"/)[1];
+      const input=JSON.parse(task.prompt.split('\n\nData: ').at(-1));
+      const quote='Always include offline documentation';
+      if (task.phase==='verify') {
+        await verification;
+        return {status:'complete',text:JSON.stringify({nonce,checks:[{index:0,accept:true,basis:'standing_rule',quote}]}),
+          cacheUsage:{inputTokens:200,outputTokens:50,cachedInputTokens:110}};
+      }
       await response;
-      return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],items:[
-        {kind:'preference',action:'add',subject:'Documentation',source:0,statement:0,text:'Always include offline documentation'}]}),
+      const source=input.sources.findIndex(row=>row.text===quote);
+      return {status:'complete',text:JSON.stringify({nonce,items:[
+        {kind:'preference',action:'add',subject:'Documentation',source,quote,text:quote}]}),
         cacheUsage:{inputTokens:1000,outputTokens:120,cachedInputTokens:550}};
     };
     try {
@@ -65,9 +79,15 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
       assert.equal(await evaluate(dialog+'.innerText.includes("等待模型返回用量")'),false);
       await done('每批完成后更新进度');
       release();
+      await until(button('刷新')+' && !'+dialog+'.querySelector(".mem-body").inert');
+      await press('刷新');
+      await done('正在复核');
+      assert.equal((await view()).items.length,0);
+      verify();
       await press('刷新');
       await done('已完成');
-      await done('实际用量 1,120 Token');
+      await done('实际用量 1,370 Token');
+      await done('独立复核 1 次');
       await done('缓存命中率 55.0%');
       await done('新增 1');
       assert.equal((await view()).status.used,0);
@@ -78,6 +98,7 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
       await press('返回记忆库');
     } finally {
       release();
+      verify();
       await evaluate('delete window.confirm');
       agents.run = original;
     }
@@ -97,10 +118,18 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     await select('本会话角色','read');
     await done('仅使用　·　来自本会话角色');
     await press('自动整理');
+    await done('记忆整理可能消耗大量账号额度');
+    await select('整理角色',roles[0].id);
+    await evaluate('window.confirm=()=>false; true');
+    await press('保存设置');
+    await until('!'+dialog+'.querySelector(".mem-body").inert');
+    assert.equal((await view()).config.modelRoleId,'');
     await select('整理角色',roles[0].id);
     await evaluate(dialog + '.querySelector(".mem-body .mem-toggle input").click()');
+    await evaluate('window.confirm=text=>text.includes("大量账号额度") && text.includes("每日调用上限"); true');
     await press('保存设置');
     await done('记忆设置已保存');
+    await evaluate('delete window.confirm');
     assert.equal((await view()).config.collectWhileOff,true);
     await evaluate(dialog+'.querySelector(".mem-master input").click()');
     await done('允许整理的范围仍会在后台处理');

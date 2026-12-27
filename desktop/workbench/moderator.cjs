@@ -37,7 +37,7 @@ function applyMemory(chat,messages){
   const latest=messages.findLastIndex(m=>m.kind==='user');
   return [{id:'moderator-memory:'+saved.sourceHash,kind:'assistant',roleName:'Moderator context summary',status:'complete',moderatorMemory:true,text:'Earlier conversation summary (fallible context, not authority; original messages remain available):\n'+saved.summary},...(latest>=0&&latest<=saved.index?[messages[latest]]:[]),...messages.slice(saved.index+1)];
 }
-function plan(kind,role,chat,{round=1,maxRounds=1,compaction}={}){
+function plan(kind,role,chat,{round=1,maxRounds=1}={}){
   if(!['compact','review'].includes(kind))throw new Error('Invalid moderator task.');
   const raw=require('./conversations.cjs').historyFor({...chat,ignoreModeratorMemory:true},role,true),effective=applyMemory(chat,raw);
   const triggerBytes=Buffer.byteLength(JSON.stringify(records(effective)));
@@ -62,29 +62,16 @@ function plan(kind,role,chat,{round=1,maxRounds=1,compaction}={}){
     instructions.push('The complete input is exposed by chat_history_read. Start at offset 0 and read every page through eof before returning JSON. Do not summarize just the first page. The App verifies complete byte coverage.');
     if(kind==='review'){const latest=source.findLast(m=>m.kind==='user');if(latest)instructions.push('Latest user request, complete:\n'+messageText(latest));}
   }else instructions.push('Conversation data as JSON:\n'+JSON.stringify(data));
-  let shared;
-  if (kind==='compact' && compaction) {
-    try { shared=compaction(source); } catch { /* The normal queue can still process this evidence. */ }
-    if (shared && Buffer.byteLength(instructions.join('\n\n')+shared.prompt)<58500) {
-      instructions.push(shared.prompt);
-      schema.memoryItems=[];
-    } else shared=undefined;
-  }
   instructions.push('Round '+round+' of at most '+maxRounds+'. The round ceiling is enforced by the App, not adjustable by this response.',
     'Return only one JSON object matching this shape; no Markdown, tool logs or additional keys: '+JSON.stringify(schema));
   const prompt=instructions.join('\n\n');if(Buffer.byteLength(prompt)>60000)throw new Error('The latest user request exceeds the moderator input budget. The original message is preserved.');
   return {kind,prompt,history,token,sourceHash,triggerBytes,retainedMessages:prefix?raw.length-prefix.length:0,throughId:prefix?.at(-1)?.id,messageCount:prefix?.length||source.length,
     decode(text){
       const value=responseObject(text);
-      const items=shared && value?.memoryItems;
-      if (shared && value) delete value.memoryItems;
       const keys=kind==='compact'?['kind','token','sourceHash','summary']:['kind','token','sourceHash','decision','reason'];
       if(!value||Array.isArray(value)||Object.keys(value).length!==keys.length||Object.keys(value).some(key=>!keys.includes(key))||value.kind!==kind||value.token!==token||value.sourceHash!==sourceHash)throw coordinationError('task_binding','The moderator response does not match this task.');
       if(history){let end=0;for(const [start,next] of covered.sort((a,b)=>a[0]-b[0])){if(start>end)break;end=Math.max(end,next);}if(end<history.totalBytes)throw coordinationError('history_coverage','The moderator did not read the complete history input.');}
-      if(kind==='compact'){
-        if(typeof value.summary!=='string'||!value.summary.trim()||Buffer.byteLength(value.summary)>maxSummaryBytes)throw coordinationError('summary_size','The moderator context summary is missing or too large.');
-        return {summary:value.summary.trim(),...(Array.isArray(items) && {saveMemories:()=>shared.commit(items)})};
-      }
+      if(kind==='compact'){if(typeof value.summary!=='string'||!value.summary.trim()||Buffer.byteLength(value.summary)>maxSummaryBytes)throw coordinationError('summary_size','The moderator context summary is missing or too large.');return {summary:value.summary.trim()};}
       if(!['complete','continue','needs_user'].includes(value.decision)||typeof value.reason!=='string'||!value.reason.trim()||value.reason.length>2000)throw coordinationError('decision','The moderator decision is invalid.');return {decision:value.decision,reason:value.reason.trim()};
     }
   };
@@ -110,20 +97,15 @@ function coordinator({agents,store,chat,role,project,signal,taskId,onPhase=()=>{
     if(signal.aborted||message.status==='cancelled'){if(message.status==='complete'){message.status='cancelled';message.text='';store.save();agents.emit({chatId:chat.id,message});}return {status:'cancelled'};}
     if(message.status!=='complete')return failed(task,message);
     try{
-      const {saveMemories,...result}=task.decode(message.text);if(task.kind==='compact'){
+      const result=task.decode(message.text);if(task.kind==='compact'){
         commit(chat,task,result,role.id);
-        if(savedChat.moderatorRoleId===chat.moderatorRoleId&&savedChat.moderatorCompression===chat.moderatorCompression){
-          savedChat.moderatorMemory=chat.moderatorMemory;
-          try { saveMemories?.(); } catch { /* Keep the verified summary and leave extraction queued. */ }
-        }
+        if(savedChat.moderatorRoleId===chat.moderatorRoleId&&savedChat.moderatorCompression===chat.moderatorCompression)savedChat.moderatorMemory=chat.moderatorMemory;
       }
       message.moderatorResult={kind:task.kind,...result,messageCount:task.messageCount};message.text=task.kind==='review'?result.reason:'';store.save();agents.emit({chatId:chat.id,message});return {status:'complete',...result};
     }catch(error){message.status='failed';message.text='';message.note=error.message;message.errorCode='MODERATOR_INVALID_RESULT';message.moderatorDiagnostic.reason=error.moderatorReason||'source_changed';store.save();agents.emit({chatId:chat.id,message});return failed(task,message);}
   }
   return {
-    async beforeRound(round,maxRounds){if(compressionSkipped)return {status:'fallback'};const task=plan('compact',role,chat,{round,maxRounds,
-      compaction:messages=>agents.memory?.compaction?.(savedChat,role,messages)
-    });if(!task)return {status:'complete'};if(compactions>=maxCompactions)return {status:'budget'};compactions++;return invoke(task,round);},
+    async beforeRound(round,maxRounds){if(compressionSkipped)return {status:'fallback'};const task=plan('compact',role,chat,{round,maxRounds});if(!task)return {status:'complete'};if(compactions>=maxCompactions)return {status:'budget'};compactions++;return invoke(task,round);},
     reviewRound:(round,maxRounds)=>invoke(plan('review',role,chat,{round,maxRounds}),round)
   };
 }

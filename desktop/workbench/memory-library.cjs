@@ -17,7 +17,7 @@ const transaction = (db, action) => {
   }
 };
 const defaults = { version: 0, enabled: false, collectWhileOff: false, mode: 'full', preferences: false,
-  overrides: {}, privateChats: [], modelRoleId: '', dailyLimit: 20, endpoint: '', embeddingModel: '' };
+  overrides: {}, privateChats: [], modelRoleId: '', dailyLimit: 0, endpoint: '', embeddingModel: '' };
 const configFor = db => JSON.parse(db.prepare('SELECT data FROM memory_config WHERE id=1').get()?.data || 'null') || defaults;
 const entryFor = (db, id) => JSON.parse(db.prepare('SELECT data FROM memory_items WHERE id=?').get(id)?.data || 'null');
 const entriesFor = (db, projectId) => db.prepare("SELECT data FROM memory_items WHERE project=? OR project=''").all(projectId)

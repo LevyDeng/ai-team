@@ -82,7 +82,17 @@
     const ctx = () => ({ projectId,chatId,roleId,engine:role?.engine });
     const enabled = () => config.enabled || config.collectWhileOff;
     const number = n => n.toLocaleString('zh-CN');
-    const estimateText = plan => number(plan.messages)+' 条消息，预计调用 '+number(plan.calls)+' 次，预估输入约 '+number(plan.inputTokens)+' Token';
+    const costWarning = '记忆整理可能消耗大量账号额度。整理角色会分批阅读允许处理的原文，有候选时再独立复核一次。即使最终没有写入记忆，也会产生用量。';
+    const estimateText = plan => !plan.reviewCalls
+      ? number(plan.messages)+' 条消息，预计调用 '+number(plan.calls)+' 次，预估输入约 '+number(plan.inputTokens)+' Token'
+      : number(plan.messages)+' 条消息，预计调用 '+number(plan.calls)+'–'+number(plan.calls+plan.reviewCalls)+' 次。提取预估输入约 '+
+        number(plan.inputTokens)+' Token，若全部复核，另约 '+number(plan.reviewInputTokens)+' Token，候选正文另计';
+    function stageUsage(label,usage) {
+      const cache=usage.cacheInputTokens ? ' · 缓存命中率 '+(100*usage.cachedInputTokens/usage.cacheInputTokens).toFixed(1)+'%' : '';
+      return label+' '+number(usage.replies)+' 次 · '+(usage.recorded
+        ? (usage.recorded<usage.replies || usage.partial?'已上报 ':'')+number(usage.inputTokens+usage.outputTokens)+' Token'+cache
+        : '用量未上报');
+    }
     function renderReports(list, result) {
       list.replaceChildren();
       if (!result.reports?.length) list.append(hint('本项目暂无整理记录。提交历史整理后可在这里查看进度和用量。'));
@@ -100,9 +110,10 @@
           progress.setAttribute('aria-label','历史消息处理进度');
           const skipped = report.messages-completed-failed-remaining;
           if (report.waiting) item.append(hint(report.waiting+'。'));
+          if (report.reviews && !report.batch) item.append(hint('已有候选等待独立复核，尚未写入。继续时会核对原文和权限。'));
           if (report.batch) {
             const seconds = Math.max(0,Math.floor((Date.now()-report.batch.startedAt)/1000));
-            item.append(hint('正在处理「'+(report.batch.name || '当前会话')+'」 · 本批 '+report.batch.size+' 条 · 已用 '+seconds+' 秒。每批完成后更新进度。'));
+            item.append(hint((report.batch.phase==='verify'?'正在复核':'正在提取')+'「'+(report.batch.name || '当前会话')+'」 · 本批 '+report.batch.size+' 条 · 已用 '+seconds+' 秒。每批完成后更新进度。'));
           }
           item.append(progress,hint((report.migrated ? '接续原队列 · ' : '')+estimateText(report)),
             el('p','已整理 '+number(completed)+' 条　剩余 '+number(remaining)+' 条'+
@@ -115,7 +126,10 @@
             })));
           }
         }
-        if (report.day) item.append(el('p','已整理 '+number(completed)+' 条候选消息'+(failed?'　失败 '+number(failed)+' 条':'')));
+        if (report.day) item.append(el('p','已整理 '+number(completed)+' 条消息'+(failed?'　失败 '+number(failed)+' 条':'')));
+        if (report.extraction) item.append(hint(stageUsage('提取',report.extraction)));
+        if (report.verification) item.append(hint(stageUsage('独立复核',report.verification)));
+        if (report.rejected) item.append(hint('复核未通过 '+number(report.rejected)+' 条，未写入。'));
         if (report.changes) {
           const {added,updated,merged,archived}=report.changes;
           item.append(el('p',added+updated+merged+archived
@@ -139,7 +153,8 @@
     function showStatus(result) {
       data.status = result;
       status.textContent = '今日自动整理 ' + result.used + (config.dailyLimit ? ' / ' + config.dailyLimit+' 次' : ' 次（不限）') + '　' +
-        (result.running ? '整理中 · ' : '') + (result.pending ? '队列中 ' + result.pending + ' 条消息' : '暂无排队任务') +
+        (result.running ? result.phase==='verify'?'复核中 · ':'提取中 · ' : '') + (result.pending ? '队列中 ' + result.pending + ' 条消息' : '暂无排队任务') +
+        (result.reviews ? ' · '+result.reviews+' 批待完成复核' : '') +
         (config.dailyLimit && result.used >= config.dailyLimit ? '　自动整理已达上限，历史整理不受影响。' : '') +
         (result.notice ? '　' + result.notice : '');
       const list = body.querySelector('.mem-reports');
@@ -159,6 +174,15 @@
       notification.textContent = note;
     }
     async function settings(scope, values) {
+      if (scope==='global' && values.modelRoleId && (values.enabled || values.collectWhileOff) &&
+          (!enabled() || config.modelRoleId!==values.modelRoleId || !config.collectWhileOff && values.collectWhileOff ||
+            config.dailyLimit && !values.dailyLimit)) {
+        const budget=values.dailyLimit ? '每天最多调用 '+values.dailyLimit+' 次。' : '当前未设置每日调用上限。';
+        if (!confirm(costWarning+'\n\n'+budget+(values.collectWhileOff?'总开关关闭后仍会自动整理。':'')+'\n启用这项设置？')) {
+          render();
+          return;
+        }
+      }
       await rpc({action:'settings', ...ctx(), version:config.version, scope, ...values});
       await load('记忆设置已保存');
     }
@@ -180,6 +204,7 @@
       }
       body.replaceChildren();
       body.scrollTop = 0;
+      if (['auto','history','library'].includes(tab)) body.append(el('p',costWarning,'mem-callout'));
       if (!config.enabled) body.append(el('p',config.collectWhileOff ?
         '总开关已关闭。回复不带入记忆，允许整理的范围仍会在后台处理新消息并消耗额度。' :
         '总开关已关闭。已有记忆会保留，回复不带入记忆，后台不收集也不补采。','mem-callout'));
@@ -195,7 +220,7 @@
       if (tab === 'history') return historyPage(consolidate);
       if (tab === 'reports') {
         const list = el('div',null,'mem-reports');
-        body.append(hint('显示本项目进行中的历史任务和最近 5 条记录。自动整理按天和角色汇总。通过初筛的消息不一定会写入长期记忆。缓存命中率按有缓存数据的输入 Token 计算。'),list);
+        body.append(hint('显示本项目进行中的历史任务和最近 5 条记录。自动整理按天和角色汇总。提取和复核分别计次，未通过复核的候选不会生效。'),list);
         return renderReports(list,data.status);
       }
       if (tab === 'message') return edit();
@@ -255,7 +280,7 @@
       body.append(off,hint('默认关闭。勾选后仍遵守各层整理设置，可能消耗额度。不会补采暂停期间的对话。'),
         preferences,hint('只跨项目使用你手动指定的偏好。自动提取的内容始终留在来源项目。'),
         el('h3','后台提炼'),row(field('整理角色',roleInput),field('自动整理每日上限（0 为不限）',budget)),
-        hint('使用所选角色的模型、账号和运行位置。符合条件的消息会交给它处理，可能消耗额度。约 1 分钟后、累计 8 条候选消息或工作流结束后自动提炼。主持人与整理角色配置一致时，可复用群聊压缩。'),
+        hint('使用所选角色的模型、账号和运行位置。约 1 分钟后、累计 8 条消息或工作流结束后自动提取，与群聊压缩分开。提取和复核分别计次，达到上限后等待恢复，不会跳过复核。'),
         el('h3','语义检索（可选）'),hint('默认只在本机按关键词匹配。填写兼容 OpenAI 的完整向量接口后，当前问题和可用记忆将发送给该服务。可使用本机服务。'),
         field('向量接口',endpoint),row(field('向量模型',model),field('接口密钥',apiKey)));
       if (data.hasKey) body.append(remove);
@@ -276,7 +301,7 @@
         ? '手动整理不计入每日自动整理上限，仍消耗所选账号额度。包含暂停期间的普通消息。'
         : '没有可用的整理角色。请启用 Codex 或 Claude 角色，并在项目中配置对应位置的目录。'));
       if (consolidate) body.append(el('p','仅回查本项目自动记忆对应的原文，可精简已有条目、归档缺乏长期价值的内容。跳过旧摘要、手动记忆、置顶内容及受限来源。归档后可恢复。','mem-callout'));
-      else body.append(hint('先在本机筛选跨任务的习惯和规范，再把候选句与同一条消息中的相关上下文交给模型。跳过转发派单、待评审的引文、单个功能的默认设置和任务进度。'));
+      else body.append(hint('整理角色会结合相邻消息和可读取的项目规则判断长期价值。转发派单、待评审的引文、单个功能的默认设置和任务进度不应成为长期记忆。'));
       const list = el('div',null,'mem-list');
       const selected = new Set();
       const choices = new Map();
@@ -313,12 +338,12 @@
         input.limit = Number(limit.value);
         if (!limit.validity.valid || !Number.isSafeInteger(input.limit)) throw new Error('本次调用上限请填正整数，留空或填 0 表示不限。');
         const plan = await rpc({...input,preview:true});
-        if (!plan.messages) throw new Error('没有符合长期记忆条件的新消息。已排队的任务可在「整理进度」查看。');
+        if (!plan.messages) throw new Error('没有可整理的新消息。已排队的任务可在「整理进度」查看。');
         const budget = input.limit ? '本次最多调用 '+input.limit+' 次，到达上限后暂停。' : '本次不限次数。';
-        if (!dialog.open || !confirm('交给「'+organizer.selectedOptions[0].text+'」整理？\n\n'+estimateText(plan)+'。\n预估不含模型输出和客户端附加内容。'+budget+'会消耗账号额度。')) return;
+        if (!dialog.open || !confirm('交给「'+organizer.selectedOptions[0].text+'」整理？\n\n'+costWarning+'\n'+estimateText(plan)+'。\n预估不含模型输出和客户端附加内容。'+budget)) return;
         const count = await rpc({...input,fingerprint:plan.fingerprint});
         tab = 'reports';
-        await load('已加入 ' + count + ' 条候选消息。只有通过核对的长期记忆才会保存。');
+        await load('已加入 ' + count + ' 条消息。只有通过独立复核的长期记忆才会保存。');
       },'mem-primary');
       function update() {
         all.textContent = choices.size && selected.size === choices.size ? '取消全选' : '全选';
@@ -336,7 +361,7 @@
             const plan = await rpc({...request(),preview:true});
             if (current !== revision) return;
             preview.textContent = plan.messages ? estimateText(plan)+'（不含输出和客户端附加内容）' :
-              '没有符合条件的新消息，请检查生效范围和队列。缺乏长期依据的内容会自动跳过。';
+              '没有符合条件的新消息，请检查生效范围和队列。';
             start.disabled = !plan.messages;
           } catch { if (current === revision) preview.textContent = '无法预估用量，请刷新后重新选择。'; }
         },250);
