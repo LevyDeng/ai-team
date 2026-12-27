@@ -1028,15 +1028,17 @@ async function verifyLegacyPhoneSidebars(phone, page, chat, crossChat) {
       const drawer = document.querySelector('#mobile-sidebar');
       const box = drawer.getBoundingClientRect();
       const rail = document.querySelector('.rail').getBoundingClientRect();
+      const tabs = [...document.querySelectorAll('.rail > button:not([hidden])')];
       const hit = (x, y) => document.elementFromPoint(x, y);
       return {
         width: main.offsetWidth, viewport: innerWidth, inert: main.inert, drawer: box.width,
         aligned: box.bottom === rail.top && box.left === 0 && drawer.scrollWidth === drawer.clientWidth,
         backdrop: hit(innerWidth - 8, 20)?.id === 'mobile-backdrop',
-        tabs: Math.abs(rail.bottom - innerHeight) < 1 && [...document.querySelectorAll('.rail > button')].every(button => {
-          const rect = button.getBoundingClientRect();
-          return rect.width >= 44 && rect.height >= 44 && button.contains(hit(rect.x + 20, rect.y + 20));
-        })
+        tabs: document.querySelector('#memory-center-open')?.hidden && tabs.length === 6 &&
+          Math.abs(rail.bottom - innerHeight) < 1 && tabs.every(button => {
+            const rect = button.getBoundingClientRect();
+            return rect.width >= 44 && rect.height >= 44 && button.contains(hit(rect.x + 20, rect.y + 20));
+          })
       };
     })()`);
     assert(layout.width === layout.viewport && layout.tabs && layout.inert === open && layout.backdrop === open &&
