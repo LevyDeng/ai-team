@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { privateRuns, publicMessage } = require('./conversations.cjs');
 const policy = require('./memory-policy.js');
+const {direct,norm:normalize} = require('./memory-evidence.cjs');
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = message => { throw new Error(message); };
@@ -33,9 +34,6 @@ function sourceFor(chat, message, position = chat.messages.indexOf(message)) {
   return { chatId: chat.id, id: message.id, position,
     hash: digest([message.kind, message.roleId, message.text]) };
 }
-function normalize(value) {
-  return value.normalize('NFKC').toLowerCase().replace(/[\p{P}\s]+/gu, '');
-}
 function tokens(value) {
   const result = new Set();
   for (const word of value.normalize('NFKC').toLowerCase().match(/\p{Script=Han}+|[\p{Script=Latin}\p{N}_]+/gu) || []) {
@@ -54,19 +52,17 @@ const secret = text => /(?:\b(?:password|api[_-]?key|authorization|token|secret)
 function suppressed(db, source) {
   return db.prepare('SELECT 1 FROM memory_skipped WHERE key=?').get(sourceKey(source.chatId, source.id));
 }
+const textKey = (projectId,text) => digest(['text',projectId,normalize(text)]);
+function forgotten(db, projectId, text) {
+  return db.prepare('SELECT 1 FROM memory_skipped WHERE key=?').get(textKey(projectId,text));
+}
 function suppress(db, entry) {
   for (const source of entry.sources) db.prepare('INSERT OR IGNORE INTO memory_skipped VALUES(?)').run(sourceKey(source.chatId, source.id));
-  // A digest may repeat an assertion that was corrected or forgotten.
-  if (entry.sources.length && entry.kind !== 'summary') {
-    const changed = new Set(entry.sources.map(s => sourceKey(s.chatId,s.id)));
-    for (const row of db.prepare("SELECT data FROM memory_items WHERE json_extract(data,'$.kind')='summary'").all()) {
-      const summary = JSON.parse(row.data);
-      if (summary.author === 'auto' && summary.sources.some(s => changed.has(sourceKey(s.chatId,s.id)))) {
-        db.prepare('DELETE FROM memory_items WHERE id=?').run(summary.id);
-      }
-    }
+  if (entry.projectId && entry.scope==='team') {
+    db.prepare('INSERT OR IGNORE INTO memory_skipped VALUES(?)').run(textKey(entry.projectId,entry.text));
   }
 }
+
 function validateBody(value) {
   const text = typeof value.text === 'string' ? value.text.trim() : '';
   if (!text || [...text].length > 240) fail('记忆正文请填写 1 到 240 个字。');
@@ -75,44 +71,26 @@ function validateBody(value) {
   if (tags.length > 4 || tags.some(t => typeof t !== 'string' || !t.trim() || secret(t) || [...t].length > 24)) fail('最多填写 4 个不含密钥的标签，每个标签 1 到 24 个字。');
   return { text, tags: tags.map(tag => tag.trim()) };
 }
-function insertExtracted(db, projectId, { text, tags, sources, kind, confirmed }) {
-  if (!sources.length || sources.some(source => suppressed(db, source)) || secret(text)) return;
-  const scope = kind === 'summary' ? 'topic' : 'team';
-  const existing = entriesFor(db, projectId).filter(item => item.projectId === projectId && !item.roleId);
-  const parts = tokens(text);
-  let related;
-  for (const entry of existing) {
-    if (normalize(entry.text) === normalize(text)) {
-      if (entry.author === 'auto' && entry.status !== 'inactive' && entry.kind === kind) {
-        const additional = sources.filter(s => !entry.sources.some(previous => previous.chatId === s.chatId && previous.id === s.id));
-        if (additional.length && entry.sources.length < 24) {
-          entry.sources.push(...additional.slice(0,24-entry.sources.length));
-          entry.version++;
-          entry.updatedAt = Date.now();
-          put(db,entry);
-        }
-      }
-      return;
-    }
-    if (scope === 'topic' || entry.scope === 'topic' || entry.status !== 'active') continue;
-    const other = tokens(entry.text);
-    const common = overlap(parts, other);
-    if (common >= 2 && common >= Math.min(parts.size, other.size) * 0.5 ||
-        tags.some(tag => entry.tags.includes(tag))) {
-      confirmed = false;
-      related = {id:entry.id,version:entry.version};
-    }
-  }
+const automatic = entry => entry.author === 'auto' && !entry.pinned && entry.scope === 'team' && !entry.roleId;
+const activeLimit = 48, expiry = 90 * 86400000;
+function archive(db, entry, reason, now = Date.now()) {
+  put(db,{...entry,status:'inactive',archived:reason,version:entry.version+1,updatedAt:now});
+}
+
+// Explicit "remember" requests are user writes even if no model is configured.
+function remember(db,projectId,text,source) {
+  if (suppressed(db,source)) return;
+  const entries = entriesFor(db,projectId).filter(e=>e.projectId===projectId && e.scope==='team' && e.status==='active');
+  const same = entries.find(e=>normalize(e.text)===normalize(text));
   const now = Date.now();
-  const entry = { id: randomUUID(), projectId, scope, kind, ...validateBody({text, tags}), sources, related,
-    version: 1, pinned: false, status: confirmed ? 'active' : 'pending', author: 'auto', createdAt: now, updatedAt: now };
-  put(db, entry);
-  if (scope === 'topic') {
-    const older = existing.filter(e => e.kind === 'summary' && e.author === 'auto' && e.status === 'active' &&
-      e.sources[0]?.chatId === sources[0].chatId).sort((a,b) => b.updatedAt - a.updatedAt);
-    for (const item of older.slice(7)) put(db,{...item,status:'inactive',version:item.version+1,updatedAt:now});
+  if (same) {
+    if (same.author === 'user' && !same.direct || same.sources.some(s=>s.id===source.id)) return;
+    put(db,{...same,kind:'manual',author:'user',direct:true,sources:[...same.sources.slice(-23),source],
+      version:same.version+1,updatedAt:now});
+    return;
   }
-  return entry;
+  put(db,{id:randomUUID(),projectId,scope:'team',kind:'manual',...validateBody({text}),sources:[source],
+    version:1,pinned:false,status:'active',direct:true,author:'user',createdAt:now,updatedAt:now});
 }
 
 class MemoryLibrary {
@@ -124,11 +102,58 @@ class MemoryLibrary {
       'CREATE INDEX IF NOT EXISTS memory_by_project ON memory_items(project)',
       'CREATE TABLE IF NOT EXISTS memory_requests (id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL)',
       'CREATE TABLE IF NOT EXISTS memory_skipped (key TEXT PRIMARY KEY)',
+      'CREATE TABLE IF NOT EXISTS memory_witnesses (project TEXT, subject TEXT, source TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(project,subject))',
       'CREATE TABLE IF NOT EXISTS memory_tasks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, due INTEGER, data TEXT NOT NULL)',
       'CREATE TABLE IF NOT EXISTS memory_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS memory_reports (id TEXT PRIMARY KEY, project TEXT NOT NULL, updated INTEGER NOT NULL, data TEXT NOT NULL)',
       'CREATE INDEX IF NOT EXISTS memory_report_project ON memory_reports(project,updated)'
     ].join(';\n')));
+  }
+  // Keep legacy entries recoverable, but never feed unverified output from the old
+  // summarizer to a new conversation. Manual entries and explicit commands survive.
+  upgrade() {
+    this.store.database.use(db => transaction(db,()=>{
+      const legacy = db.prepare(`SELECT data FROM memory_items WHERE json_extract(data,'$.policy') IS NULL
+        AND (json_extract(data,'$.author')='auto' OR json_extract(data,'$.scope')='topic'
+          OR json_extract(data,'$.status')='pending')`);
+      for (const {data} of legacy.all()) {
+        const entry = JSON.parse(data);
+        if (entry.scope === 'topic') entry.scope = 'team';
+        const explicit = entry.author === 'user' || entry.pinned || entry.sources.some(source=>{
+          const m = this.source(db,source,entry.projectId);
+          return m?.kind === 'user' && direct(m.text) === entry.text;
+        });
+        entry.policy = 2;
+        delete entry.related;
+        if (explicit) {
+          entry.author = 'user';
+          if (entry.status === 'pending') entry.status = 'inactive';
+          put(db,entry);
+        } else archive(db,entry,'legacy');
+      }
+    }));
+  }
+  maintain(db,projectId,now=Date.now()) {
+    const active = entriesFor(db,projectId).filter(e=>e.projectId===projectId && automatic(e) && e.status==='active');
+    db.prepare('DELETE FROM memory_witnesses WHERE project=? AND at<?').run(projectId,now-expiry);
+    if (active.length <= activeLimit && active.every(e=>now-e.updatedAt<expiry)) return 0;
+    const lastUse = new Map(active.map(e=>[e.id,e.updatedAt]));
+    for (const chat of this.store.state.chats) {
+      if (chat.projectId !== projectId || chat.disbandedAt) continue;
+      for (const m of chat.messages) for (const ref of m.memoryRefs || []) {
+        if (lastUse.has(ref.id) && m.at > lastUse.get(ref.id)) lastUse.set(ref.id,m.at);
+      }
+    }
+    active.sort((a,b)=>lastUse.get(b.id)-lastUse.get(a.id) || b.sources.length-a.sources.length);
+    let count = 0;
+    active.forEach((entry,index)=>{
+      const expired = now-lastUse.get(entry.id) >= expiry;
+      if (expired || index >= activeLimit) {
+        archive(db,entry,expired?'expired':'capacity',now);
+        count++;
+      }
+    });
+    return count;
   }
   config() { return this.store.database.use(configFor); }
   context({ chatId, projectId, roleId } = {}) {
@@ -226,7 +251,7 @@ class MemoryLibrary {
         suppress(db, previous);
         db.prepare('DELETE FROM memory_items WHERE id=?').run(id);
       } else {
-        if (action !== 'save' || !['team','role','preference','topic'].includes(scope)) fail('请选择记忆范围。');
+        if (action !== 'save' || !['team','role','preference'].includes(scope)) fail('请选择记忆范围。');
         if (scope === 'role' && (!role || !project.roleIds.includes(role.id) || ['slack-chat','gemini-web'].includes(role.engine))) fail('请选择本项目的 AI 角色。');
         const config = configFor(db);
         let sources = previous?.sources || [];
@@ -236,26 +261,25 @@ class MemoryLibrary {
           if (!visible(message, chat) || chat.disbandedAt || config.privateChats.includes(chat.id)) fail('此消息不可保存，请检查会话和原文。');
           sources = [sourceFor(chat, message)];
         }
-        if (scope === 'topic' && !sources.length) fail('话题记忆需要关联原始消息。');
         if (scope !== 'preference' && previous?.scope === 'preference' &&
             sources.some(s => !this.source(db,s,project.id))) fail('请在原消息所属的项目中调整范围。');
         const now = Date.now();
         const entry = { id: key, projectId: scope === 'preference' ? '' : project.id, scope,
-          ...validateBody(input), ...(scope === 'role' && {roleId: role.id}), sources,
+          ...validateBody(input), ...(scope === 'role' && {roleId: role.id}),
+          ...(previous?.subject && {subject:previous.subject}), sources,
           version: (previous?.version || 0) + 1, author: 'user', kind: previous?.kind || 'manual',
-          pinned: input.pinned === true, status: ['inactive','pending'].includes(input.status) ? input.status : 'active',
+          pinned: input.pinned === true, status: input.status === 'inactive' ? 'inactive' : 'active',
           createdAt: previous?.createdAt || now, updatedAt: now };
         if (entry.pinned && entry.status === 'active') {
           const pins = entriesFor(db, project.id).filter(e => e.id !== key && e.projectId === entry.projectId &&
             e.roleId === entry.roleId && e.pinned && e.status === 'active');
           if (pins.length >= (entry.roleId || !entry.projectId ? 1 : 2)) fail('置顶已满，请先取消其他置顶。每项目全队可置顶两条，个人偏好和每个角色各一条。');
         }
-        if (previous && previous.related && input.replaceRelated) {
-          const old = entryFor(db,previous.related.id);
-          if (!old || old.version !== previous.related.version || old.projectId !== project.id ||
-              old.status !== 'active' || entry.scope !== 'team' || entry.status !== 'active') fail('原记忆已变化，请刷新后重新核对。');
-          suppress(db,old);
-          put(db,{ ...old, author:'user', status:'inactive', version:old.version+1, updatedAt:now });
+        if (previous?.archived && entry.status==='active' && entry.subject) {
+          for (const other of entriesFor(db,project.id)) {
+            if (other.projectId===project.id && automatic(other) && other.status==='active' &&
+                other.subject && normalize(other.subject)===normalize(entry.subject)) archive(db,other,'superseded');
+          }
         }
         if (previous && (entry.status === 'inactive' || entry.text !== previous.text || entry.scope !== previous.scope ||
             entry.roleId !== previous.roleId)) suppress(db, previous);
@@ -268,6 +292,10 @@ class MemoryLibrary {
   }
   cleanup() {
     this.store.database.use(db => transaction(db, () => {
+      for (const row of db.prepare('SELECT * FROM memory_witnesses').all()) {
+        if (!this.source(db,JSON.parse(row.source),row.project))
+          db.prepare('DELETE FROM memory_witnesses WHERE project=? AND subject=?').run(row.project,row.subject);
+      }
       for (const row of db.prepare('SELECT data FROM memory_items').all()) {
         const entry = JSON.parse(row.data);
         if ((entry.projectId && !this.store.state.projects.some(project => project.id === entry.projectId)) ||
@@ -276,5 +304,5 @@ class MemoryLibrary {
     }));
   }
 }
-module.exports = { MemoryLibrary, configFor, entryFor, entriesFor, put, transaction, sourceFor, suppressed, insertExtracted,
-  visible, normalize, tokens, overlap, secret, digest };
+module.exports = { MemoryLibrary, configFor, entryFor, entriesFor, put, transaction, sourceFor, suppressed, remember, automatic, archive, validateBody,
+  visible, normalize, tokens, overlap, secret, digest, forgotten };

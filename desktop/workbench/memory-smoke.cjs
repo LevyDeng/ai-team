@@ -54,7 +54,8 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
       assert.equal(id,null);
       assert.equal(task.kind,'memory');
       await response;
-      return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],summary:'',items:[]}),
+      return {status:'complete',text:JSON.stringify({nonce:task.prompt.match(/"nonce":"([^"]+)"/)[1],items:[
+        {kind:'preference',action:'add',subject:'Documentation',source:0,statement:0,text:'Always include offline documentation'}]}),
         cacheUsage:{inputTokens:1000,outputTokens:120,cachedInputTokens:550}};
     };
     try {
@@ -68,7 +69,13 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
       await done('已完成');
       await done('实际用量 1,120 Token');
       await done('缓存命中率 55.0%');
+      await done('新增 1');
       assert.equal((await view()).status.used,0);
+      await press('记忆库');
+      await press('重新提炼');
+      await select('本次整理角色',roles[0].id);
+      await done('预估输入约');
+      await press('返回记忆库');
     } finally {
       release();
       await evaluate('delete window.confirm');
@@ -98,6 +105,14 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     await evaluate(dialog+'.querySelector(".mem-master input").click()');
     await done('允许整理的范围仍会在后台处理');
     await press('记忆库');
+    await done('Always include offline documentation');
+    assert.equal(await evaluate(dialog+'.innerText.includes("待确认")'),false);
+    await press('重新提炼');
+    await done('仅回查本项目自动记忆');
+    await select('本次整理角色',roles[0].id);
+    await done('没有符合条件的新消息');
+    assert.equal(await evaluate(button('开始重新提炼')+'.disabled'),true);
+    await press('返回记忆库');
     await press('新建记忆');
     await evaluate(dialog + '.querySelector("textarea").value="Initial fixture"');
     await press('保存记忆');
@@ -112,7 +127,7 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
     await done('已停用');
     await press('启用');
     await done('取消置顶');
-    assert.equal((await view()).items[0].text,'Edited fixture');
+    assert.ok((await view()).items.some(e=>e.text==='Edited fixture'));
     await press('历史整理');
     await done('整理所选会话');
     assert.equal(await evaluate(button('全选')+'.disabled'),true);

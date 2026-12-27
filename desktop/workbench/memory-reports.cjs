@@ -15,8 +15,13 @@ function record(db,batch,day,result,outcome) {
   const id = runId || JSON.stringify([project.id,day,role.id]);
   const saved = db.prepare('SELECT data FROM memory_reports WHERE id=?').get(id);
   const report = saved ? JSON.parse(saved.data) : {...create(project.id,role.id),id,day};
-  addUsage(report.usage,replyUsage(result || {}));
-  if (outcome === 'complete') report.completed += rows.length;
+  if (outcome==='shared') report.shared=(report.shared||0)+1;
+  else addUsage(report.usage,replyUsage(result || {}));
+  if (batch.changes) {
+    report.changes ??= {added:0,merged:0,updated:0,archived:0};
+    for (const key of Object.keys(report.changes)) report.changes[key]+=batch.changes[key];
+  }
+  if (outcome === 'complete' || outcome === 'shared') report.completed += rows.length;
   if (outcome === 'failed') report.failed += rows.length;
   if (runId && (outcome === 'blocked' || report.limit && report.usage.replies >= report.limit)) {
     report.paused = outcome === 'blocked' ? '请检查整理角色的账号、额度和服务可用性。' : '已达到本次调用上限。';

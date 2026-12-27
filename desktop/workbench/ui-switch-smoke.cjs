@@ -1547,6 +1547,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   }
   if (process.argv.includes('--memory-only')) {
     const fixture = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    store.message(fixture.chat.id,{kind:'user',status:'accepted',text:'Always include offline documentation'});
     emit();
     return require('./memory-smoke.cjs').run({evaluate,until,fixture,mode,window,agents});
   }
