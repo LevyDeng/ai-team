@@ -259,6 +259,11 @@ label:has(> input:is([type=checkbox],[type=radio]):enabled):hover { color:var(--
 #sidebar-list .list-row[data-settings-section] { justify-content:flex-start; }
 #cli-settings-badge { margin-left:auto; }
 .nav-item[data-page="settings"] { position:relative; }
+@media (max-height: 780px) {
+  .rail:has(#memory-center-open:not([hidden])) { gap: clamp(6px, 10vh - 55px, 17px); padding-block: 12px; }
+  .rail:has(#memory-center-open:not([hidden])) .brand { margin-bottom: 4px; }
+  .rail:has(#memory-center-open:not([hidden])) .nav-item { padding-block: 6px; }
+}
 #cli-nav-badge { position:absolute;top:4px;right:6px; }
 
 /* Monochrome assets need a light stroke on dark surfaces; portraits keep their colors. */

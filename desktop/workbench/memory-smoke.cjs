@@ -21,6 +21,18 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
   try {
     const entry = mode==='legacy'?'#memory-center-open':'button[aria-label=记忆中心]';
     await until('!!document.querySelector("'+entry+'")?.offsetWidth');
+    if (mode==='legacy') {
+      const size=window.getContentSize();
+      try {
+        window.setContentSize(size[0],610);
+        await until('window.innerHeight<=620');
+        assert.equal(await evaluate(`document.querySelectorAll('#memory-center-open').length===1 &&
+          !!document.querySelector('.rail [data-page="locations"] + #memory-center-open + [data-page="settings"]') &&
+          document.querySelector('#memory-center-open img').naturalWidth>0 &&
+          document.querySelector('#phone-connect-open').getBoundingClientRect().bottom<=innerHeight &&
+          !!document.querySelector('#sidebar-bottom #usage-center-open')`),true);
+      } finally { window.setContentSize(...size); }
+    }
     await evaluate('document.querySelector("'+entry+'").click()');
     await done('总开关已关闭');
     await done('记忆整理可能消耗大量账号额度');
