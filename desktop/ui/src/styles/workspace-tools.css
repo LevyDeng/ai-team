@@ -11,15 +11,22 @@
 .workspace-dialog .workspace-dialog-close {
   flex: none;
   pointer-events: auto;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
-.workspace-dialog .workspace-dialog-close:hover { background: var(--accent-soft); }
+.workspace-dialog .workspace-dialog-close:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
 .workspace-dialog > h2, .workspace-dialog form > h2, .workspace-dialog > header,
 .workspace-dialog > section > header, .workspace-dialog > form > header,
 .workspace-dialog .native-quota-toolbar { padding-inline-end: 38px; }
 
-.tools-wide-toggle { flex: none; }
+.tools-wide-toggle { flex: none; color: var(--text-secondary); }
+.tools-wide-toggle:hover { color: var(--text-primary); }
 .tools-wrapper[data-wide=true] .tools-drawer { max-width: none; }
 .workflow-drawer-body {
   flex: 1;
@@ -59,6 +66,7 @@
 .workspace-dialog .chat-role-settings > h2 {
   margin: 0; padding: 17px 56px 17px 22px; border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none;
+  font-size: 16px; font-weight: 600;
 }
 .chat-role-settings .role-settings-scroll {
   min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
@@ -66,21 +74,45 @@
 }
 .chat-role-settings .management-section {
   padding: 18px 18px 18px 22px; border: none; background: transparent;
-  grid-template-columns: minmax(0, 1fr); gap: 10px;
+  grid-template-columns: minmax(0, 1fr); gap: 10px; border-radius: 0;
 }
-.chat-role-settings h3 { font-size: 14px; font-weight: 650; }
+.chat-role-settings h3 { font-size: 14px; font-weight: 600; }
 .chat-role-settings section { display: grid; gap: 8px; padding-top: 14px; margin-top: 4px; border-top: 1px solid var(--border-subtle); }
 .chat-role-settings section:first-child { border: none; padding-top: 0; }
 .role-settings-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); align-items: start; gap: 12px; }
 .role-settings-options:empty { display: none; }
 .role-settings-options label, .chat-role-settings select { min-width: 0; }
 .role-settings-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-.duty-switch { display: flex; background: var(--bg-canvas); padding: 3px; border-radius: 9px; }
-.duty-switch button { padding: 5px 10px; font-size: 12px; color: var(--text-muted); border-radius: 7px; cursor: pointer; }
-.duty-switch [aria-pressed=true] { background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 1px 4px #0002; }
-.chat-role-settings .session-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: transparent; }
+.duty-switch {
+  display: inline-flex; gap: 3px;
+  background: var(--bg-canvas); border: 1px solid var(--border-subtle);
+  padding: 3px; border-radius: var(--radius-md);
+}
+.duty-switch button {
+  height: 28px; padding: 0 10px; font-size: 12px; font-weight: 500;
+  color: var(--text-secondary); border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+.duty-switch button:hover { color: var(--text-primary); }
+.duty-switch [aria-pressed=true] {
+  background: var(--bg-elevated); color: var(--text-primary);
+  border-color: var(--border-subtle); box-shadow: var(--shadow-xs);
+}
+.chat-role-settings .session-reset { color: var(--danger); border-color: var(--danger-border); background: transparent; }
+.chat-role-settings .session-reset:hover { background: var(--danger-soft); border-color: var(--danger); }
 .chat-role-settings > :is(.management-error, [role=status]) { padding: 8px 22px; overflow-wrap: anywhere; }
 .workspace-dialog .chat-role-settings footer { flex: none; padding: 13px 22px; margin: 0; border-top: 1px solid var(--border-subtle); }
 .workspace .composer-toolbar :is(.composer-model input:not([type=checkbox]), select.quick-effort) {
-  border-radius: 999px; background: var(--bg-elevated); border-color: transparent; padding-inline: 11px;
+  height: 28px; border-radius: var(--radius-md); background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-primary);
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+.workspace .composer-toolbar .composer-model input:not([type=checkbox]) {
+  width: auto; field-sizing: content; min-width: 84px; max-width: 176px; padding-inline: 10px 24px;
+}
+.workspace .composer-toolbar select.quick-effort {
+  field-sizing: content; min-width: 0; max-width: 136px; padding-inline: 10px 8px;
+}
+.workspace .composer-toolbar :is(.composer-model input:not([type=checkbox]), select.quick-effort):hover {
+  border-color: var(--border-default);
 }

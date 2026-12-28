@@ -1346,41 +1346,38 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>}
-        <Button type="button" size="sm" variant="ghost" className="composer-shortcut-toggle"
-          title={shortcutHint} aria-label={shortcutLabel + '（' + shortcutHint + '）'} aria-pressed={modifiedSend}
-          onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
-          {shortcutLabel}
-        </Button>
-        {canPersist && <button type="button" className="persistent-toggle" title={persistentHint}
-          aria-label={persistentHint} aria-pressed={persistent} onClick={() => {
-            setPersistentKey(persistent ? '' : targetKey)
-            if (!persistent) showBriefNotice(persistentHint)
-          }}>∞</button>}
-        {single && showQuickModel && <>
-          <span className="composer-model">
-            <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
-            <input aria-label="对话模型" ref={modelInput} autoComplete="off" value={model} maxLength={200}
-              title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
-              onChange={(event) => setModel(event.target.value)}
-              onBlur={event => {
-                const nextModel = event.currentTarget.value.trim()
-                if (roleRules.probesModelEffort(single.engine || '') && desk) {
-                  void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
-                    if (result.models) setCatalog(result.models)
-                  }).catch(() => {})
-                }
-                void saveQuickRoleSettings(nextModel, effort)
-              }}
-              placeholder={single.model || '跟随角色模型'} />
-          </span>
-          {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
-            const nextEffort = event.target.value
-            setEffort(nextEffort)
-            void saveQuickRoleSettings(model, nextEffort)
-          }}>
-            {effortOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>}
-        </>}
+        {(canPersist || (single && showQuickModel)) && <div className="composer-model-controls">
+          {canPersist && <button type="button" className="persistent-toggle" title={persistentHint}
+            aria-label={persistentHint} aria-pressed={persistent} onClick={() => {
+              setPersistentKey(persistent ? '' : targetKey)
+              if (!persistent) showBriefNotice(persistentHint)
+            }}>∞</button>}
+          {single && showQuickModel && <>
+            <span className="composer-model">
+              <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
+              <input aria-label="对话模型" ref={modelInput} autoComplete="off" value={model} maxLength={200}
+                title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
+                onChange={(event) => setModel(event.target.value)}
+                onBlur={event => {
+                  const nextModel = event.currentTarget.value.trim()
+                  if (roleRules.probesModelEffort(single.engine || '') && desk) {
+                    void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
+                      if (result.models) setCatalog(result.models)
+                    }).catch(() => {})
+                  }
+                  void saveQuickRoleSettings(nextModel, effort)
+                }}
+                placeholder={single.model || '跟随角色模型'} />
+            </span>
+            {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
+              const nextEffort = event.target.value
+              setEffort(nextEffort)
+              void saveQuickRoleSettings(model, nextEffort)
+            }}>
+              {effortOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>}
+          </>}
+        </div>}
         <div className="send-actions">
           <Button type="button" size="icon-sm" variant="ghost" aria-label="设置定时发送" title="设置定时发送" disabled={freeze}
             onClick={() => { setError(''); setSchedulePicker({}) }}><Clock aria-hidden="true" /></Button>
@@ -1395,7 +1392,14 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         </div>
       </div>
     </form>
-    {(voiceStatus || notice) && <p role="status" className="voice-status">{voiceStatus || notice}</p>}
+    <div className="composer-footer">
+      {(voiceStatus || notice) && <p role="status" className="voice-status">{voiceStatus || notice}</p>}
+      <Button type="button" size="sm" variant="ghost" className="composer-shortcut-toggle"
+        title={shortcutHint} aria-label={shortcutLabel + '（' + shortcutHint + '）'} aria-pressed={modifiedSend}
+        onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
+        {shortcutLabel}
+      </Button>
+    </div>
     {error && !schedulePicker && <p role="alert" className="message-note">{error}</p>}
   </section>
 }

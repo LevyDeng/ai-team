@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import { actionError, desk, themePreferences, type AppUpdate, type ThemePreference, type WorkspaceSnapshot } from '@/api/desk'
 import type { CliRow, PhoneState } from '@/api/management'
 import { Button } from '@/components/ui/button'
@@ -561,6 +562,10 @@ function PhoneGuideDialog({ publicUrl, close, onCopy }: { publicUrl: string; clo
 
   return <dialog className="workspace-dialog" aria-label="公网远程访问自建指引" style={{ width: 'min(760px, 94vw)' }}
     ref={node => { if (node && !node.open) node.showModal() }} onClose={close}>
+    <div className="workspace-dialog-controls">
+      <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
+        aria-label="关闭弹窗" title="关闭" onClick={close}><X aria-hidden="true" /></Button>
+    </div>
     <h2>公网远程访问自建指引</h2>
     <div style={{ display: 'grid', gap: 12 }}>
       <Section title="整体原理">

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
-import { Activity, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2 } from 'lucide-react'
+import { Activity, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
@@ -442,6 +442,10 @@ function GeminiTurn({ chatId, messageId, onBindChat }: { chatId: string; message
     </div>
     {!open && error && <p role="alert">{error}</p>}
     {open && <dialog ref={dialog} className="workspace-dialog" aria-label="录入 Gemini 回复" onClose={() => setOpen(false)}>
+      <div className="workspace-dialog-controls">
+        <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
+          aria-label="关闭弹窗" title="关闭" onClick={() => setOpen(false)}><X aria-hidden="true" /></Button>
+      </div>
       <form className="chat-settings-form" onSubmit={event => {
         event.preventDefault()
         void perform(async () => { await desk!['gemini-web-reply'](chatId, messageId, reply); setOpen(false) }, '无法录入回复。')

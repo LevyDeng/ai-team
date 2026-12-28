@@ -51,7 +51,8 @@ html[data-mobile-workbench=v2] .terminal-view:has(.mobile-terminal-keys) .termin
     gap: 0;
   }
   html[data-mobile-workbench=v2] .mobile-chat-model { display: flex; color: var(--focus-ring); }
-  html[data-mobile-workbench=v2] .composer-toolbar :is(.composer-model input, .quick-effort) { display: none; }
+  html[data-mobile-workbench=v2] .composer-toolbar :is(.composer-model input, .quick-effort),
+  html[data-mobile-workbench=v2] .composer-toolbar .composer-model::after { display: none; }
   html[data-mobile-workbench=v2] .workspace { container: mobile-workspace / size; }
   html[data-mobile-workbench=v2] .workspace .rail > button { min-height: var(--mobile-bottom-rail); }
   html[data-mobile-workbench=v2] .titlebar .mobile-sidebar-toggle { min-width: 44px; }
@@ -102,7 +103,7 @@ html[data-mobile-workbench=v2] [data-mobile-tools] .tools-wrapper .tools-drawer 
   padding: 4px 8px 8px;
   gap: 5px;
   pointer-events: auto;
-  box-shadow: -4px 0 24px rgb(0 0 0 / .18);
+  box-shadow: var(--shadow-modal);
 }
 .project-workspace[data-mobile-tools] .tools-wrapper[data-wide=true] .tools-drawer { width: 100%; }
 html[data-mobile-workbench=v2] [data-mobile-tools] .tools-drawer[data-choosing] {

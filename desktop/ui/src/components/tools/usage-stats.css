@@ -1,26 +1,52 @@
-.v2-usage-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.v2-usage-tabs {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; width: fit-content; max-width: 100%;
+  margin-block: 4px 14px; padding: 3px; border-radius: var(--radius-md);
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+}
+.v2-usage-tabs button {
+  height: 28px; padding-inline: 11px; border-radius: var(--radius-sm);
+  font-size: 12.5px; font-weight: 500; border: 1px solid transparent;
+}
+.v2-usage-tabs button[aria-selected=true] {
+  background: var(--bg-elevated); color: var(--text-primary);
+  border-color: var(--border-subtle); box-shadow: var(--shadow-xs);
+}
 .v2-role-usage { min-width: 0; }
 .v2-role-usage :is(.usage-center-controls, .role-usage-dates, .role-usage-view) {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-block: 8px;
 }
 .v2-role-usage .role-usage-dates[hidden] { display: none; }
-.v2-role-usage label { display: grid; gap: 4px; max-inline-size: 100%; }
+.v2-role-usage label { display: grid; gap: 5px; max-inline-size: 100%; font-size: 12.5px; font-weight: 500; }
 .v2-role-usage :is(select, input, button) {
-  min-height: 30px; border: 1px solid var(--border-default); border-radius: 8px;
-  padding: 4px 8px; color: var(--text-primary); background: var(--bg-elevated);
+  min-height: 32px; border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  padding: 4px 10px; color: var(--text-primary); background: var(--bg-elevated); font-size: 13px; font-weight: 400;
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
-.v2-role-usage button[aria-pressed="true"] { background: var(--accent-soft); }
+.v2-role-usage :is(select, input, button):hover { border-color: var(--border-strong); }
+.v2-role-usage button { cursor: pointer; }
+.v2-role-usage button[aria-pressed="true"] {
+  background: var(--accent-soft); border-color: var(--brand); font-weight: 500;
+}
 .v2-role-usage .hint { color: var(--text-muted); font-size: 12px; }
-.v2-role-usage .role-usage-total { margin-block: 12px; font-weight: 650; }
-.v2-role-usage .role-usage-table-wrap { max-width: 100%; overflow-x: auto; }
-.v2-role-usage .role-usage-table { border-collapse: collapse; width: 100%; min-width: 480px; font-size: 13px; }
-.v2-role-usage .role-usage-table caption { text-align: start; font-weight: 650; margin-bottom: 6px; }
-.v2-role-usage .role-usage-table :is(th, td) {
-  border-bottom: 1px solid var(--border-subtle); padding: 6px; text-align: end; white-space: nowrap;
+.v2-role-usage .role-usage-total { margin-block: 12px; font-weight: 600; }
+.v2-role-usage .role-usage-table-wrap {
+  max-width: 100%; overflow-x: auto;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface);
 }
+.v2-role-usage .role-usage-table { border-collapse: collapse; width: 100%; min-width: 480px; font-size: 13px; }
+.v2-role-usage .role-usage-table caption { text-align: start; font-weight: 600; padding: 10px 12px 6px; }
+.v2-role-usage .role-usage-table thead th {
+  background: color-mix(in srgb, var(--bg-elevated) 55%, var(--bg-surface));
+  font-size: 12px; font-weight: 600; color: var(--text-secondary);
+}
+.v2-role-usage .role-usage-table :is(th, td) {
+  border-bottom: 1px solid var(--border-subtle); padding: 7px 10px; text-align: end; white-space: nowrap;
+}
+.v2-role-usage .role-usage-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.v2-role-usage .role-usage-table tbody tr:hover { background: var(--bg-hover); }
 .v2-role-usage .role-usage-table th:first-child { text-align: start; white-space: normal; }
-.v2-role-usage .role-usage-row-toggle { padding-inline: 5px; text-align: start; }
+.v2-role-usage .role-usage-row-toggle { padding-inline: 6px; text-align: start; }
 .v2-role-usage .role-usage-row-toggle::before { content: '▸'; display: inline-block; margin-inline-end: 4px; }
 .v2-role-usage .role-usage-row-toggle[aria-expanded='true']::before { transform: rotate(90deg); }
-.v2-role-usage .role-usage-detail { background: var(--bg-surface); }
-.v2-role-usage .role-usage-detail th[scope=row] { padding-inline-start: 20px; }
+.v2-role-usage .role-usage-detail { background: var(--bg-elevated); }
+.v2-role-usage .role-usage-detail th[scope=row] { padding-inline-start: 22px; }

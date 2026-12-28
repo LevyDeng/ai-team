@@ -46,8 +46,8 @@
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .composer-toolbar button.persistent-toggle[aria-pressed="true"] {
-  background: #14784d;
-  color: white;
+  background: var(--brand, #14784d);
+  color: var(--accent-fg, white);
 }
 .composer-model {
   display: contents;

@@ -311,11 +311,11 @@ function FilesPane({ project, directory }: { project: Project; directory: number
     {operation === 'read' && result && <pre className="tool-output">{result.binary ? '此文件为二进制格式。' : result.text}</pre>}
     {operation === 'list' && result?.entries && <ul className="project-files">
       {[...result.entries].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((entry) =>
-        <li key={entry.name} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <button type="button" style={{ flex: 1, minWidth: 0 }} onClick={() => load([...parts, entry.name], entry.directory ? 'list' : 'read')}>
+        <li key={entry.name}>
+          <button type="button" className="file-entry" onClick={() => load([...parts, entry.name], entry.directory ? 'list' : 'read')}>
             {entry.directory ? <Folder size={14} /> : <File size={14} />}<span>{entry.name}</span><ChevronRight size={12} />
           </button>
-          {local && <button type="button" style={{ width: 'auto', flex: 'none', padding: '5px' }}
+          {local && <button type="button" className="file-reveal"
             title="在系统中显示" aria-label={'在系统中显示 ' + entry.name}
             onClick={(event) => {
               event.stopPropagation()

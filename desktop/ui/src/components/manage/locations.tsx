@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { desk, type WorkspaceSnapshot } from '@/api/desk'
 import type { Location, LocationDraft, TunnelStatus } from '@/api/management'
 import { Button } from '@/components/ui/button'
@@ -191,6 +191,10 @@ function LocationEditor({ location, localMcp, tunnel, select, saved }: {
   </form>
   {sshDraft && <dialog className="workspace-dialog" aria-label="输入 SSH 登录密码"
     ref={node => { if (node && !node.open) node.showModal() }} onClose={() => setSshDraft(undefined)}>
+    <div className="workspace-dialog-controls">
+      <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
+        aria-label="关闭弹窗" title="关闭" onClick={() => setSshDraft(undefined)}><X aria-hidden="true" /></Button>
+    </div>
     <form className="chat-settings-form" onSubmit={event => {
       event.preventDefault()
       const field = event.currentTarget.elements.namedItem('password') as HTMLInputElement

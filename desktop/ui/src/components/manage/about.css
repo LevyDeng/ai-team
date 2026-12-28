@@ -1,21 +1,45 @@
-.about-v2 { display: grid; gap: 14px; min-width: 0; }
+.about-v2 {
+  display: grid; gap: 16px; min-width: 0;
+  max-width: 900px; margin-inline: auto;
+  padding: 24px clamp(14px, 3vw, 40px) 36px;
+}
 .about-v2 > header, .about-v2-title, .about-v2-brand, .about-v2-links { display: flex; align-items: center; gap: 8px; }
-.about-v2 > header { justify-content: space-between; }
-.about-v2 > header h2 { font-size: 18px; font-weight: 650; }
-.about-v2-card { display: grid; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-elevated); line-height: 1.7; }
-.about-v2-card h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; }
+.about-v2 > header {
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.about-v2 > header h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.about-v2-card {
+  display: grid; gap: 10px; min-width: 0; padding: 16px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
+  background: var(--bg-surface); line-height: 1.7; font-size: 13.5px;
+}
+.about-v2-card h3 { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 600; }
 .about-v2-brand { gap: 14px; margin-bottom: 4px; }
-.about-v2-brand-icon { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--text-primary); }
+.about-v2-brand-icon {
+  display: grid; width: 44px; height: 44px; flex: none; place-items: center;
+  border-radius: var(--radius-lg); background: var(--accent-soft);
+  border: 1px solid var(--accent-border); color: var(--text-primary);
+}
 .about-v2-title { flex-wrap: wrap; }
-.about-v2-title h3 { font-size: 20px; }
-.about-v2-title span { padding: 0 7px; border-radius: 12px; background: var(--accent-soft); font-size: 12px; }
-.about-v2-hint { color: var(--text-muted); font-size: 13px; }
-.about-v2-links { flex-wrap: wrap; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border-default); }
+.about-v2-title h3 { font-size: 19px; font-weight: 600; }
+.about-v2-title span {
+  padding: 1px 8px; border-radius: var(--radius-full);
+  background: var(--accent-soft); border: 1px solid var(--accent-border); font-size: 12px;
+}
+.about-v2-hint { color: var(--text-muted); font-size: 12.5px; }
+.about-v2-links { flex-wrap: wrap; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
 .about-v2-github-icon { display: inline-block; width: 16px; height: 16px; flex: none; background: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; }
 .about-v2-notices { list-style: disc; padding-inline-start: 18px; font-size: 13.5px; }
 .about-v2-notices li + li { margin-top: 6px; }
-.about-v2-support-codes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; max-width: 690px; margin-top: 6px; }
-.about-v2-support-codes figure { margin: 0; padding: 14px; border: 1px solid var(--border-default); border-radius: 10px; text-align: center; }
-.about-v2-support-codes figcaption { margin-bottom: 12px; font-weight: 650; }
-.about-v2-support-codes img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; margin: auto; border-radius: 6px; background: #fff; }
+.about-v2-support-codes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; max-width: 690px; margin-top: 6px; }
+.about-v2-support-codes figure {
+  margin: 0; padding: 14px; background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); text-align: center;
+}
+.about-v2-support-codes figcaption { margin-bottom: 10px; font-weight: 600; font-size: 13.5px; }
+.about-v2-support-codes img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; margin: auto; border-radius: var(--radius-sm); background: #fff; }
+@media (max-width: 960px) { .about-v2 { padding-inline: 8px; } }
 @media (max-width: 800px) { .about-v2-support-codes { grid-template-columns: minmax(0, 1fr); max-width: 390px; } }
+@media (max-width: 760px) { .about-v2 { padding-inline: 12px; } }

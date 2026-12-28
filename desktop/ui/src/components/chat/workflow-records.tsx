@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import stripAnsi from 'strip-ansi'
 import { actionError, desk, type Chat, type Message, type Role } from '@/api/desk'
 import type { WorkflowRun, WorkflowTimeline } from '@/api/workflow'
@@ -93,9 +94,12 @@ export function RunConversation({ chat, run, roles, onTaskOutput, close }: {
     </section>}
     {detail && <dialog className="workspace-dialog" aria-label="步骤详情"
       ref={node => { if (node && !node.open) node.showModal() }} onClose={() => { setDetail(undefined); setSessionReset(false); setDetailNotice(''); setDetailError('') }}>
+      <div className="workspace-dialog-controls">
+        <Button type="button" size="icon-sm" variant="ghost" className="workspace-dialog-close"
+          aria-label="关闭弹窗" title="关闭" onClick={() => setDetail(undefined)}><X aria-hidden="true" /></Button>
+      </div>
       <section className="run-step-detail">
         <h2>步骤详情</h2>
-        <Button size="sm" variant="ghost" onClick={() => setDetail(undefined)}>关闭</Button>
         {detail.message.nativeSession?.id && <p className="tool-empty">原生会话 · {detail.message.nativeSession.id}</p>}
         <pre>{detail.message.text}</pre>
         {detail.message.note && <p role="status">{localizeWorkflowReason(detail.message.note)}</p>}
