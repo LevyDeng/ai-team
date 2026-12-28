@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
-import { Activity, Check, CircleAlert, Copy, Image, LoaderCircle } from 'lucide-react'
+import { Activity, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2 } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
@@ -223,6 +223,21 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 
 const markdownPlugins = [remarkGfm]
+function ToolCall({ title, status }: { title: string; status: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  return <div className="tool-call">
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <span data-status={status}>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[status] || '工具活动'}</span>
+      <code>{title}</code><ChevronDown size={13} />
+    </button>
+    {expanded && <Button size="xs" variant="ghost" onClick={async () => {
+      try { await desk!.copy(title); setFeedback('已复制') }
+      catch { setFeedback('复制失败') }
+    }}><Copy />{feedback || '复制命令'}</Button>}
+  </div>
+}
+
 function MessageDetails({ message, chatId }: { message: Message; chatId: string }) {
   const [open, setOpen] = useState(false)
   const [activity, setActivity] = useState<{ status: string; title: string }[]>()
@@ -244,7 +259,7 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
       {running ? '执行中' : failed ? '已结束' : '已完成'} · {count} 项工具调用</summary>
     {open && <div className="activity-content">
       {error && <p role="alert">{error}</p>}
-      <div className="activity-heading"><ul>{activity?.map((item, index) => <li key={index}><span>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[item.status] || '工具活动'}</span>{item.title}</li>)}</ul>
+      <div className="activity-heading">
       <Button variant="ghost" size="sm" onClick={async () => {
         if (terminal !== undefined) { setTerminal(undefined); return }
         try {
@@ -254,6 +269,7 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
         catch { setError('无法读取任务输出。') }
       }}>{terminal === undefined ? '查看任务输出' : '收起任务输出'}</Button></div>
       {terminal !== undefined && <pre>{terminal}</pre>}
+      {activity?.map((item, index) => <ToolCall key={index} {...item} />)}
     </div>}
   </details>
 }
@@ -699,8 +715,8 @@ export function MessageRow({
         <CacheUsageDetails usage={message} />
       </div> : null}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
-        {assistant && !branchContext && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}>任务输出</Button>}
-        {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}>恢复输入</Button>}
+        {assistant && !branchContext && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}><Terminal />任务输出</Button>}
+        {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}><Undo2 />恢复输入</Button>}
         {message.workflowResult && message.workflowRunId && onWorkflowRun && <Button variant="ghost" size="sm"
           onClick={() => onWorkflowRun(message.workflowRunId!)}>查看运行记录</Button>}
         {canCopyFull && <Button variant="ghost" size="sm" onClick={async () => {

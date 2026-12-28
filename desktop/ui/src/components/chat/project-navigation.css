@@ -3,21 +3,16 @@
 .project-order-controls select { flex: 1 1 auto; min-width: 0; }
 .project-order-controls [role=alert] { flex: 1 1 100%; color: var(--danger); }
 
-.workspace :is(.project-picker, .project-order-controls) select.project-ghost {
+.workspace .project-order-controls select.project-ghost {
   border: 0; background: transparent; color: var(--text-secondary); cursor: pointer;
-  padding-inline: 6px; height: 28px; gap: 6px; align-items: center;
+  padding-inline: 6px; height: 28px; gap: 6px; align-items: center; font-size: 12px;
 }
-.workspace .project-order-controls select.project-ghost { font-size: 12px; }
-.workspace :is(.project-picker, .project-order-controls) select.project-ghost:is(:hover, :open) {
+.workspace .project-order-controls select.project-ghost:is(:hover, :open) {
   color: var(--text-primary); background: var(--border-subtle);
 }
 @supports (appearance: base-select) {
   select.project-ghost,
   select.project-ghost::picker(select) { appearance: base-select; }
-  .project-picker select.project-ghost > button {
-    display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start;
-  }
-  .project-select-wrap[data-unread=true] select.project-ghost > button { margin-right: 16px; }
   select.project-ghost::picker-icon {
     content: ''; width: 7px; height: 7px; flex: none; margin: 0 3px 3px auto;
     border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
@@ -35,3 +30,48 @@
   select.project-ghost option:is(:hover, :focus-visible) { background: var(--accent-soft); }
   select.project-ghost option::checkmark { order: 1; margin-left: auto; color: var(--brand); }
 }
+
+.tree-header h2 { margin-right: auto; }
+.tree-header button, .project-tree button {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  height: 26px; min-width: 25px; border-radius: 6px; color: var(--text-secondary); cursor: pointer;
+}
+.tree-header button:hover, .tree-header button[data-active=true], .project-tree button:hover { background: var(--border-subtle); }
+.tree-header svg { width: 16px; height: 16px; }
+.project-tree { padding-right: 3px; overscroll-behavior: contain; }
+.project-tree section + section { margin-top: 5px; }
+.tree-project, .tree-chat { display: flex; align-items: center; border-radius: 8px; padding: 2px 3px; }
+.tree-project:hover, .tree-chat:hover { background: var(--border-subtle); }
+.tree-chat[data-selected=true] { background: var(--accent-soft); }
+.project-tree svg { width: 14px; height: 14px; flex: none; stroke-width: 1.75; }
+.project-tree :is(.tree-name, .tree-link) {
+  justify-content: flex-start; min-width: 0; flex: 1; gap: 6px; text-align: left; font-size: 13px;
+  color: var(--text-primary); height: 29px; background: transparent;
+}
+.tree-name { font-weight: 550; }
+.tree-name span, .tree-link strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-name small { color: var(--brand); }
+.tree-link strong { font-weight: 400; }
+.tree-chat[data-selected=true] strong { font-weight: 550; }
+.tree-name .tree-arrow { width: 12px; color: var(--text-muted); }
+.tree-name[aria-expanded=true] .tree-arrow { transform: rotate(90deg); }
+.tree-chat, .tree-empty { margin-left: 28px; }
+.tree-link { padding-left: 10px; }
+.tree-link i, .tree-name i { flex: none; margin: 0; }
+.tree-empty { padding-inline: 10px; font-size: 12px; }
+.tree-chat [aria-pressed=true] svg { fill: currentColor; }
+.tree-preview {
+  z-index: 10; width: min(290px, 85vw); padding: 13px; border-radius: 12px; background: var(--bg-elevated);
+  border: 1px solid var(--border-default); box-shadow: 0 8px 28px #0003; font-size: 13px; overflow-wrap: anywhere;
+}
+.tree-preview p { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-secondary); margin-block: 6px; }
+.tree-preview small { color: var(--text-muted); }
+@media (hover: hover) {
+  .project-tree :is(.tree-chat, .tree-project):not(:hover, :focus-within) > button:not(:first-child, [aria-pressed=true]) {
+    opacity: 0; width: 0; min-width: 0; overflow: hidden;
+  }
+}
+@media (pointer: coarse) {
+  .projects :is(.tree-header, .project-tree) button { min-height: 38px; min-width: 32px; }
+}
+.tree-link small { flex: none; color: var(--text-muted); font-size: 10px; }

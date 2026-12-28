@@ -232,7 +232,7 @@ class Store {
     if (!needle) return [];
     const {privateRuns,publicMessage}=require('./conversations.cjs');
     return this.state.chats.filter(chat => {
-      if (chat.projectId!==projectId) return false;
+      if (projectId !== null && chat.projectId !== projectId) return false;
       const hidden=privateRuns(chat);
       return chat.messages.some(message=>publicMessage(message,hidden)&&messageText(message).toLowerCase().includes(needle));
     }).map(chat => chat.id);

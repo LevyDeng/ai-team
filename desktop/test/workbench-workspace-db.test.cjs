@@ -111,6 +111,8 @@ test('project preferences survive reopening and search jumps across message page
   assert.equal(earlier.messages.at(-1).id, 'm64');
   assert.ok(earlier.newer);
   assert.deepEqual(loaded.searchProject(project.id, 'older'), [chat.id]);
+  assert.deepEqual(loaded.searchProject('unrelated', 'older'), []);
+  assert.deepEqual(loaded.searchProject(null, 'OLDER'), [chat.id]);
   const { matches } = loaded.searchMessages(chat.id, 'OLDER');
   assert.deepEqual(matches.map(match => match.id), ['m3']);
   const found = loaded.messagePage(chat.id, { around: matches[0].id });

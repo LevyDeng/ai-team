@@ -172,8 +172,18 @@ async function verifyWorkflowLifecycle(page, store, emit, agents, sourceChat) {
   }
 }
 
+async function chooseTreeChat(page, projectId, chatId) {
+  const group = 'document.querySelector(' + JSON.stringify('[data-project="' + projectId + '"]') + ')';
+  await untilPage(page, '!!' + group);
+  await page(group + '.querySelector(".tree-name[aria-expanded=false]")?.click()');
+  const selector = chatId ? '[data-chat="' + chatId + '"] .tree-link' : '.tree-link';
+  const link = group + '.querySelector(' + JSON.stringify(selector) + ')';
+  await untilPage(page, '!!' + link);
+  await page(link + '.click()');
+}
+
 async function verifyProjectSettings(page, mobile) {
-  const picker = mobile ? '.drawer-project-picker' : '.title-project-picker';
+  const picker = '.project-tree [data-current=true]';
   const entry = 'document.querySelector(' + JSON.stringify(picker + ' button[aria-label=项目设置]') + ')';
   const dialog = 'document.querySelector("dialog[aria-label=项目设置]")';
   const modal = 'document.querySelector("dialog[aria-label=项目设置][open]")';
@@ -183,7 +193,7 @@ async function verifyProjectSettings(page, mobile) {
     await page('document.querySelector(".mobile-sidebar-toggle").click()');
     await untilPage(page, 'document.querySelector(".projects[data-mobile-open=true]") !== null');
   }
-  await untilPage(page, entry + '?.getBoundingClientRect().width > 0');
+  await untilPage(page, entry + '?.isConnected');
   await page(entry + '.click()');
   await untilPage(page, modal + '?.querySelector("h2")?.textContent === "项目设置"');
   assert.equal(await page('Boolean(' + modalButton('浏览…') + ')'), !mobile);
@@ -199,7 +209,7 @@ async function verifyProjectSettings(page, mobile) {
       JSON.stringify(next) + '); input.dispatchEvent(new Event("input", { bubbles: true })); })()');
     await page(modalButton('保存项目设置') + '.click()');
     await untilPage(page, '!' + dialog);
-    await untilPage(page, entry + '?.closest(".project-picker")?.querySelector("select")?.selectedOptions[0]?.textContent === ' + JSON.stringify(next));
+    await untilPage(page, entry + '?.closest(".tree-project")?.querySelector(".tree-name span")?.textContent === ' + JSON.stringify(next));
   }
   if (!mobile) {
     await saveName(revised);
@@ -239,6 +249,10 @@ async function verifyRolePersona(page, save) {
   const picker = 'document.querySelector(".rail button[title=角色]")';
   const section = 'document.querySelector("#role-form .role-persona")';
   await page(picker + '.click()');
+  if (await page('window.desk.isMobileWeb')) {
+    await untilPage(page, 'document.querySelector(".management-list")?.offsetWidth === innerWidth');
+    await page('document.querySelector(".management-list li button").click()');
+  }
   await untilPage(page, section + '?.open === false');
   assert(await page('(document.querySelector(".management-list").offsetWidth > 0) === !window.desk.isMobileWeb'));
   assert(await page('Boolean(' + section + '.previousElementSibling?.textContent.includes("连接与权限"))'));
@@ -290,22 +304,24 @@ async function fieldValue(page, selector, value) {
 }
 
 async function verifyProjectParity(page, appRoot) {
-  const picker = '.title-project-picker .project-picker select'
-  const original = await page('document.querySelector(' + JSON.stringify(picker) + ').value')
-  await page('document.querySelector(".title-project-picker button[aria-label=新建项目]").click()')
+  const original = await page('document.querySelector(".project-tree [data-current=true]").dataset.project')
+  await page('document.querySelector(".tree-header button[aria-label=新建项目]").click()')
   await untilPage(page, '!!document.querySelector("dialog[aria-label=新建项目][open]")')
   await fieldValue(page, 'dialog[open] .project-settings-pane label input', '手动新建项目 · 验证')
   await fieldValue(page, 'dialog[open] input[aria-label=项目目录路径]', appRoot)
   await page('document.querySelector("dialog[open] .project-settings footer button[type=submit]").click()')
   await untilPage(page, '!document.querySelector("dialog[aria-label=新建项目]")')
-  await untilPage(page, 'document.querySelector(".title-project-picker select")?.selectedOptions[0]?.textContent === "手动新建项目 · 验证"')
+  await untilPage(page, 'document.querySelector(".project-tree [data-current=true] .tree-name span")?.textContent === "手动新建项目 · 验证"')
   await fieldValue(page, '.project-order-controls select', 'name')
   await untilPage(page, 'window.desk.snapshot().then(state => state.settings.projectOrder === "name")')
   await page('document.querySelector(".project-order-controls button").click()')
   await untilPage(page, 'window.desk.snapshot().then(state => state.settings.projectOrderDirections?.name === "desc")')
-  await fieldValue(page, picker, original)
+  await chooseTreeChat(page, original)
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"')
 
+  await fieldValue(page, '.chat-filter input', 'Cross-project archived result')
+  await untilPage(page, 'document.querySelector(".chat-list")?.textContent.includes("跨项目检索对话")')
+  assert.equal(await page('document.querySelector(".title-chat h1").textContent'), '项目讨论组')
   await fieldValue(page, '.chat-filter input', '一起讨论这个项目的下一步')
   await untilPage(page, 'document.querySelector(".chat-list")?.textContent.includes("项目讨论组")')
   await fieldValue(page, '.chat-filter input', '')
@@ -401,8 +417,8 @@ async function verifyChatActions(page, store, original, target) {
   await untilPage(page, 'document.querySelector(".composer textarea")?.value.includes("Handoff stays a draft")')
   assert.equal(target.messages.length, messageCount)
   assert.match(target.draft, /Handoff stays a draft/)
-  await fieldValue(page, '.title-project-picker select', original.projectId)
-  await untilPage(page, 'document.querySelector(".title-project-picker select")?.value === ' + JSON.stringify(original.projectId))
+  await chooseTreeChat(page, original.projectId, original.id)
+  await untilPage(page, 'document.querySelector(".project-tree [data-current=true]")?.dataset.project === ' + JSON.stringify(original.projectId))
   await page('[...document.querySelectorAll(".chat-list button")].find(button => button.querySelector("strong")?.textContent === "项目讨论组").click()')
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"')
 }
@@ -807,7 +823,6 @@ async function verifyPhonePresentation(phone, page) {
 }
 
 async function verifyProjectSwitchReturnsToChat(page, sourceChat, otherChat) {
-  const project = '.title-project-picker select';
   const drawer = 'document.querySelector(".tools-drawer")';
   const action = '[...document.querySelectorAll(".reading-column .message-assistant footer button")].find(button => button.textContent === "任务输出")';
   await untilPage(page, 'Boolean(' + action + ')');
@@ -816,7 +831,7 @@ async function verifyProjectSwitchReturnsToChat(page, sourceChat, otherChat) {
   await page(drawer + '.querySelector(".tools-wide-toggle").click()');
   await untilPage(page, 'Boolean(document.querySelector(".tools-wrapper[data-wide=true]"))');
   for (const chat of [otherChat, sourceChat]) {
-    await fieldValue(page, project, chat.projectId);
+    await chooseTreeChat(page, chat.projectId, chat.id);
     await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === ' + JSON.stringify(chat.name));
     assert(await page('!' + drawer));
     assert.equal(await page('getComputedStyle(document.querySelector(".chat-main")).visibility'), 'visible');
@@ -829,11 +844,9 @@ async function verifyProjectSwitchReturnsToChat(page, sourceChat, otherChat) {
 }
 
 async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mobile = false) {
-  const scope = mobile ? '.drawer-project-picker' : '.title-project-picker';
-  const select = scope + ' select';
-  const badge = 'document.querySelector("' + scope + ' .project-unread-dot")';
+  const group = id => 'document.querySelector(' + JSON.stringify('[data-project="' + id + '"] .tree-name') + ')';
+  const badge = group(unreadChat.projectId) + '.querySelector(".unread-dot")';
   const label = '跨项目检索验证';
-  const option = id => 'Array.from(document.querySelector("' + select + '").options).find(o => o.value === ' + JSON.stringify(id) + ')';
   if (mobile) await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
   assert.equal(await page('Boolean(' + badge + ')'), false);
   unreadChat.unread = true;
@@ -841,9 +854,9 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
   emit();
   await untilPage(page, badge + '?.getBoundingClientRect().width > 0');
   assert.equal(await page(badge + '.getAttribute("aria-label")'), '新回复：' + label);
-  assert.equal(await page(option(unreadChat.projectId) + '.textContent'), '● ' + label);
-  assert(!((await page(option(sourceChat.projectId) + '.textContent')).startsWith('● ')));
-  await fieldValue(page, select, unreadChat.projectId);
+  assert.equal(await page(group(unreadChat.projectId) + '.querySelector("span").textContent'), label);
+  assert.equal(await page(group(sourceChat.projectId) + '.querySelector(".unread-dot")'), null);
+  await chooseTreeChat(page, unreadChat.projectId, unreadChat.id);
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "跨项目检索对话"');
   // The desktop test previously jumped to a historical search result; return to the latest messages before checking read state.
   const latest = 'Array.from(document.querySelectorAll(".reading-column .history-more")).find(b => b.textContent === "回到最新")';
@@ -856,9 +869,9 @@ async function verifyProjectUnread(page, store, emit, sourceChat, unreadChat, mo
     assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
     await page('document.querySelector(".mobile-sidebar-toggle[aria-expanded=false]").click()');
   }
-  await fieldValue(page, select, sourceChat.projectId);
+  await chooseTreeChat(page, sourceChat.projectId, sourceChat.id);
   await untilPage(page, 'document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
-  await untilPage(page, '!' + badge + ' && ' + option(unreadChat.projectId) + '?.textContent === ' + JSON.stringify(label));
+  await untilPage(page, '!' + badge + ' && ' + group(unreadChat.projectId) + '?.querySelector("span").textContent === ' + JSON.stringify(label));
   if (mobile) assert.equal(await page('document.querySelector(".projects").offsetWidth'), 0);
 }
 
@@ -902,15 +915,17 @@ async function verifyPhoneSidebars(phone, page) {
   for (const title of ['角色', '技能', '位置', '设置']) {
     await rail(title);
     await untilPage(page, 'document.querySelector(".management-list")?.ariaLabel === ' + JSON.stringify(title));
-    await checkClosed();
-    assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
-    await click(toggle);
-    await checkOpen();
-    assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
-    if (title === '角色') {
+    if (title !== '角色') {
+      await checkClosed();
+      assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
+      await click(toggle);
+      await checkOpen();
+      assert(await page('document.querySelector(".management-main").offsetWidth === innerWidth'));
+    } else {
+      assert(await page('document.querySelector(".management-list").offsetWidth === innerWidth'));
       await fieldValue(page, '.management-list-search input', 'missing-role-fixture');
       assert.equal(await page('document.querySelectorAll(".management-list li").length'), 0);
-      await checkOpen();
+      assert(await page('document.querySelector(".management-list").offsetWidth === innerWidth'));
       await fieldValue(page, '.management-list-search input', '');
       await click('.management-list header button');
       await checkClosed();
@@ -947,7 +962,7 @@ async function verifyPhoneSidebars(phone, page) {
   await checkClosed();
   await click(toggle);
   await checkOpen();
-  const lastChat = 'document.querySelector(".chat-list li:last-child button")';
+  const lastChat = 'Array.from(document.querySelectorAll(".chat-list .tree-link")).at(-1)';
   await page(lastChat + '.scrollIntoView({block:"center"})');
   assert(await page(lastChat + '.getBoundingClientRect().bottom <= document.querySelector(".rail").getBoundingClientRect().top'));
   await click(toggle);
@@ -1097,7 +1112,7 @@ async function verifyPhoneSend(page, bridge, store, emit, chat, legacy = false) 
     const selectChat = async index => {
       if (legacy) return page('document.querySelectorAll("[data-chat]")[' + index + '].click()');
       await page('document.querySelector(".mobile-sidebar-toggle").click()');
-      await page('document.querySelectorAll(".chat-list button")[' + index + '].click()');
+      await page('document.querySelectorAll(".chat-list [data-current=true] .tree-link")[' + index + '].click()');
     };
     await selectChat(1);
     await untilPage(page, '!' + field + '.readOnly');
@@ -1622,7 +1637,7 @@ async function run(window, { mode, store, emit, phoneBridge, agents, accountUsag
     const projectId = await verifyProjectParity(evaluate, path.resolve(__dirname, '../..'));
     const crossChat = store.state.chats.find(item => item.name === '跨项目检索对话');
     await verifySendParity(evaluate, store, crossChat.id);
-    await fieldValue(evaluate, '.title-project-picker select', projectId);
+    await chooseTreeChat(evaluate, projectId, chat.id);
     await until('document.querySelector(".title-chat h1")?.textContent === "项目讨论组"');
     await verifyConversationRole(evaluate, store, chat.id, chat.roleIds[0]);
     await verifyChatSettingsParity(evaluate, store, chat.id);

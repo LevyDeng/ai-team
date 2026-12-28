@@ -1,6 +1,7 @@
 import { ImageViewer } from './image-viewer'
 import { flushSync } from 'react-dom'
-import { formats, markdownEdit, wrapMarkdown } from './markdown-edit'
+import { SelectionTools } from './selection-tools'
+import { markdownEdit, wrapMarkdown } from './markdown-edit'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, FileCode2, Pause, Play, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
@@ -1198,12 +1199,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       </div>
     </div>}
     <form className={'composer-card' + (dragging ? ' file-drag-over' : '')} onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
-      {markdown && expanded && <div className="format-actions" role="group" aria-label="Markdown 格式">
-        {formats.map(([key, label]) => <Button key={key} type="button" size="sm" variant="ghost" disabled={busy}
-          onMouseDown={event => event.preventDefault()} onClick={() => input.current && applyMarkdown(wrapMarkdown(input.current, key))}>
-          {label}
-        </Button>)}
-      </div>}
+      <SelectionTools input={input} value={text} enabled={markdown && !busy}
+        format={key => input.current && applyMarkdown(wrapMarkdown(input.current, key))} />
       <div className="input-area">
         {matchingSkills.length > 0 && <div id="v2-slash-skills" className="mention-menu slash-skill-menu" aria-label="斜杠技能" role="listbox">
           {matchingSkills.map((skill, index) => <Button type="button" key={skill.id} size="sm"
@@ -1224,7 +1221,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => insertMention(label)}>@{label}</Button>)}
         </div>}
-        <textarea ref={input} aria-label="消息输入框" rows={expanded ? 7 : 3} maxLength={150000}
+        <textarea ref={input} aria-label="消息输入框" rows={3} data-expanded={expanded} maxLength={150000}
           placeholder={sending ? '正在发送…' : '发送消息，输入 @ 点名角色'} value={sending ? '' : text} readOnly={busy}
           aria-autocomplete="list"
           aria-controls={matchingSkills.length ? 'v2-slash-skills' : matchingMentions.length ? 'v2-mentions' : undefined}
