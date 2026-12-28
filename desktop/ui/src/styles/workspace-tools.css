@@ -50,3 +50,37 @@
     width: auto;
   }
 }
+
+.workspace-dialog:has(> .chat-role-settings) {
+  width: min(580px, 94vw); max-height: 90dvh; overflow: hidden; padding: 0;
+}
+.workspace-dialog:has(> .chat-role-settings) .workspace-dialog-controls { right: 16px; margin-right: 16px; top: 14px; }
+.chat-role-settings { display: flex; flex-direction: column; max-height: calc(90dvh - 2px); }
+.workspace-dialog .chat-role-settings > h2 {
+  margin: 0; padding: 17px 56px 17px 22px; border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none;
+}
+.chat-role-settings .role-settings-scroll {
+  min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--border-default) transparent; margin-right: 4px;
+}
+.chat-role-settings .management-section {
+  padding: 18px 18px 18px 22px; border: none; background: transparent;
+  grid-template-columns: minmax(0, 1fr); gap: 10px;
+}
+.chat-role-settings h3 { font-size: 14px; font-weight: 650; }
+.chat-role-settings section { display: grid; gap: 8px; padding-top: 14px; margin-top: 4px; border-top: 1px solid var(--border-subtle); }
+.chat-role-settings section:first-child { border: none; padding-top: 0; }
+.role-settings-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); align-items: start; gap: 12px; }
+.role-settings-options:empty { display: none; }
+.role-settings-options label, .chat-role-settings select { min-width: 0; }
+.role-settings-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.duty-switch { display: flex; background: var(--bg-canvas); padding: 3px; border-radius: 9px; }
+.duty-switch button { padding: 5px 10px; font-size: 12px; color: var(--text-muted); border-radius: 7px; cursor: pointer; }
+.duty-switch [aria-pressed=true] { background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 1px 4px #0002; }
+.chat-role-settings .session-reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: transparent; }
+.chat-role-settings > :is(.management-error, [role=status]) { padding: 8px 22px; overflow-wrap: anywhere; }
+.workspace-dialog .chat-role-settings footer { flex: none; padding: 13px 22px; margin: 0; border-top: 1px solid var(--border-subtle); }
+.workspace .composer-toolbar :is(.composer-model input:not([type=checkbox]), select.quick-effort) {
+  border-radius: 999px; background: var(--bg-elevated); border-color: transparent; padding-inline: 11px;
+}

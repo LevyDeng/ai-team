@@ -52,7 +52,7 @@ export interface PhoneState {
 }
 
 export interface ModelOffering {
-  id: string; label?: string; efforts?: string[]; defaultEffort?: string; isDefault?: boolean; resolvedModel?: string
+  id: string; label?: string; description?: string; efforts?: string[]; defaultEffort?: string; isDefault?: boolean; resolvedModel?: string
   parameters?: { id: string; category?: string; values: string[]; defaultValue?: string }[]
 }
 export interface RoleCatalogDraft {

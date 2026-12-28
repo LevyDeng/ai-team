@@ -108,94 +108,104 @@ export function ChatRoleEditor({ chat, project, role, close, openOutput }: {
   return <form className="chat-role-settings" onSubmit={submit}>
     <h2>{role.name} · 本对话设置</h2>
     <Feedback {...action} />
-    <fieldset className="management-section" disabled={action.busy}>
-      {gemini && <>
-        <label>私有对话链接<input type="url" value={link} onChange={event => setLink(event.target.value)} placeholder="https://gemini.google.com/app/…" /></label>
-        <p className="tool-empty">从地址栏复制链接。留空时打开 Gemini 首页。</p>
-        <Button type="button" variant="outline" onClick={() => void action.run(() => desk!['gemini-web-open'](chat.id, role.id), '无法打开 Gemini。')}>打开 Gemini</Button>
-      </>}
-      {modelAvailable && <>
-        <p className="tool-empty">对话模型与推理强度可留空跟随角色，保存后下次发言生效。</p>
-        <div>对话模型<div ref={modelHost} /></div>
-        {(cursor || roleRules.supportsEffort(role.engine || '')) && <label>推理强度
-          {cursor ? <select ref={effortSelect} /> :
-            <select value={effort} onChange={event => setEffort(event.target.value)}>
-              <option value="">跟随角色</option>{options.map(value => {
-                const unsupported = Boolean(offering?.efforts && value !== 'model-default' && !offering.efforts.includes(value))
-                const text = labels[value] || value
-                return <option key={value} value={value}>{unsupported ? text + '（此模型不支持）' : text}</option>
-              })}
-            </select>}
+    <div className="role-settings-scroll">
+      <fieldset className="management-section" disabled={action.busy}>
+        {gemini && <>
+          <label>私有对话链接<input type="url" value={link} onChange={event => setLink(event.target.value)} placeholder="https://gemini.google.com/app/…" /></label>
+          <p className="tool-empty">从地址栏复制链接。留空时打开 Gemini 首页。</p>
+          <Button type="button" variant="outline" onClick={() => void action.run(() => desk!['gemini-web-open'](chat.id, role.id), '无法打开 Gemini。')}>打开 Gemini</Button>
+        </>}
+        {modelAvailable && <>
+          <h3>模型设置</h3>
+          <div>对话模型<div ref={modelHost} /></div>
+        </>}
+        <div className="role-settings-options">
+          {modelAvailable && (cursor || roleRules.supportsEffort(role.engine || '')) && <label>推理强度
+            {cursor ? <select ref={effortSelect} /> :
+              <select value={effort} onChange={event => setEffort(event.target.value)}>
+                <option value="">跟随角色</option>{options.map(value => {
+                  const unsupported = Boolean(offering?.efforts && value !== 'model-default' && !offering.efforts.includes(value))
+                  const text = labels[value] || value
+                  return <option key={value} value={value}>{unsupported ? text + '（此模型不支持）' : text}</option>
+                })}
+              </select>}
+          </label>}
+          {speed && <label>Codex 快速模式<select name="codexSpeed" defaultValue={selected.codexSpeed || ''}>
+            <option value="">跟随角色（{role.codexSpeed === 'fast' ? '快速模式' : role.codexSpeed === 'default' ? '标准速度' : 'Codex 配置'}）</option>
+            <option value="default">标准速度</option><option value="fast">快速模式</option>
+          </select><small className="tool-empty">需当前模型和账号支持，快速模式可能消耗更多额度。</small></label>}
+        </div>
+        {modelAvailable && <p className="tool-empty">角色默认：{defaultModel || '未设置模型'}{!cursor && ' · ' + (labels[role.effort || ''] || role.effort || '未指定强度')}。保存后下次发言生效。</p>}
+        {zcode && <p className="tool-empty">使用 ZCode 中选定的模型和推理设置。</p>}
+        {cacheValues.length > 0 && <label>缓存保鲜时长<select name="promptCacheTtl" defaultValue={selected.promptCacheTtl || ''}>
+          <option value="">跟随角色（{labels[role.promptCacheTtl || ''] || '平台默认'}）</option>
+          {cacheValues.map(value => <option key={value} disabled={value === 'extended' && !cacheFamily} value={value}>{labels[value]}</option>)}
+        </select></label>}
+        {range && <label>{role.engine === 'opencode' ? 'CLI 原生压缩预留（k）' : role.engine === 'claude' ? 'CLI 原生压缩窗口（k）' : 'CLI 原生压缩阈值（k）'}
+          <div className="role-executable">
+            <input type="number" inputMode="decimal" min={0} max={range[1] / 1000} step={0.001} placeholder="例如 150"
+              value={compact} onChange={event => setCompact(event.target.value)} />
+            <select aria-label="压缩设置快捷值" value="" onChange={event => { if (event.target.value) setCompact(event.target.value) }}>
+              <option value="">快捷选值</option>{Array.from({ length: 9 }, (_, index) => 100 + index * 50).map(value => <option key={value} value={value}>{value}k</option>)}
+            </select>
+          </div><small className="tool-empty">留空或填 0 跟随角色（{role.nativeCompactTokens ? role.nativeCompactTokens / 1000 + 'k' : 'CLI 默认'}）。范围 {range[0] / 1000}k 至 {range[1] / 1000}k，在原会话压缩。</small>
         </label>}
-        <p className="tool-empty">角色默认：{defaultModel || '未设置模型'}{!cursor && ' · ' + (labels[role.effort || ''] || role.effort || '未指定强度')}。</p>
-      </>}
-      {zcode && <p className="tool-empty">使用 ZCode 中选定的模型和推理设置。</p>}
-      {speed && <label>Codex 快速模式<select name="codexSpeed" defaultValue={selected.codexSpeed || ''}>
-        <option value="">跟随角色（{role.codexSpeed === 'fast' ? '快速模式' : role.codexSpeed === 'default' ? '标准速度' : 'Codex 配置'}）</option>
-        <option value="default">标准速度</option><option value="fast">快速模式</option>
-      </select><small className="tool-empty">需当前模型和账号支持，快速模式可能消耗更多额度。</small></label>}
-      {cacheValues.length > 0 && <label>缓存保鲜时长<select name="promptCacheTtl" defaultValue={selected.promptCacheTtl || ''}>
-        <option value="">跟随角色（{labels[role.promptCacheTtl || ''] || '平台默认'}）</option>
-        {cacheValues.map(value => <option key={value} disabled={value === 'extended' && !cacheFamily} value={value}>{labels[value]}</option>)}
-      </select></label>}
-      {range && <label>{role.engine === 'opencode' ? 'CLI 原生压缩预留（k）' : role.engine === 'claude' ? 'CLI 原生压缩窗口（k）' : 'CLI 原生压缩阈值（k）'}
-        <div className="role-executable">
-          <input type="number" inputMode="decimal" min={0} max={range[1] / 1000} step={0.001} placeholder="例如 150"
-            value={compact} onChange={event => setCompact(event.target.value)} />
-          <select aria-label="压缩设置快捷值" value="" onChange={event => { if (event.target.value) setCompact(event.target.value) }}>
-            <option value="">快捷选值</option>{Array.from({ length: 9 }, (_, index) => 100 + index * 50).map(value => <option key={value} value={value}>{value}k</option>)}
-          </select>
-        </div><small className="tool-empty">留空或填 0 跟随角色（{role.nativeCompactTokens ? role.nativeCompactTokens / 1000 + 'k' : 'CLI 默认'}）。范围 {range[0] / 1000}k 至 {range[1] / 1000}k，在原会话压缩。</small>
-      </label>}
-      <section>
-        <h3>本会话分工</h3>
-        <div className="management-actions">
-          <span className="tool-empty">{customDuty ? '本会话已覆盖' : '继承自' + (parentDuty.source === 'project' ? '项目' : '全局')}</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => {
-            setDuty(parentDuty.value); setCustomDuty(!customDuty)
-            if (!customDuty) requestAnimationFrame(() => dutyInput.current?.focus())
-          }}>{customDuty ? '恢复继承' : '为本会话自定义'}</Button>
-        </div>
-        {customDuty ? <>
-          <label>分工<textarea ref={dutyInput} rows={3} maxLength={collaboration.dutyLimit} value={duty}
-            placeholder="例如，负责网页操作，复现问题并截图。" onChange={event => setDuty(event.target.value)} /></label>
-          <div className="role-duty-footer">
-            {!duty.trim() && <div className="management-actions">{dutyExamples.map(([label, sample]) =>
-              <Button key={label} type="button" size="sm" variant="ghost" onClick={() => { setDuty(sample); dutyInput.current?.focus() }}>{label}</Button>)}</div>}
-            <small className="tool-empty">{duty.length} / {collaboration.dutyLimit}</small>
-          </div>
-        </> : <p className="tool-empty">{parentDuty.value || '尚未设置分工'}</p>}
-        {slack && <p className="tool-empty">Slack 私信角色只接收用户输入的正文。</p>}
-      </section>
-      {!slack && <details className="role-persona">
-        <summary>本对话人设与发言风格</summary>
-        <div className="role-persona-content">
-          <p className="tool-empty">这是角色加入时复制的设定，保存后仅对此对话生效。</p>
-          <label>角色设定<textarea rows={4} maxLength={30000} value={persona} onChange={event => setPersona(event.target.value)} /></label>
-          <label>发言风格示例<textarea rows={4} maxLength={30000} value={examples} onChange={event => setExamples(event.target.value)} /></label>
-          <Button type="button" size="sm" variant="ghost" onClick={() => { setPersona(role.persona || ''); setExamples(role.examples || '') }}>从系统设定重新复制</Button>
-        </div>
-      </details>}
-      {generic && <>
-        <Button type="button" size="sm" variant="outline" onClick={openOutput}>查看任务输出</Button>
         <section>
-          <h3>原生会话</h3>
-          <p className="tool-empty">{!binding?.id || binding.id === clearedId ? '尚未建立原生会话' :
-            '会话 ID：' + binding.id + (binding.status === 'uncertain' ? ' · 上一轮状态未确认' : '') +
-              (binding.disableRequestCompression ? ' · 已为此会话关闭请求压缩（兼容恢复）' : '')}</p>
-          {meter && binding?.id && binding.id !== clearedId && <p className="tool-empty">
-            {[tokenText ? '当前上下文：约 ' + tokenText : '当前上下文',
-              `${contextBasisLabels[meter.basis] || '上下文基准'}：${meter.percent}%（基准 ${meter.limit.toLocaleString('zh-CN')} tokens）`].join(' · ')}
-          </p>}
-          <p className="tool-empty">重建不是原生压缩。聊天记录保留，旧会话里的工具输出不会自动带入。</p>
-          <Button type="button" size="sm" variant="outline" disabled={!binding?.id || binding.id === clearedId}
-            onClick={() => void action.run(async () => {
-              await desk!['chat-session-reset'](chat.id, role.id, binding?.id)
-              setClearedId(binding?.id); action.setNotice('下次发送将建立新的原生会话，聊天记录已保留。')
-            }, '无法重建原生会话，请先暂停讨论并结束交互终端。')}>重新建立原生会话</Button>
+          <div className="role-settings-heading">
+            <h3>本会话分工</h3>
+            <div className="duty-switch" role="group" aria-label="分工来源">
+              <button type="button" aria-pressed={!customDuty} onClick={() => setCustomDuty(false)}>
+                继承自{parentDuty.source === 'project' ? '项目' : '全局'}
+              </button>
+              <button type="button" aria-pressed={customDuty} onClick={() => {
+                setCustomDuty(true)
+                requestAnimationFrame(() => dutyInput.current?.focus())
+              }}>本会话自定义</button>
+            </div>
+          </div>
+          {customDuty ? <>
+            <label>分工<textarea ref={dutyInput} rows={3} maxLength={collaboration.dutyLimit} value={duty}
+              placeholder="例如，负责网页操作，复现问题并截图。" onChange={event => setDuty(event.target.value)} /></label>
+            <div className="role-duty-footer">
+              {!duty.trim() && <div className="management-actions">{dutyExamples.map(([label, sample]) =>
+                <Button key={label} type="button" size="sm" variant="ghost" onClick={() => { setDuty(sample); dutyInput.current?.focus() }}>{label}</Button>)}</div>}
+              <small className="tool-empty">{duty.length} / {collaboration.dutyLimit}</small>
+            </div>
+          </> : <p className="tool-empty">{parentDuty.value || '尚未设置分工'}</p>}
+          {slack && <p className="tool-empty">Slack 私信角色只接收用户输入的正文。</p>}
         </section>
-      </>}
-    </fieldset>
+        {!slack && <details className="role-persona">
+          <summary>本对话人设与发言风格</summary>
+          <div className="role-persona-content">
+            <p className="tool-empty">这是角色加入时复制的设定，保存后仅对此对话生效。</p>
+            <label>角色设定<textarea rows={4} maxLength={30000} value={persona} onChange={event => setPersona(event.target.value)} /></label>
+            <label>发言风格示例<textarea rows={4} maxLength={30000} value={examples} onChange={event => setExamples(event.target.value)} /></label>
+            <Button type="button" size="sm" variant="ghost" onClick={() => { setPersona(role.persona || ''); setExamples(role.examples || '') }}>从系统设定重新复制</Button>
+          </div>
+        </details>}
+        {generic && <>
+          <section>
+            <div className="role-settings-heading">
+              <h3>原生会话</h3>
+              <Button type="button" size="sm" variant="ghost" onClick={openOutput}>查看任务输出</Button>
+            </div>
+            <p className="tool-empty">{!binding?.id || binding.id === clearedId ? '尚未建立原生会话' :
+              '会话 ID：' + binding.id + (binding.status === 'uncertain' ? ' · 上一轮状态未确认' : '') +
+                (binding.disableRequestCompression ? ' · 已为此会话关闭请求压缩（兼容恢复）' : '')}</p>
+            {meter && binding?.id && binding.id !== clearedId && <p className="tool-empty">
+              {[tokenText ? '当前上下文：约 ' + tokenText : '当前上下文',
+                `${contextBasisLabels[meter.basis] || '上下文基准'}：${meter.percent}%（基准 ${meter.limit.toLocaleString('zh-CN')} tokens）`].join(' · ')}
+            </p>}
+            <p className="tool-empty">重建不是原生压缩。聊天记录保留，旧会话里的工具输出不会自动带入。</p>
+            <Button type="button" size="sm" variant="outline" className="session-reset" disabled={!binding?.id || binding.id === clearedId}
+              onClick={() => void action.run(async () => {
+                await desk!['chat-session-reset'](chat.id, role.id, binding?.id)
+                setClearedId(binding?.id); action.setNotice('下次发送将建立新的原生会话，聊天记录已保留。')
+              }, '无法重建原生会话，请先暂停讨论并结束交互终端。')}>重新建立原生会话</Button>
+          </section>
+        </>}
+      </fieldset>
+    </div>
     <footer><Button type="button" variant="ghost" onClick={close}>取消</Button><Button type="submit" disabled={action.busy}>保存本对话设置</Button></footer>
   </form>
 }

@@ -5,6 +5,7 @@ import type { ModelOffering, Skill } from '@/api/management'
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { attachModelMenu } from '@/components/manage/model-menu'
 import { roleRules } from '@/components/manage/role-controls'
 import type { SendShortcut } from '@/lib/send-shortcut'
 import { CacheExpiryRing } from './cache-usage'
@@ -74,6 +75,7 @@ const effortLabels: Record<string, string> = {
   xhigh: '很高',
   'extra-high': '很高',
   max: '最高',
+  ultra: '超高',
 }
 
 const discussionLabels: Record<string, string> = {
@@ -255,7 +257,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   textRef.current = text
 
   const strategyId = useId()
-  const modelListId = useId()
+  const modelInput = useRef<HTMLInputElement>(null)
+  const quickMenu = useRef<ReturnType<typeof attachModelMenu> | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const request = useRef(false)
@@ -317,6 +320,19 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     setModel(roleSettings?.model || '')
     setEffort(roleSettings?.effort || '')
   }, [single?.id, roleSettings?.model, roleSettings?.effort])
+
+  useEffect(() => {
+    const field = modelInput.current
+    if (!field) return
+    const menu = attachModelMenu(field, id => {
+      setModel(id)
+      field.value = id
+      field.blur()
+    })
+    quickMenu.current = menu
+    return () => { menu.destroy(); quickMenu.current = null }
+  }, [single?.id, showQuickModel])
+  useEffect(() => { quickMenu.current?.update(catalog) }, [catalog, single?.id, showQuickModel])
 
   // Load cached/catalog models for quick model & effort controls in single-role chat.
   useEffect(() => {
@@ -979,13 +995,13 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     ?? (single && roleRules.effortNeedsCatalog(single.engine || '', single.provider || 'native') ? [] : defaultEfforts)
   const effortOptions: Array<[string, string]> = [['', '跟随角色']]
   if (activeOffering?.efforts?.length || effort === 'model-default') {
-    effortOptions.push(['model-default', '模型默认' + (activeOffering?.defaultEffort ? '（' + activeOffering.defaultEffort + '）' : '')])
+    effortOptions.push(['model-default', '模型默认' + (activeOffering?.defaultEffort ? '（' + (effortLabels[activeOffering.defaultEffort] || activeOffering.defaultEffort) + '）' : '')])
   }
   for (const level of effortLevels) {
-    effortOptions.push([level, effortLabels[level] ? `${effortLabels[level]} (${level})` : level])
+    effortOptions.push([level, effortLabels[level] || level])
   }
   if (effort && !effortOptions.some(([key]) => key === effort)) {
-    effortOptions.push([effort, effort])
+    effortOptions.push([effort, effortLabels[effort] || effort])
   }
 
   const resolvedRecipients = mentions.resolve(text, mentionRoles, chat.defaultReplyRoleIds)
@@ -1293,11 +1309,11 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         {single && showQuickModel && <>
           <span className="composer-model">
             <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
-            <input aria-label="对话模型" list={modelListId} value={model} maxLength={200}
+            <input aria-label="对话模型" ref={modelInput} autoComplete="off" value={model} maxLength={200}
               title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
               onChange={(event) => setModel(event.target.value)}
-              onBlur={() => {
-                const nextModel = model.trim()
+              onBlur={event => {
+                const nextModel = event.currentTarget.value.trim()
                 if (roleRules.probesModelEffort(single.engine || '') && desk) {
                   void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
                     if (result.models) setCatalog(result.models)
@@ -1307,9 +1323,6 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               }}
               placeholder={single.model || '跟随角色模型'} />
           </span>
-          <datalist id={modelListId}>
-            {catalog.map((item) => <option key={item.id} value={item.id} label={item.label || undefined} />)}
-          </datalist>
           {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
             const nextEffort = event.target.value
             setEffort(nextEffort)

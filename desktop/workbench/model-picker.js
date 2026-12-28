@@ -1,5 +1,5 @@
 (() => {
-  window.createModelPicker = (container, { value, load, loadOnOpen = false, reloadOnModelChange = () => false, onCatalog = () => {}, errorHint = () => '', cursor }) => {
+  window.createModelPicker = (container, { value, load, menuFactory, loadOnOpen = false, reloadOnModelChange = () => false, onCatalog = () => {}, errorHint = () => '', cursor }) => {
     const abort = new AbortController(); let models = [], query = '', selected = 0, version = 0, busy = false;
     let attempted = false;
     container.className = 'model-picker';
@@ -73,8 +73,26 @@
       syncCursor();
       if (reloadOnModelChange()) update();
     });
+    let popup;
+    if (menuFactory) {
+      menu.remove();
+      popup = menuFactory(input, id => {
+        if (cursor?.active()) cursorModel = parseCursorModel(id);
+        input.value = id;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }, () => { if (loadOnOpen && !attempted) update(); });
+      const toggle = container.querySelector('.model-picker-toggle');
+      toggle.onpointerdown = event => event.preventDefault();
+      toggle.onclick = () => {
+        if (popup.opened()) popup.close();
+        else { input.focus(); popup.open(); }
+      };
+      refresh.onclick = () => { update(true); input.focus(); popup.open(); };
+      syncCursor();
+      return controls();
+    }
     let visible = [];
-    const close = () => { menu.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
+    function close() { if (popup) return popup.close(); menu.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
     function highlight() {
       const options = [...list.querySelectorAll('[role=option]')];
       for (const [index, button] of options.entries()) button.setAttribute('aria-selected', String(index === selected));
@@ -91,6 +109,7 @@
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }
     function render() {
+      if (popup) return popup.update(models, busy);
       visible = models.filter(model => [model.id, model.label, model.description].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()));
       selected = Math.min(selected, Math.max(0, visible.length - 1)); list.replaceChildren();
       for (const [index, model] of visible.entries()) {
@@ -136,10 +155,13 @@
     refresh.onclick = () => loadOnOpen ? open(true) : update(true);
     document.addEventListener('pointerdown', event => { if (!container.contains(event.target)) close(); }, { signal: abort.signal });
     close(); render(); syncCursor();
-    return { update, value: readValue, reset() {
-      ++version; models = []; attempted = false; onCatalog(models); syncCursor(); busy = false; refresh.removeAttribute('aria-busy');
-      status.textContent = loadOnOpen ? '连接配置已变化，打开选择或刷新列表' : '连接配置已变化，正在重新读取…';
-      status.removeAttribute('title'); close(); render();
-    }, destroy() { ++version; abort.abort(); close(); } };
+    return controls();
+    function controls() {
+      return { update, value: readValue, reset() {
+        ++version; models = []; attempted = false; onCatalog(models); syncCursor(); busy = false; refresh.removeAttribute('aria-busy');
+        status.textContent = loadOnOpen ? '连接配置已变化，打开选择或刷新列表' : '连接配置已变化，正在重新读取…';
+        status.removeAttribute('title'); close(); render();
+      }, destroy() { ++version; abort.abort(); if (popup) popup.destroy(); else close(); } };
+    }
   };
 })();

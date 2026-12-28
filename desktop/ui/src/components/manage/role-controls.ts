@@ -1,3 +1,4 @@
+import { attachModelMenu } from './model-menu'
 // @ts-expect-error The shared UMD module is untyped; RoleControls describes the consumed API.
 import chatSettings from '../../../../workbench/chat-settings.js'
 import '../../../../workbench/model-picker.js'
@@ -23,6 +24,8 @@ interface RoleControls {
     modelOffering(models: ModelOffering[], model: string): ModelOffering | undefined
   }
   createModelPicker(host: HTMLElement, options: {
+    menuFactory?: typeof attachModelMenu
+    scope?: 'chat' | 'role'
     value: string
     load: (force: boolean, model: string) => Promise<{ models: ModelOffering[]; cached?: boolean; updatedAt: number; warning?: string }>
     loadOnOpen?: boolean
@@ -35,4 +38,9 @@ interface RoleControls {
 const shared = window as Window & typeof globalThis & RoleControls
 export const roleRules: RoleControls['deskChatSettings'] = chatSettings
 shared.deskChatSettings = roleRules
-export const createModelPicker = shared.createModelPicker
+export function createModelPicker(host: HTMLElement, options: Parameters<RoleControls['createModelPicker']>[1]) {
+  const picker = shared.createModelPicker(host, { ...options, menuFactory: (input, choose, open) => attachModelMenu(input, choose, open, options.scope) })
+  const refresh = host.querySelector<HTMLButtonElement>('.model-picker-refresh')
+  if (refresh) refresh.title = '刷新模型列表'
+  return picker
+}

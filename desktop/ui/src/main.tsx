@@ -168,7 +168,7 @@ function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialog || document.querySelector('dialog[open]')) return
-      if (desk?.isMobileWeb && sidebarOpen && event.key === 'Escape' && !event.defaultPrevented) {
+      if ((desk?.isMobileWeb || page === 'roles') && sidebarOpen && event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault()
         setSidebarOpen(false)
         return
@@ -186,7 +186,7 @@ function App() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [showingChat, chat?.id, dialog, Boolean(currentRun), sidebarOpen])
+  }, [showingChat, chat?.id, dialog, Boolean(currentRun), sidebarOpen, page])
   // The portable updater accepts a new version only after its renderer has loaded the workspace.
   useEffect(() => {
     if (connection === 'ready' && !desk?.isMobileWeb) void desk?.['app-update-ready']?.().catch(() => {})
@@ -256,7 +256,7 @@ function App() {
     if (id === 'settings') setSettingsSection(section)
     setPage(id)
     setLogin(undefined)
-    setSidebarOpen(!desk?.isMobileWeb && id === 'projects')
+    setSidebarOpen(id === 'roles' ? window.matchMedia('(max-width: 960px)').matches : !desk?.isMobileWeb && id === 'projects')
   }
 
   function changeSendShortcut(value: SendShortcut) {
@@ -302,10 +302,10 @@ function App() {
 
   return <div className="workspace" data-platform={desk?.platform} data-full-screen={fullScreen} data-reading={mobileReading.reading || undefined}>
     <header className="titlebar">
-      {(showingChat || (desk?.isMobileWeb && snapshot)) && <Button ref={sidebarTrigger} className="mobile-sidebar-toggle"
+      {(showingChat || ((desk?.isMobileWeb || page === 'roles') && snapshot)) && <Button ref={sidebarTrigger} className="mobile-sidebar-toggle"
         variant="ghost" size="icon-sm" aria-label={sidebarLabel} aria-controls={sidebarId} aria-expanded={sidebarOpen}
         onClick={() => setSidebarOpen(open => !open)}>
-        {desk?.isMobileWeb ? (sidebarOpen ? <X /> : <Menu />) : <List />}
+        {desk?.isMobileWeb || page === 'roles' ? (sidebarOpen ? <X /> : <Menu />) : <List />}
       </Button>}
       <div className="title-brand"><img className="title-logo" src={brandIcon} alt="" /><span>AI 小队</span></div>
       {showingChat && <div className="title-project-picker">{projectPicker}</div>}
@@ -354,7 +354,7 @@ function App() {
     </nav>
     {sidebarOpen && <button type="button" className="mobile-sidebar-scrim" aria-label={'收起' + sidebarLabel}
       onClick={() => setSidebarOpen(false)} />}
-    {!showingChat && snapshot && <div className="management-workspace" data-mobile-open={sidebarOpen}
+    {!showingChat && snapshot && <div className="management-workspace" data-page={page} data-mobile-open={sidebarOpen}
       onClick={event => {
         if (sidebarOpen && (event.target as Element).closest('.management-list button')) setSidebarOpen(false)
       }}>

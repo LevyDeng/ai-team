@@ -138,7 +138,7 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
     const host = modelHost.current
     if (!host || !showModel) return
     const instance = createModelPicker(host, {
-      value: engine === role?.engine ? role.model || '' : '', loadOnOpen: true,
+      scope: 'role', value: engine === role?.engine ? role.model || '' : '', loadOnOpen: true,
       load: (force, current) => desk!.models(getConnection.current(formRef.current!), { force, model: current }),
       reloadOnModelChange: () => roleRules.probesModelEffort(engine),
       cursor: engine === 'cursor' && effortInput.current ? { active: () => true, effort: effortInput.current } : undefined,
@@ -268,7 +268,7 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
             </select></label>}
           </div>
           {!virtual && <div className="management-fields" key={engine}>
-            {showModel && <div><div>角色默认模型</div><div ref={modelHost} />
+            {showModel && <div className="role-model-field"><div>角色默认模型</div><div ref={modelHost} />
               {role ? <>
                 <small className="tool-empty">普通保存会保留各对话单独指定的模型。</small>
                 <div className="management-actions mt-2">
