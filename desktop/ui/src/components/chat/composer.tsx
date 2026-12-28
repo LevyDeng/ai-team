@@ -1,5 +1,8 @@
+import { ImageViewer } from './image-viewer'
+import { flushSync } from 'react-dom'
+import { formats, markdownEdit, wrapMarkdown } from './markdown-edit'
 import { useEffect, useId, useRef, useState } from 'react'
-import { AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, FileCode2, Pause, Play, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
 import type { ModelOffering, Skill } from '@/api/management'
 import { DropdownMenu } from 'radix-ui'
@@ -228,6 +231,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const [mentionIndex, setMentionIndex] = useState(0)
   const [slashRange, setSlashRange] = useState<{ start: number; end: number; query: string } | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
+  const [markdown, setMarkdown] = useState(() => localStorage.getItem('composer.markdown') !== 'off')
+  const [queueOpen, setQueueOpen] = useState(true)
   const [expanded, setExpanded] = useState(false)
   const [strategyExpanded, setStrategyExpanded] = useState(false)
   const [scheduledAt, setScheduledAt] = useState(() => draftSchedules.get(chat.id))
@@ -932,6 +937,14 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     }
   }
 
+  function applyMarkdown(change: ReturnType<typeof markdownEdit>) {
+    const node = input.current
+    if (!change || !node || change.value.length > node.maxLength) return
+    flushSync(() => updateText(change.value, change.start, change.end))
+    node.focus()
+    node.setSelectionRange(change.start, change.end)
+  }
+
   function updateText(value: string, caret: number, selectionEnd = caret) {
     edit(value)
     setMentionIndex(0)
@@ -1023,7 +1036,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   if (chat.disbandedAt) return <p className="read-only">此群聊已解散，聊天记录只读。</p>
   const pendingInputs = chat.inputQueue || []
   const queuePending = Boolean(inputBusy || running || pendingInputs.length)
-  const showForceStop = forceStop && <Button type="button" size="sm" variant="ghost" disabled={freeze || forceStop.stopping}
+  const showForceStop = forceStop && <Button type="button" size="xs" variant="ghost" disabled={freeze || forceStop.stopping}
     onClick={() => {
       const prompt = forceStop.terminal ? '强制结束当前交互终端？' : '强制结束当前任务？'
       if (confirm(prompt + '运行中的操作会立即中断，已收到的回复和待发消息会保留。')) {
@@ -1083,51 +1096,62 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
     </p>}
     {(running || inputBusy || forceStop) && <div className="run-status"><span className="run-dot" />
       <span role="status">{running ? `${roster.find((role) => role.id === running.roleId)?.name || '角色'} ${running.stopping ? '正在停止' : '正在发言'} · ${running.round}/${running.rounds} 轮` : forceStop?.unconfirmed ? '后台任务尚未确认结束，可重试强制结束。' : '任务处理中'}</span>
-      {(running || (inputBusy && !forceStop?.unconfirmed)) && <Button type="button" size="sm" variant="ghost" disabled={freeze || running?.stopping}
-        onClick={() => void act(() => desk!.pause(chat.id), '无法停止当前任务。')}><Square aria-hidden="true" />停止</Button>}
+      {(running || (inputBusy && !forceStop?.unconfirmed)) && <Button type="button" size="xs" variant="ghost" disabled={freeze || running?.stopping}
+        onClick={() => void act(() => desk!.pause(chat.id), '无法停止当前任务。')}><Square aria-hidden="true" fill="currentColor" strokeWidth={0} />停止</Button>}
       {showForceStop}
     </div>}
-    {!!pendingInputs.length && <details className="queue composer-queue">
-      <summary>待发送 {pendingInputs.length} 条{chat.queuePaused ? ' · 已暂停' : ''}</summary>
-      <div className="queue-items">
-        <p className="queue-status">{chat.queuePaused ? (queueReasons[chat.queueReason || ''] || '队列已暂停，请检查后继续。') :
-          '当前任务完整结束后，按顺序发送；失败或需要确认时自动暂停。'}{chat.queueError && /[㐀-鿿]/.test(chat.queueError) ? ' ' + chat.queueError : ''}</p>
-        <Button type="button" size="sm" variant="secondary" disabled={freeze} onClick={() => void act(async () => {
+    {!!pendingInputs.length && <section className="queue composer-queue">
+      <header>
+        <button type="button" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
+          <ChevronDown size={14} />待发送 <b>{pendingInputs.length}</b>{chat.queuePaused && ' · 已暂停'}
+        </button>
+        {!chat.queuePaused && <small>当前任务结束后依次发送</small>}
+        <Button type="button" className="queue-toggle" size="xs" variant="ghost" disabled={freeze} onClick={() => void act(async () => {
           const force = snapshot.forceStops[chat.id]
           if (chat.queuePaused) {
             if (force?.unconfirmed && !confirm('请确认上一个后台任务已经结束，再继续队列。')) return
             await desk!['queue-resume'](chat.id, force?.unconfirmed ? force.id : undefined)
           } else await desk!['queue-pause'](chat.id)
-        }, '无法更新发送队列。')}>{chat.queuePaused ? '继续队列' : '暂停队列'}</Button>
+        }, '无法更新发送队列。')}>
+          {chat.queuePaused ? <Play aria-hidden="true" fill="currentColor" /> : <Pause aria-hidden="true" fill="currentColor" />}
+          {chat.queuePaused ? '继续队列' : '暂停队列'}
+        </Button>
+      </header>
+      {queueOpen && <div className="queue-items">
+        {(chat.queuePaused || chat.queueError) && <p className="queue-status">{chat.queuePaused && (queueReasons[chat.queueReason || ''] || '队列已暂停，请检查后继续。')}
+          {chat.queueError && /[㐀-鿿]/.test(chat.queueError) ? ' ' + chat.queueError : ''}</p>}
         {pendingInputs.map((entry, index) => {
           const locked = freeze || entry.state === 'dispatching'
           const roles = (entry.value.roleIds || []).map(id => snapshot.roles.find(role => role.id === id))
           const blocked = roles.some(role => role?.enabled === false || !role)
           return <article data-queue-id={entry.id} className="queue-row" key={entry.id}>
+            <b>{index + 1}</b>
             <div className="queue-row-info">
               {roles.length > 0 && <small title={(entry.value.roleIds || []).map((id, i) =>
                 (roles[i]?.name || id) + ' · ' + (entry.value.roleSettings?.[id]?.model || '默认模型')).join('\n')}>
-                {index + 1}. {roles.map(role => role?.name || '已移除角色').join(' → ')}
+                {roles.map(role => role?.name || '已移除角色').join(' → ')}
                 {entry.value.persistentRoleId && ' · ∞ 持续模式'}
                 {entry.state === 'dispatching' ? ' · 正在提交…' : blocked ? ' · 含不可用角色' : ''}
               </small>}
-              <p>{entry.value.text || '仅附件消息'}</p>
+              <p title={entry.value.text}>{entry.value.text || '仅附件消息'}</p>
               {!!entry.value.files?.length && <small>附件：{entry.value.files.map(file => file.name || file.path).join('、')}</small>}
             </div>
-            <Button type="button" size="sm" variant="ghost" aria-label="上移" disabled={locked || index === 0}
-              onClick={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, -1), '无法上移待发消息。')}>↑</Button>
-            <Button type="button" size="sm" variant="ghost" aria-label="下移" disabled={locked || index === pendingInputs.length - 1}
-              onClick={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, 1), '无法下移待发消息。')}>↓</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={locked || blocked || workflowBusy}
-              onClick={() => void act(() => desk!['queue-now'](chat.id, entry.id), '无法插队。')}>插队</Button>
-            <Button type="button" size="sm" variant="ghost" title="移回空输入框后修改" disabled={locked} onClick={() => editQueue(entry)}>编辑</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => {
-              if (confirm('移除这条待发消息？')) void act(() => desk!['queue-remove'](chat.id, entry.id), '无法移除待发消息。')
-            }}>移除</Button>
+            <div className="queue-actions">
+              <Button type="button" size="icon-sm" variant="ghost" aria-label="上移" disabled={locked || index === 0}
+                onClick={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, -1), '无法上移待发消息。')}><ArrowUp /></Button>
+              <Button type="button" size="icon-sm" variant="ghost" aria-label="下移" disabled={locked || index === pendingInputs.length - 1}
+                onClick={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, 1), '无法下移待发消息。')}><ArrowDown /></Button>
+              <Button type="button" size="sm" variant="ghost" disabled={locked || blocked || workflowBusy}
+                onClick={() => void act(() => desk!['queue-now'](chat.id, entry.id), '无法插队。')}>插队</Button>
+              <Button type="button" size="sm" variant="ghost" title="移回空输入框后修改" disabled={locked} onClick={() => editQueue(entry)}>编辑</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => {
+                if (confirm('移除这条待发消息？')) void act(() => desk!['queue-remove'](chat.id, entry.id), '无法移除待发消息。')
+              }}>移除</Button>
+            </div>
           </article>
         })}
-      </div>
-    </details>}
+      </div>}
+    </section>}
     {roster.length > 1 && <div className="composer-strategy" data-expanded={strategyExpanded}>
       <Button className="composer-strategy-toggle" type="button" variant="secondary" size="sm"
         aria-controls={strategyId} aria-expanded={strategyExpanded} aria-label="群聊策略"
@@ -1135,16 +1159,24 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         <span>{relayMode ? `接力讨论 · 最多 ${rounds} 轮` : '独立作答'}</span>
         <ChevronDown aria-hidden="true" />
       </Button>
-      <select className="composer-quick-default" aria-label="默认回复角色" title="仅对当前群聊生效，手动 @ 优先。"
-        value={defaultReply} disabled={freeze || !replyOptions.length}
-        onChange={event => {
-          const id = event.currentTarget.value
-          if (id !== '__multiple__') void act(() => desk!['chat-default-replies'](chat.id, id ? [id] : []), '无法设置默认回复角色。')
-        }}>
-        <option value="">默认回复：全员</option>
-        {configuredReplies.length > 1 && <option disabled value="__multiple__">默认回复：{configuredReplies.length} 个角色</option>}
-        {replyOptions.map(role => <option key={role.id} value={role.id}>默认回复：{role.name}</option>)}
-      </select>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button type="button" className="composer-quick-default" value={defaultReply} aria-label="默认回复角色" title="仅对当前群聊生效，手动 @ 优先。"
+            disabled={freeze || !replyOptions.length}>
+            <span>默认回复：{configuredReplies.length > 1 ? configuredReplies.length + ' 个角色' : configuredReplies[0]?.name || '全员'}</span>
+            <ChevronDown size={14} />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="tool-popover reply-options" side="top" align="start" sideOffset={6}>
+            {[{ id: '', name: '全员' }, ...replyOptions].map(({ id, name }) =>
+              <DropdownMenu.Item key={id} data-reply-id={id} onSelect={() => void act(() =>
+                desk!['chat-default-replies'](chat.id, id ? [id] : []), '无法设置默认回复角色。')}>
+                {name}{defaultReply === id && <Check size={14} />}
+              </DropdownMenu.Item>)}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
       <div className="composer-group" id={strategyId}>
         <select aria-label="群聊上下文传递" value={relayMode ? 'relay' : 'independent'} disabled={freeze}
           onChange={(event) => { const relay = event.target.value === 'relay'; void act(() => desk!['chat-flow'](chat.id, relay), '无法更新群聊模式。') }}>
@@ -1166,6 +1198,12 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
       </div>
     </div>}
     <form className={'composer-card' + (dragging ? ' file-drag-over' : '')} onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
+      {markdown && expanded && <div className="format-actions" role="group" aria-label="Markdown 格式">
+        {formats.map(([key, label]) => <Button key={key} type="button" size="sm" variant="ghost" disabled={busy}
+          onMouseDown={event => event.preventDefault()} onClick={() => input.current && applyMarkdown(wrapMarkdown(input.current, key))}>
+          {label}
+        </Button>)}
+      </div>}
       <div className="input-area">
         {matchingSkills.length > 0 && <div id="v2-slash-skills" className="mention-menu slash-skill-menu" aria-label="斜杠技能" role="listbox">
           {matchingSkills.map((skill, index) => <Button type="button" key={skill.id} size="sm"
@@ -1234,6 +1272,14 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
                 return
               }
             }
+            if (markdown && !busy) {
+              const change = markdownEdit(event, event.key === 'Enter' && (event.shiftKey || shortcut === 'ctrl-enter'))
+              if (change) {
+                event.preventDefault()
+                applyMarkdown(change)
+                return
+              }
+            }
             if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
             const modified = event.ctrlKey || event.metaKey
             if (modified === (shortcut === 'ctrl-enter')) {
@@ -1286,6 +1332,13 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           setMentionRange({ start: caret - 1, end: caret, query: '' })
           requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
         }}><AtSign /></Button>
+        <Button type="button" size="icon-sm" variant="ghost" className="markdown-switch" aria-pressed={markdown}
+          aria-label="Markdown 编辑" title={markdown ? '关闭 Markdown 编辑（⌘/Ctrl + B 粗体、I 斜体、E 行内代码、Shift+C 代码块、K 链接）' : '开启 Markdown 编辑'}
+          onClick={() => {
+            localStorage.setItem('composer.markdown', markdown ? 'off' : 'on')
+            setMarkdown(!markdown)
+            input.current?.focus()
+          }}><FileCode2 /></Button>
         {invocableSkills.length > 0 && <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={sending} className="composer-skills">
             <Sparkles />技能<ChevronDown />
@@ -1354,6 +1407,16 @@ function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
   chatId: string; projectId: string; file: Attachment; disabled: boolean; remove: () => void
 }) {
   const [preview, setPreview] = useState(file.thumbnail)
+  const [viewing, setViewing] = useState(false)
+  const [original, setOriginal] = useState<string>()
+  useEffect(() => {
+    if (!viewing) return
+    let active = true
+    void desk?.['message-image-original'](chatId, null, file.path).then(result => {
+      if (active) setOriginal(result.dataUrl)
+    }).catch(() => {})
+    return () => { active = false; setOriginal(undefined) }
+  }, [viewing, chatId, file.path])
   useEffect(() => {
     if (file.thumbnail || !/\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(file.name || file.path)) return
     let active = true
@@ -1366,10 +1429,11 @@ function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
   const label = file.name || file.path
   return <li title={file.path || label}>
     <button type="button" className="draft-attachment-open" title={file.path || label} disabled={disabled || !desk}
-      onClick={() => void desk?.open(file.path, projectId, { chatId }).catch(() => {})}>
+      onClick={() => preview ? setViewing(true) : void desk?.open(file.path, projectId, { chatId }).catch(() => {})}>
       {preview ? <img src={preview} alt="" /> : <span className="attachment-icon"><File size={15} /></span>}
       <span className="attachment-name">{label}</span>
     </button>
+    {viewing && <ImageViewer name={label} src={original || preview} close={() => setViewing(false)} />}
     <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label="移除附件" onClick={remove}><X /></Button>
   </li>
 }

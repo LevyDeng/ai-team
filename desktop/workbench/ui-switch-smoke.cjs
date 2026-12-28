@@ -325,7 +325,10 @@ async function verifySendParity(page, store, chatId) {
   const selector = '.composer textarea'
   const chat = store.state.chats.find(item => item.id === chatId)
   await untilPage(page, 'document.querySelector(".composer textarea")?.value === "Keep this draft"')
-  await page('document.querySelector(".composer .queue summary").click()')
+  const toggle = 'document.querySelector(".composer .queue header [aria-expanded]")'
+  await page(toggle + '.click()')
+  await untilPage(page, toggle + '.getAttribute("aria-expanded") === "false"')
+  await page(toggle + '.click()')
   const row = 'document.querySelector("article[data-queue-id=parity-fixture-queue]")'
   await untilPage(page, row + '?.textContent.includes("Restore this pending message")')
   await page('[...' + row + '.querySelectorAll("button")].find(button => button.textContent === "编辑").click()')
@@ -1249,12 +1252,19 @@ async function verifyPhone(bridge, store, emit, chat, crossChat) {
 }
 
 async function verifyQuickDefaultReplies(page, store, emit, chat) {
-  const selector = 'select[aria-label="默认回复角色"]';
+  const legacy = await page('!!document.getElementById("quick-model")');
+  const selector = legacy ? 'select[aria-label="默认回复角色"]' : '.composer-quick-default';
   const node = 'document.querySelector(' + JSON.stringify(selector) + ')';
+  async function chooseReply(id) {
+    if (legacy) return fieldValue(page, selector, id);
+    await page(node + '.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}))');
+    const item = 'document.querySelector(' + JSON.stringify('[data-reply-id="' + id + '"]') + ')';
+    await untilPage(page, '!!' + item);
+    await page(item + '.click()');
+  }
   const initial = [...(chat.defaultReplyRoleIds || [])];
   const beforeOrder = [...chat.roleIds];
   const members = chat.roleIds.slice(0, 2);
-  const legacy = await page('!!document.getElementById("quick-model")');
   const previousSessions = chat.nativeSessions;
   const previousDiscussion = chat.lastDiscussion;
   assert.equal(members.length, 2);
@@ -1268,7 +1278,7 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
     await untilPage(page, node + '?.value === "__multiple__" && ' + node + '.getBoundingClientRect().width > 0');
     if (legacy) assert(await page('document.getElementById("quick-cache").hidden'));
     const draft = await page('document.querySelector(".composer textarea").value');
-    await fieldValue(page, selector, members[1]);
+    await chooseReply(members[1]);
     await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
       JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.join(",") === ' + JSON.stringify(members[1]) + ')');
     await untilPage(page, node + '?.value === ' + JSON.stringify(members[1]) + ' && !' + node + '.disabled');
@@ -1291,7 +1301,7 @@ async function verifyQuickDefaultReplies(page, store, emit, chat) {
     }
     assert.equal(await page('document.querySelector(".composer textarea").value'), draft);
     assert.deepEqual(chat.roleIds, beforeOrder);
-    await fieldValue(page, selector, '');
+    await chooseReply('');
     await untilPage(page, 'window.desk.snapshot().then(s => s.chats.find(c => c.id === ' +
       JSON.stringify(chat.id) + ')?.defaultReplyRoleIds.length === 0)');
   } finally {

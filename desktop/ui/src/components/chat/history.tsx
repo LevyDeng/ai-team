@@ -1,3 +1,4 @@
+import { ImageViewer } from './image-viewer'
 import type { MessageJump } from './message-search'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
@@ -257,6 +258,26 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
   </details>
 }
 
+function Thinking({ text, running }: { text: string; running: boolean }) {
+  const parts = text.trim().split(/\r?\n[ \t]*\r?\n+/).filter(Boolean)
+  const body = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  useLayoutEffect(() => {
+    if (running && follow.current && body.current) body.current.scrollTop = body.current.scrollHeight
+  }, [running, text])
+  return <details className="activity message-reasoning" data-running={running} open={running}>
+    <summary>思考摘要 · {parts.length} 段</summary>
+    <div className="thinking-body" ref={body} onScroll={({ currentTarget: node }) => {
+      follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24
+    }}>
+      {parts.map((part, index) => {
+        const title = /^\*\*([^\n]+?)\*\*/.exec(part)
+        return <p key={index}>{title ? <><strong>{title[1]}</strong>{part.slice(title[0].length).trimStart()}</> : part}</p>
+      })}
+    </div>
+  </details>
+}
+
 function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
   chatId: string; messageId: string; projectId: string; status?: string
   onQuotePath?: (path: string, messageId?: string) => void
@@ -321,10 +342,10 @@ function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
           size: '原图超过应用内预览限制。',
           format: '应用无法解码原图。',
         }
-        setFeedback((reasons[result.unavailable || ''] || '无法读取原图。') + '当前显示已加载的缩略图。')
+        setFeedback((reasons[result.unavailable || ''] || '无法读取原图。') + (preview.thumbnail ? '当前显示缩略图。' : ''))
       }
     }).catch(() => {
-      if (active) setFeedback('无法读取原图，已保留缩略图。')
+      if (active) setFeedback('无法读取原图，请检查文件是否仍可访问。')
     }).finally(() => {
       if (active) setImageBusy(false)
     })
@@ -341,17 +362,20 @@ function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
         <Image aria-hidden="true" />重试加载图片
       </Button>
     </div>}
-    {images?.map((file) => file.thumbnail ? <button key={file.path} type="button" title={file.name || file.path} onClick={() => setPreview(file)}>
-      <img src={file.thumbnail} alt={file.name} loading="lazy" />
-    </button> : <Button key={file.path} size="sm" variant="secondary" title={file.path} onClick={() => void desk?.open(file.sourcePath || file.path, projectId, { chatId, messageId })}>
-      <Image aria-hidden="true" />{file.name} · 打开原图
-    </Button>)}
-    {preview && <dialog className="image-dialog" aria-label="图片预览" ref={(node) => { if (node && !node.open) node.showModal() }} onClose={() => setPreview(undefined)}>
+    {images?.map(file => <button key={file.path} type="button" className="image-thumb" title={file.name || file.path}
+      onClick={() => { setOriginal(undefined); setFeedback(''); setPreview(file) }}>
+      {file.thumbnail ? <img src={file.thumbnail} alt={file.name} loading="lazy" /> : <><Image />{file.name}</>}
+    </button>)}
+    {preview && <ImageViewer name={preview.name} src={original || preview.thumbnail} close={() => setPreview(undefined)}
+      step={images && images.length > 1 ? delta => {
+        setOriginal(undefined)
+        setPreview(images[(images.indexOf(preview) + delta + images.length) % images.length])
+      } : undefined}>
       <div className="tool-controls">
         <Button size="sm" variant="secondary" onClick={async () => {
           try { await desk?.open(preview.sourcePath || preview.path, projectId, { chatId, messageId }) }
           catch { setFeedback('系统无法打开原图，请检查路径和文件关联。') }
-        }}>打开原图</Button>
+        }}>系统打开</Button>
         {!desk?.isMobileWeb && <Button size="sm" variant="secondary" disabled={imageBusy} onClick={async () => {
           setImageBusy(true); setFeedback('')
           try { await desk!['message-image-copy'](chatId, messageId, preview.sourcePath || preview.path); setFeedback('已复制图片') }
@@ -366,11 +390,9 @@ function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
           onQuotePath(preview.sourcePath || preview.path, messageId)
           setPreview(undefined)
         }}>引用图片</Button>}
-        <Button size="sm" variant="secondary" onClick={() => setPreview(undefined)}>关闭预览</Button>
       </div>
       {feedback && <p role="status">{feedback}</p>}
-      <img src={original || preview.thumbnail} alt={preview.name} />
-    </dialog>}
+    </ImageViewer>}
   </div>
 }
 
@@ -543,6 +565,8 @@ export function MessageRow({
     </article>
   }
 
+  const isImage = (file: Attachment) => message.kind === 'user' && /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.path)
+  const otherFiles = message.attachments?.filter(file => !isImage(file))
   const branchContext = message.branchContext
   const roleName = message.roleName || role?.name || 'AI 小队'
   const canOpenRole = Boolean(assistant && !branchContext && message.roleId && !disbanded && onOpenRoleSettings)
@@ -629,7 +653,7 @@ export function MessageRow({
             : <span>{children}</span>,
         }}>{displayText || fallbackText}</Markdown>
       </div> : (message.text ? <p className="plain-message">{message.text}</p> : null)}
-      {!!message.attachments?.length && <ul className="message-attachments">{message.attachments.map((file) => {
+      {!!otherFiles?.length && <ul className="message-attachments">{otherFiles.map((file) => {
         const label = file.name || file.path
         return <li key={file.id || file.path} title={file.path}>
           <button type="button" className="attachment-open" title={'打开 ' + label} onClick={async () => {
@@ -642,9 +666,9 @@ export function MessageRow({
           }}><Copy aria-hidden="true" /></Button>
         </li>
       })}</ul>}
-      {assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')) && <MessageImages
+      {(message.attachments?.some(isImage) || assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || ''))) && <MessageImages
         chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} onQuotePath={onQuotePath} />}
-      {message.thinking && <details className="activity message-reasoning"><summary>思考摘要</summary><pre>{message.thinking}</pre></details>}
+      {message.thinking && <Thinking text={message.thinking} running={message.status === 'running'} />}
       {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
         {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
@@ -767,6 +791,17 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
       prependHeight.current = null
     } else if (follow.current) node.scrollTop = node.scrollHeight
   }, [messages])
+
+  useLayoutEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const observer = new ResizeObserver(() => {
+      if (follow.current && !hasNewer.current) node.scrollTop = node.scrollHeight
+    })
+    observer.observe(node)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const markRead = () => {

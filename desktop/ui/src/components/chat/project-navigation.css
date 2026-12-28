@@ -2,3 +2,36 @@
 .project-order-controls label { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; gap: 5px; white-space: nowrap; font-size: 12px; }
 .project-order-controls select { flex: 1 1 auto; min-width: 0; }
 .project-order-controls [role=alert] { flex: 1 1 100%; color: var(--danger); }
+
+.workspace :is(.project-picker, .project-order-controls) select.project-ghost {
+  border: 0; background: transparent; color: var(--text-secondary); cursor: pointer;
+  padding-inline: 6px; height: 28px; gap: 6px; align-items: center;
+}
+.workspace .project-order-controls select.project-ghost { font-size: 12px; }
+.workspace :is(.project-picker, .project-order-controls) select.project-ghost:is(:hover, :open) {
+  color: var(--text-primary); background: var(--border-subtle);
+}
+@supports (appearance: base-select) {
+  select.project-ghost,
+  select.project-ghost::picker(select) { appearance: base-select; }
+  .project-picker select.project-ghost > button {
+    display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start;
+  }
+  .project-select-wrap[data-unread=true] select.project-ghost > button { margin-right: 16px; }
+  select.project-ghost::picker-icon {
+    content: ''; width: 7px; height: 7px; flex: none; margin: 0 3px 3px auto;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  select.project-ghost::picker(select) {
+    margin-block: 5px; min-width: max(136px, anchor-size(width)); max-width: min(360px, 90vw);
+    max-height: min(320px, 50dvh); overflow: auto; padding: 4px;
+    border: 1px solid var(--border-default); border-radius: 10px;
+    background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 8px 24px #0003;
+    -webkit-app-region: no-drag;
+  }
+  select.project-ghost option {
+    padding: 6px 9px; border-radius: 6px; font-size: 13px; cursor: pointer; white-space: normal; overflow-wrap: anywhere;
+  }
+  select.project-ghost option:is(:hover, :focus-visible) { background: var(--accent-soft); }
+  select.project-ghost option::checkmark { order: 1; margin-left: auto; color: var(--brand); }
+}

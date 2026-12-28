@@ -186,7 +186,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
   'message-details'(chatId: string, id: string, field: 'task-log'): Promise<MessageCache & { terminal: string }>
   'message-images'(chatId: string, id: string): Promise<{ path: string; name: string; thumbnail?: string; sourcePath?: string }[]>
-  'message-image-original'(chatId: string, id: string, reference: string): Promise<{ dataUrl?: string; unavailable?: string }>
+  'message-image-original'(chatId: string, id: string | null, reference: string): Promise<{ dataUrl?: string; unavailable?: string }>
   'message-image-copy'(chatId: string, id: string, reference: string): Promise<boolean>
   'chat-flow'(chatId: string, relay: boolean): Promise<Chat>
   'chat-discussion'(chatId: string, input: { maxRounds: number; autoStop: boolean }): Promise<Chat>

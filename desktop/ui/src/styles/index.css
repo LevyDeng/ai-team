@@ -75,6 +75,19 @@
   --bg-elevated: #3a3028; --text-primary: #f4eadd; --brand: #65ba89;
 }
 
+/* Non-auto scrollbar properties override Chromium's rounded thumb and hover styling. */
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--border-default) transparent; }
+  }
+}
+
 body {
   background: var(--bg-canvas);
   color: var(--text-primary);
@@ -144,7 +157,6 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .project-picker { width: min(24vw, 248px); flex: none; }
 .project-picker .project-select-wrap { flex: 1; min-width: 0; position: relative; }
 .project-picker select { width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.project-picker .project-select-wrap[data-unread=true] select { padding-inline-end: 44px; }
 .project-picker .project-unread-dot {
   width: 8px; height: 8px; border-radius: 50%; background: var(--brand);
   position: absolute; inset-inline-end: 28px; inset-block-start: 50%; transform: translateY(-50%); pointer-events: none;
@@ -543,7 +555,7 @@ label:has(> input[type=checkbox]:first-child:disabled) { color: var(--text-muted
   position: fixed; inset: auto; margin: 0; padding: 5px; width: min(290px, 100vw - 16px);
   color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--border-default);
   box-shadow: 0 12px 36px #0005, 0 2px 6px #0002; border-radius: 11px; overflow-y: auto; overscroll-behavior: contain;
-  font-size: 13px; line-height: 18px; scrollbar-width: thin;
+  font-size: 13px; line-height: 18px;
 }
 .model-menu [role=listbox] > small {
   display: block; padding: 4px 8px; font-size: 12px; color: var(--text-muted);

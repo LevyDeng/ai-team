@@ -62,7 +62,7 @@
 }
 .chat-role-settings .role-settings-scroll {
   min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: var(--border-default) transparent; margin-right: 4px;
+  margin-right: 4px;
 }
 .chat-role-settings .management-section {
   padding: 18px 18px 18px 22px; border: none; background: transparent;

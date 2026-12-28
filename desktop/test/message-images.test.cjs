@@ -75,3 +75,34 @@ test('Delivered Markdown images resolve platform absolute paths with spaces and 
     assert.equal((await f.service.original('chat',id,file.sourcePath)).path,file.path);
   }
 });
+
+test('User images are scoped to unchanged attachments, never links in the prompt', async t => {
+  const { root, chat, service } = fixture(t);
+  const filename = path.join(root, 'sample.png');
+  const other = path.join(root, 'other.png');
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d49484452','hex');
+  fs.writeFileSync(filename, bytes);
+  fs.writeFileSync(other, bytes);
+  chat.messages.push({ id: 'input', kind: 'user', text: other, attachments: [
+    { path: filename, sizeBytes: bytes.length, modifiedAt: fs.statSync(filename).mtimeMs },
+    { path: path.join(root, 'notes.txt') },
+  ] });
+  const files = await service.list('chat', 'input');
+  assert.equal(files.length, 1);
+  assert.ok(files[0].thumbnail);
+  assert.ok((await service.original('chat', 'input', filename)).dataUrl);
+  await assert.rejects(service.original('chat', 'input', other));
+  fs.appendFileSync(filename, 'changed');
+  assert.deepEqual(await service.original('chat', 'input', filename), { unavailable: 'path' });
+});
+
+test('Draft image preview expires when the attachment is removed', async t => {
+  const { root, chat, service } = fixture(t);
+  const filename = path.join(root, 'draft.png');
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d49484452','hex');
+  fs.writeFileSync(filename, bytes);
+  chat.draftAttachments = [{ path: filename, sizeBytes: bytes.length, modifiedAt: fs.statSync(filename).mtimeMs }];
+  assert.ok((await service.original('chat', null, filename)).dataUrl);
+  chat.draftAttachments = [];
+  await assert.rejects(service.original('chat', null, filename));
+});

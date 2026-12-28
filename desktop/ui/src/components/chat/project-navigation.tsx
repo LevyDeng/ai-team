@@ -73,7 +73,7 @@ export function useProjectOrder(snapshot: WorkspaceSnapshot | null) {
 export function ProjectOrderControls({ order, direction, busy, error, change }: ReturnType<typeof useProjectOrder>) {
   const label = direction === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'
   return <div className="project-order-controls">
-    <label>项目排序<select value={order} disabled={busy} onChange={event => void change(event.target.value as Order)}>
+    <label>项目排序<select className="project-ghost" value={order} disabled={busy} onChange={event => void change(event.target.value as Order)}>
       {orders.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
     </select></label>
     {order !== 'manual' && <Button type="button" variant="ghost" size="icon-sm" aria-label={label} title={label}

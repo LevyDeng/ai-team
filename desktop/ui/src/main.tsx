@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BookOpen, Folder, List, MapPin, Menu, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
@@ -28,6 +28,7 @@ import brandIcon from '../../workbench/icons/app-mark.png'
 import './styles/index.css'
 import './styles/workspace-tools.css'
 import './styles/mobile-v2.css'
+import './styles/chat-details.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function subscribeColorScheme(notify: () => void) {
@@ -284,7 +285,8 @@ function App() {
 
   const projectPicker = <div className="project-picker">
     <div className="project-select-wrap" data-unread={!!projectUnreadLabel}>
-      <select aria-label="切换项目" title={projectUnreadLabel} value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
+      <select className="project-ghost" aria-label="切换项目" title={projectUnreadLabel} value={project?.id || ''} disabled={!projects.length} onChange={(event) => void chooseProject(event.target.value)}>
+        <button type="button">{createElement('selectedcontent')}</button>
         {!projects.length && <option value="">没有项目</option>}
         {projects.map(({ id, name }) => {
           const activeCount = runningByProject.get(id) || 0

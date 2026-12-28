@@ -56,8 +56,24 @@ class MessageImages{
   constructor({store,nativeImage}){this.store=store;this.nativeImage=nativeImage;this.cache=new Map();}
   messageSource(chatId, messageId) {
     const chat = this.store.get('chats', chatId);
-    const message = chat.messages.find(item => item.id === messageId && ['assistant', 'skill'].includes(item.kind));
+    const message = messageId === null ? { kind: 'user', attachments: chat.draftAttachments }
+      : chat.messages.find(item => item.id === messageId && ['assistant', 'skill', 'user'].includes(item.kind));
     if (!message) throw new Error('找不到这条图片回复。');
+    if (message.kind === 'user') {
+      const files = (message.attachments || []).filter(file => typeof file.path === 'string' && path.isAbsolute(file.path) && imageExtension.test(file.path));
+      return {
+        roots: [], references: files.map(file => file.path), files,
+        resolve: async reference => {
+          const file = files.find(item => item.path === reference);
+          if (!file) return { candidates: [] };
+          try {
+            const info = await fs.stat(file.path);
+            if (info.size === file.sizeBytes && info.mtimeMs === file.modifiedAt) return { candidates: [{ path: file.path }] };
+          } catch {}
+          return { candidates: [] };
+        },
+      };
+    }
     const project = this.store.get('projects', chat.projectId);
     const roots = project.directories.filter(directory => directory.locationId === 'local').map(directory => directory.path);
     const activities = readMessageDetail(message, 'activities') || [];
@@ -79,7 +95,7 @@ class MessageImages{
 
   async readOriginal(chatId, messageId, value) {
     const source = this.messageSource(chatId, messageId);
-    const reference = imagePath(value);
+    const reference = source.files ? value : imagePath(value);
     if (!reference || !source.references.includes(reference)) throw new Error('这张图片不属于当前回复。');
     const { candidates: matches } = await source.resolve(reference);
     if (matches.length !== 1 || matches[0].directory) return { unavailable: 'path' };
@@ -116,7 +132,14 @@ class MessageImages{
     this.cache.set(cacheKey,result);while(this.cache.size>32)this.cache.delete(this.cache.keys().next().value);return result;
   }
   async list(chatId,messageId){
-    const { roots, references, resolve } = this.messageSource(chatId, messageId);
+    const { roots, references, resolve, files } = this.messageSource(chatId, messageId);
+    if (files) return Promise.all(files.map(async file => {
+      const entry = { path: file.path, name: file.name || path.basename(file.path), thumbnail: file.thumbnail };
+      if (!entry.thumbnail && (await resolve(file.path)).candidates.length) {
+        entry.thumbnail = (await this.preview(file.path).catch(() => null))?.thumbnail;
+      }
+      return entry;
+    }));
     const result=[],digests=new Set(),names=new Set();
     for(const candidate of references){
       if(result.length>=8)break;
