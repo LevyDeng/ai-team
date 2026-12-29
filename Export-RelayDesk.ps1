@@ -35,7 +35,8 @@ try {
     $workbenchSource = Join-Path $PSScriptRoot 'desktop\workbench'
     $workbenchTarget = Join-Path $stage 'desktop\workbench'
     Get-ChildItem -LiteralPath $workbenchSource -Recurse -File | Where-Object {
-        $_.Extension -in @('.cjs', '.js', '.css', '.html', '.py', '.svg') -or $_.Name -eq 'LICENSE'
+        $_.Extension -in @('.cjs', '.js', '.css', '.html', '.py', '.svg') -or
+        $_.Name -eq 'LICENSE' -or $_.FullName -eq (Join-Path $workbenchSource 'resource-windows.ps1')
     } | ForEach-Object {
         $relative = $_.FullName.Substring($workbenchSource.Length).TrimStart('\')
         $destination = Join-Path $workbenchTarget $relative

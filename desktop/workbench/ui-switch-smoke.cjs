@@ -1538,6 +1538,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--resources-only')) {
+    return require('./resource-smoke.cjs').run({window,mode,store,emit,agents,phoneBridge,evaluate,until});
+  }
   if (process.argv.includes('--git-only')) {
     modelCatalogs.request = async () => ({models:[],updatedAt:Date.now(),cached:true});
     return require('./git-smoke.cjs').run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,evaluate,until});

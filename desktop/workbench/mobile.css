@@ -1037,7 +1037,7 @@ body.mobile-compact #tools-panel {
   }
 
   /* Dialogs fit cleanly on phone */
-  dialog {
+  dialog:not(.rs-center,.rs-confirm) {
     width: calc(100vw - 16px) !important;
     max-width: calc(100vw - 16px) !important;
     max-height: 92dvh !important;

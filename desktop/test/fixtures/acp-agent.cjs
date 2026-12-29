@@ -113,7 +113,7 @@ input.on('line',line=>{
         notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PAGED_CONTEXT_COMPLETE '+messages.length}});send({id:message.id,result:{stopReason:'end_turn'}});
       })().catch(error=>send({id:message.id,error:{code:-32603,message:error.message}}));return;
     }
-    if(text.includes('CREATE_WORKFLOW_FIXTURE') || text.includes('WORKSPACE_OVERVIEW_FIXTURE') || text.includes('WORKTREE_TOOLS_FIXTURE')){
+    if(text.includes('CREATE_WORKFLOW_FIXTURE') || text.includes('WORKSPACE_OVERVIEW_FIXTURE') || text.includes('WORKTREE_TOOLS_FIXTURE') || text.includes('RESOURCE_TOOLS_FIXTURE')){
       (async()=>{
         const server=servers.find(item=>item.env?.some(variable=>variable.name==='RELAY_TOOLS_URL'));
         const env=Object.fromEntries(server.env.map(variable=>[variable.name,variable.value]));
@@ -123,6 +123,16 @@ input.on('line',line=>{
           const {result}=await response.json();
           if(result.isError) throw new Error(result.content[0].text);
           return JSON.parse(result.content[0].text);
+        }
+        if (text.includes('RESOURCE_TOOLS_FIXTURE')) {
+          if (!text.includes('resource_request') || !text.includes('benchmark_report')) throw new Error('Missing resource instructions');
+          const first=await call('resource_request',{type:'desktop',waitSeconds:text.includes('DETACHED_RESOURCE')?20:0});
+          const usage=await call('resource_activity',{});
+          const queue=await call('resource_queue',{});
+          const done=await call('resource_release',{id:first.id});
+          const result=[first.status,usage.tasks.some(t=>t.mine),queue.active.length,done.status].join(' / ');
+          notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:result}});
+          return send({id:message.id,result:{stopReason:'end_turn'}});
         }
         if (text.includes('WORKTREE_TOOLS_FIXTURE')) {
           if (!text.includes('worktree_current') || !text.includes('worktree_history')) throw new Error('Missing worktree instructions');

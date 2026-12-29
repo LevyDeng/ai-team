@@ -137,11 +137,13 @@ class ProjectTerminals {
       if (error) write(`\r\n${String(error.message).replace(/[\x00-\x1f\x7f]/g, ' ')}\r\n`);
       flush();
       info.state = 'ended';
+      item.resources?.close();
       item.transport = null;
       publish();
     };
     publish();
     try {
+      item.resources = this.resources?.track({kind:'terminal',projectId:project.id,chatId:entry.chatId,locationId:entry.locationId});
       if (entry.kind === 'local') {
         const { spawn } = require('./pty.cjs');
         let pty;
@@ -152,19 +154,22 @@ class ProjectTerminals {
           const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
           pty = spawn(shell, ['-l'], { cwd, cols: 80, rows: 24, name: 'xterm-256color', env: process.env });
         }
+        item.resources?.process(pty.pid);
         item.transport = { write: (data) => pty.write(data), resize: (cols, rows) => pty.resize(cols, rows), close: () => pty.kill() };
         pty.onData(write);
         pty.onExit(() => ended());
       } else {
         const client = this.backend.client;
-        const stream = await new Promise((resolve, reject) => client.exec(`cd -- ${shellQuote(cwd)} && exec bash -i`, { pty: { term: 'xterm-256color', cols: 80, rows: 24 } }, (error, value) => error ? reject(error) : resolve(value)));
-        if (!this.entries.has(id) || client !== this.backend.client) { stream.close(); throw new Error('SSH is disconnected.'); }
+        const {receiver,terminalPrefix}=require('./workbench/resource-remote.cjs');
         const decoder = new StringDecoder('utf8');
+        const monitor=receiver(item.resources,chunk=>write(decoder.write(chunk)));
+        const stream = await new Promise((resolve, reject) => client.exec(`${terminalPrefix(monitor.token)}cd -- ${shellQuote(cwd)} && exec bash -i`, { pty: { term: 'xterm-256color', cols: 80, rows: 24 } }, (error, value) => error ? reject(error) : resolve(value)));
+        if (!this.entries.has(id) || client !== this.backend.client) { stream.close(); throw new Error('SSH is disconnected.'); }
         item.transport = { write: (data) => stream.write(data), resize: (cols, rows) => stream.setWindow(rows, cols, 0, 0), close: () => stream.close() };
-        stream.on('data', (chunk) => write(decoder.write(chunk)));
+        stream.on('data',monitor.write);
         stream.stderr.on('data', (chunk) => write(chunk.toString('utf8')));
         stream.on('error', (error) => ended(error));
-        stream.on('close', () => { write(decoder.end()); ended(); });
+        stream.on('close', () => { monitor.flush(); write(decoder.end()); ended(); });
       }
       info.state = 'ready';
       publish();
@@ -185,6 +190,7 @@ class ProjectTerminals {
     const entry = this.entries.get(id);
     if (!entry) return;
     this.entries.delete(id);
+    entry.resources?.close();
     clearTimeout(entry.timer);
     try { entry.transport?.close(); }
     catch (error) { this.backend.log(error.message); }

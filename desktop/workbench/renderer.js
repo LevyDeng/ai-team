@@ -19,6 +19,7 @@ const avatar = (role, extra = '', fast = hasFastMode(role)) => `<div class="avat
 const group = () => `<div class="group-avatar">${icon('users')}</div>`;
 let state, page = 'projects', projectId, chatId, roleId, locationId, filter = 'all', query = '', autoBottom = true, draftTimer, toastTimer, dialogSubmit, toolMode = 'terminal', terminals = [], terminalId;
 let refreshPriorityView;
+window.deskResources?.mount($('resource-open'),()=>chatId,()=>!!state);
 let exitMobileReading;
 let settingsSection = 'general';
 let fileView, fileRequest = 0;

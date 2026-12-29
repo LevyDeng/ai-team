@@ -440,7 +440,7 @@
     'project-import-scan', 'project-import-run',
     'chat-add', 'chat-save', 'chat-role-settings', 'chat-flow', 'chat-discussion', 'chat-order', 'chat-default-replies', 'chat-delete',
     'draft', 'attachment-stage', 'attachment-remove', 'attachment-restore', 'read', 'send', 'pause', 'settings',
-    'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals', 'git',
+    'pick', 'copy', 'clipboard-text', 'image', 'open', 'files', 'file-explorer', 'terminals', 'git', 'resources',
     'terminal-open', 'terminal-input', 'terminal-resize', 'terminal-close', 'models',
     'cli-update-preference', 'cli-update-check', 'cli-location-scan', 'cli-update-install', 'account-usage', 'role-usage-stats', 'usage-guide', 'claude-cli',
     'app-update-check', 'app-update-release-page', 'app-update-download', 'app-update-status',

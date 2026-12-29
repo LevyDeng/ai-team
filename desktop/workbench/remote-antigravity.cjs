@@ -72,7 +72,7 @@ function keyringError(output) {
   return /keyring (?:is )?locked|failed to (?:unlock|open) (?:the |correct )?(?:keyring|collection)|(?:cannot|could not) (?:connect to|autolaunch) (?:the )?d-bus|org\.freedesktop\.secrets[^\n]*(?:not provided|not found|unavailable)/i.test(output);
 }
 
-async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal, stderr }) {
+async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal, stderr, resourceSession }) {
   const stream = await openRemoteCommand(remote.client, 'python3 ' + shellQuote(remote.file), signal);
   const stop = new AbortController();
   let confirmed = false, forced = false, failure;
@@ -85,7 +85,9 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
     }
   );
   const client = new AcpClient({ stdin: stream, stdout: stream, once: stream.once.bind(stream) }, state, update, role);
-  stream.stderr.on('data', stderr || (() => {}));
+  const monitor = require('./resource-remote.cjs').receiver(resourceSession,stderr || (() => {}));
+  stream.stderr.on('data', monitor.write);
+  stream.stderr.once('end',monitor.flush);
   function cancel(force = false) {
     if (forced || (stop.signal.aborted && !force)) return;
     forced = force;
@@ -96,7 +98,7 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
   const abort = () => cancel();
   signal.addEventListener('abort', abort, { once: true });
   try {
-    stream.write(JSON.stringify({ acp: true, engine: 'antigravity', cwd, jobId, proxy,
+    stream.write(JSON.stringify({ acp: true, engine: 'antigravity', cwd, jobId, proxy, resourceToken:monitor.token,
       nativeCompactTokens: role.moderatorTask ? 0 : nativeCompactionTokens(role), command: [remote.executable, ...args(role), ...fingerprintAcpFlags(role)] }) + '\n');
     if (signal.aborted) cancel();
   } catch (error) {

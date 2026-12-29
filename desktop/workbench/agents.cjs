@@ -213,7 +213,7 @@ class Agents {
   constructor(store, vault, locations, emit, { fetch: request = fetch, network, desktopCodexHome = desktopHome } = {}) { Object.assign(this, { store, vault, locations, emit, network }); this.desktopHome = desktopCodexHome; this.jobs = new Map(); this.createBridge = options => startBridge({ upstreamFetch: request, ...options }); }
   home(role) { const folder = path.join(this.store.directory, 'profiles', role.id); fs.mkdirSync(folder, { recursive: true }); return folder; }
   environment(role, home = this.home(role)) { const env = cleanEnv(home); if (usesDesktopLogin(role)) env.CODEX_HOME = this.desktopHome(); return vendors.environment(role,env); }
-  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, onUsage, { workflow, overview, worktrees, stepToolNamespace } = {}) {
+  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, onUsage, { workflow, overview, worktrees, resources, stepToolNamespace } = {}) {
     const home = this.home(role); let env = this.environment(role, home); const executable = findExecutable(role); const shared = usesDesktopLogin(role);
     if (shared && !String(role.model || '').trim()) { const error = new Error('Choose a model for this role or chat before reusing desktop Codex login. Its desktop default is not used.'); error.code = 'CODEX_MODEL_REQUIRED'; throw error; }
     if (this.network) env = await this.network.environmentFor(role, env);
@@ -246,7 +246,7 @@ class Agents {
     }
     if (role.engine === 'zcode') return { executable, env, extra:[] };
     let tools;
-    try { tools = await createTools(role.allowLocationTools===false?{...project,directories:[]}:project, this.store, this.locations,{...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),history,workflow,overview,worktrees}); } catch (error) { bridge?.close(); throw error; }
+    try { tools = await createTools(role.allowLocationTools===false?{...project,directories:[]}:project, this.store, this.locations,{...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),history,workflow,overview,worktrees,resources}); } catch (error) { bridge?.close(); throw error; }
     const mcp = {};
     const namespace = shared ? nativeSession?.namespace||stepToolNamespace||'relay_job_' + crypto.randomBytes(6).toString('hex') + '_' : '';
     if (tools) mcp[namespace + 'relay_locations'] = { command: process.execPath, args: [path.join(__dirname, 'mcp-tools.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', RELAY_TOOLS_URL: tools.url, RELAY_TOOLS_TOKEN: tools.token } };
@@ -286,6 +286,15 @@ class Agents {
     return { executable, env, bridge, tools, extra, ...(shared?{desktopToolPolicy:usesDesktopTools(role)?'inherit':'isolated'}:{}) };
   }
   async run(chatId, role, project, signal, summary = false, context = {}) {
+    const resources = !context.moderatorTask && !summary && role.engine!=='zcode'
+      ? require('./resource-tools.cjs').createResourceTools({center:this.resources,store:this.store,
+        chatId,projectId:project.id,role,signal,kind:context.workflowAttemptId?'workflow':'agent'}) : undefined;
+    const tracker=resources?.session || (chatId && this.resources?.track({chatId,projectId:project.id,
+      roleId:role.id,locationId:role.locationId,kind:'agent',signal}));
+    try { return await this.executeTurn(chatId,role,project,signal,summary,context,resources,tracker); }
+    finally { tracker?.close(); }
+  }
+  async executeTurn(chatId, role, project, signal, summary, context, resources, tracker) {
     const moderation=context.moderatorTask;if(moderation)role={...role,permission:'read-only',allowLocationTools:false,moderatorTask:true};
     const detached = ['workflow-plan', 'model-fingerprint', 'memory', 'git-message'].includes(moderation?.kind) && chatId === null;
     if (moderation?.kind === 'model-fingerprint') role = {...role, modelFingerprint:true};
@@ -346,6 +355,7 @@ class Agents {
       if (nativeSession?.resumed) value.prompt += '\n\n' + nativeSession.instructions(context.continuationInstruction);
       if (workflowEditTools) value.prompt += '\n\n' + workflowEditInstruction;
       if (worktrees?.instruction) value.prompt += '\n\n' + worktrees.instruction;
+      if (resources?.instruction) value.prompt += '\n\n' + resources.instruction;
       if (context.workflowDeliveryBrief!==undefined) value.manifest={
         messages:value.inlineMessageIds||[],
         brief:context.workflowDeliveryBrief, batchKey:context.workflowBatchKey,
@@ -547,7 +557,7 @@ class Agents {
         const prepared = await this.prepareLocal(role, runHome, project,skillScope,transfer.history,nativeSession,(usage, request)=>{
           providerUsage[request.index] = promptCache.requestUsage(role,usage,request);
           providerTokens[request.index] = promptCache.reportedTokens(role.engine,usage);
-        },{workflow:workflowEditTools,overview,worktrees,stepToolNamespace});
+        },{workflow:workflowEditTools,overview,worktrees,resources,stepToolNamespace});
         bridge = prepared.bridge; tools = prepared.tools;
         if(prepared.desktopToolPolicy){message.desktopToolPolicy=prepared.desktopToolPolicy;terminal(state,'[Desktop tools] '+(prepared.desktopToolPolicy==='inherit'?'Follow enabled desktop MCP servers and plugins, plus Relay project tools.':'Desktop MCP servers and plugins are disabled for this invocation.')+'\r\n');update();}
         if (prepared.env.CODEX_LAUNCH_TOKEN) secrets.push(prepared.env.CODEX_LAUNCH_TOKEN);
@@ -594,6 +604,7 @@ class Agents {
         let treeStop;
         shutdownConfirmed=!child.pid;child.once('exit',()=>{if(!treeStop)shutdownConfirmed=true;});
         diagnostics?.process(child.pid);
+        tracker?.process(child.pid);
         let cancelling = false;
         transport = { chatId, cancel: () => {
           if (cancelling || child.exitCode !== null || child.signalCode !== null) return;
@@ -654,6 +665,7 @@ class Agents {
         if (role.provider !== 'native') throw new Error('Remote API-provider adapters are not enabled. Use a local role or a native remote agent.');
         const remote = await waitForRemotePreparation(() => this.locations.runner(location.id, directory.path, directory.gitWorktree), signal);
         if (signal.aborted) throw new Error('Cancelled before the agent started.');
+        if (tracker) this.resources.watch(location.id);
         reportGoalProgress('starting');
         const remoteAcp = vendors.supportsRemote(role.engine, location);
         if (location.managed && !remoteAcp) {
@@ -687,10 +699,10 @@ class Agents {
           delete message.contextTransfer;
         };
         if (optionalArchive && typeof remote.client.forwardIn!=='function') dropOptionalArchive();
-        else if ((this.skills && skillScope || transfer.history || workflowEditTools || overview || worktrees) && (typeof remote.client.forwardIn==='function' || transfer.metadata || moderation?.history)) {
+        else if ((this.skills && skillScope || transfer.history || workflowEditTools || overview || worktrees || resources) && (typeof remote.client.forwardIn==='function' || transfer.metadata || moderation?.history)) {
           const local = await createTools({...project,directories:[]},this.store,this.locations,{
             ...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),
-            history:transfer.history,workflow:workflowEditTools,overview,worktrees,
+            history:transfer.history,workflow:workflowEditTools,overview,worktrees,resources,
           });
           if (local) {
             try {
@@ -719,12 +731,13 @@ class Agents {
           if (!stop.signal.aborted) stop.abort();
           try { stream.write(force ? 'force\n' : 'cancel\n'); } catch {}
         } };
-        this.jobs.set(jobId, transport); stream.on('data', consume); stream.stderr.on('data', consumeError);
+        const monitor = require('./resource-remote.cjs').receiver(tracker,consumeError);
+        this.jobs.set(jobId, transport); stream.on('data', consume); stream.stderr.on('data', monitor.write);
         for (const target of mcpTargets) if (target.token) secrets.push(target.token);
         const completion=waitForRemoteExit(stream,()=>state.error||state.warning||errors,{signal:stop.signal});
-        try{try{submitted();stream.write(JSON.stringify({ cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, nativeCompactTokens:moderation?0:nativeCompactionTokens(role), managed: Boolean(location.managed), gitWorktree:directory.gitWorktree, gitReadOnly:role.permission==='read-only', mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
+        try{try{submitted();stream.write(JSON.stringify({ resourceToken:monitor.token, cwd: directory.path, command:remoteCommand(launchSession), input:recoveryInput===undefined?input:recoveryInput, jobId, roleId: role.id, engine: role.engine, promptCacheTtl:role.promptCacheTtl, nativeCompactTokens:moderation?0:nativeCompactionTokens(role), managed: Boolean(location.managed), gitWorktree:directory.gitWorktree, gitReadOnly:role.permission==='read-only', mcpTargets, proxy: this.network?.policy(role) || { mode: 'system', url: '' } }) + '\n');if(signal.aborted)transport.cancel();}catch(error){completion.catch(()=>{});try{stream.close();}catch{}throw error;}await completion;observedExitCode=0;shutdownConfirmed=true;}
         catch(error){attemptError=error;shutdownConfirmed=stop.signal.aborted?error.exitCode===130:Number.isInteger(error.exitCode)&&error.exitCode!==137;throw error;}
-        finally{diagnostics?.end(attemptError,state,observedExitCode);stream.removeListener('data',consume);stream.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);}
+        finally{diagnostics?.end(attemptError,state,observedExitCode);stream.removeListener('data',consume);stream.stderr.removeListener('data',monitor.write);monitor.flush();transport=undefined;this.jobs.delete(jobId);}
         if(state.error)throw new Error(state.error);
         };
         if (remoteAcp) {
@@ -734,7 +747,7 @@ class Agents {
             ['relay_remote_' + index, { url, headers: token ? { Authorization: 'Bearer ' + token } : {} }]));
           for (const target of mcpTargets) if (target.token) secrets.push(target.token);
           const acp = await remoteAntigravity.openAcp({ ...remote, executable: runtime.executable }, role, remote.cwd, jobId,
-            { state, update, proxy: this.network?.policy(role), signal, stderr: consumeError });
+            { state, update, proxy: this.network?.policy(role), signal, stderr: consumeError, resourceSession:tracker });
           shutdownConfirmed = false;
           this.jobs.set(jobId, { chatId, cancel: acp.cancel });
           try { await runAcp(acp.client, remote.cwd, mcp); }

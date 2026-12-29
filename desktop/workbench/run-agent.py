@@ -10,6 +10,7 @@ import tempfile
 import shutil
 import atexit
 import uuid
+import time
 import struct
 import re
 from urllib.parse import urlsplit
@@ -95,12 +96,56 @@ def worktree_mounts(request, cwd):
     return ['--mount', 'type=bind,source=' + common + ',target=' + common + mode]
 
 
+def report_process(request, pid):
+    """Identify a process by PID and birth time in the host's PID namespace."""
+    token = request.get('resourceToken')
+    if not token or not re.fullmatch(r'[a-f0-9-]{36}', str(token)):
+        return
+    try:
+        with open('/proc/stat') as file:
+            boot = int(next(row for row in file if row.startswith('btime ')).split()[1])
+        with open('/proc/%d/stat' % pid) as file:
+            ticks = int(file.read().rsplit(')', 1)[1].split()[19])
+        birth = int((boot + ticks / os.sysconf('SC_CLK_TCK')) * 1000)
+        print('relay-resource %s %d %d' % (token, pid, birth), file=sys.stderr, flush=True)
+    except (OSError, StopIteration, IndexError, ValueError):
+        pass
+
+
+def container_root(cid_file, proc='/proc'):
+    """Docker's client is not an ancestor of the workload. Verify the exact cgroup instead."""
+    try:
+        with open(cid_file) as file:
+            cid = file.read(80).strip()
+        if not re.fullmatch(r'[0-9a-f]{64}', cid):
+            return None
+        candidates = os.listdir(proc)
+    except OSError:
+        return None
+    parents = {}
+    for name in candidates:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'cgroup')) as file:
+                if cid not in file.read():
+                    continue
+            with open(os.path.join(proc, name, 'stat')) as file:
+                parents[int(name)] = int(file.read().rsplit(')', 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            continue
+    roots = [pid for pid, parent in parents.items() if parent not in parents]
+    return roots[0] if len(roots) == 1 else None
+
+
 def main():
     # Read the first frame without buffering later keyboard frames ahead of select().
     line = sys.stdin.buffer.raw.readline(2 * 1024 * 1024 + 1)
     if len(line) > 2 * 1024 * 1024:
         raise ValueError('Request exceeds the input limit.')
     request = json.loads(line)
+    if not request.get('managed'):
+        report_process(request, os.getpid())
     cwd = os.path.expanduser(request['cwd'])
     if not os.path.isdir(cwd):
         raise ValueError('The project directory does not exist on this location.')
@@ -111,6 +156,7 @@ def main():
     if request.get('nativeSessionId') and not re.fullmatch(r'[a-zA-Z0-9_-]{1,200}', str(request['nativeSessionId'])):
         raise ValueError('Invalid native session identifier.')
     container = None
+    cid_file = None
     job_directory = tempfile.mkdtemp(prefix='relay-job-')
     atexit.register(shutil.rmtree, job_directory, ignore_errors=True)
     env = proxy_environment(os.environ, request.get('proxy', {}))
@@ -208,6 +254,9 @@ def main():
                             'bash', '/opt/windows-mcp/start-' + engine + '.sh'] + command[1:]
         if interactive:
             command.insert(len(docker) + 1, '-t')
+        if request.get('resourceToken'):
+            cid_file = os.path.join(job_directory, 'container.id')
+            command[len(docker) + 1:len(docker) + 1] = ['--cidfile', cid_file]
     if not request.get('managed') and not acp:
         isolated = os.path.expanduser('~/.local/share/relay-desk/profiles/' + str(uuid.UUID(request['roleId'])))
         os.makedirs(isolated, mode=0o700, exist_ok=True)
@@ -255,6 +304,22 @@ def main():
             job_input.write(request['input'].encode('utf-8'))
             job_input.seek(0)
             process = subprocess.Popen(command, cwd=cwd, env=env, stdin=job_input, start_new_session=True)
+
+    next_check = time.monotonic() + 0.5
+    attempts = 0
+
+    def observe_container():
+        nonlocal attempts, next_check
+        if not cid_file or attempts >= 4 or time.monotonic() < next_check:
+            return
+        next_check = time.monotonic() + 1
+        if not os.path.exists(cid_file):
+            return
+        attempts += 1
+        pid = container_root(cid_file)
+        if pid:
+            report_process(request, pid)
+            attempts = 4
 
     stop_status = None
     def stop(*_, force=False):
@@ -307,6 +372,7 @@ def main():
         if interactive:
             pending = b''
             while stop_status is None:
+                observe_container()
                 if history:
                     history.poll()
                 readable, _, _ = select.select([sys.stdin.fileno(), master], [], [], 0.25)
@@ -351,6 +417,7 @@ def main():
             return stop_status if stop_status is not None else process.wait()
         pending = b''
         while stop_status is None and process.poll() is None:
+            observe_container()
             readable, _, _ = select.select([sys.stdin.fileno()], [], [], 0.25)
             if readable:
                 # EOF and legacy control frames both request a graceful stop.

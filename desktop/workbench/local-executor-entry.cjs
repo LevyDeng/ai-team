@@ -50,6 +50,13 @@ function launch(directory) {
     }};
     store.readOverview = action => store.database.use(db => readOverview(db, action));
     store.readWorktreeScope = (chatId,roleId) => store.database.use(db => readWorktreeScope(db,chatId,roleId));
+    store.readResourceScope = (chatId,roleId,target) => store.database.use(db => {
+      db.exec('BEGIN');
+      const scope = readWorktreeScope(db,chatId,roleId);
+      const location = db.prepare("SELECT data FROM entities WHERE kind='locations' AND id=?").get(target);
+      if (scope && location) return {...scope,location:JSON.parse(location.data)};
+    });
+    agents.resources = require('./resource-center.cjs').createResources({store,locations,foreground:false});
     if (request.memorySelection) {
       agents.memory = new (require('./memory-library.cjs').MemoryLibrary)({store, vault, readOnly:true});
     }
@@ -69,6 +76,7 @@ function launch(directory) {
         await delay(20000);
       }
     } finally {
+      agents.resources?.close();
       skills.close();
       locations.close();
       backend.stop();

@@ -194,6 +194,7 @@ const mcpTunnels = new (require('./mcp-tunnels.cjs').McpTunnels)({
   },
 });
 const agents = new Agents(store, vault, locations, publishMessage, { fetch: providerFetch, network });
+const resources = agents.resources = require('./resource-center.cjs').createResources({store,locations});
 const {waitReason:memoryWaitReason} = require('./memory-organizer.cjs');
 const memory = require('./memory-service.cjs').create({
   store, agents, vault, busy: (id,manual) => {
@@ -381,6 +382,14 @@ function renderBadges(count) {
   if(!count)workbenchWindow?.flashFrame(false);
 }
 handle('snapshot', snapshot);
+handle('resources', async input => {
+  if (quitting || !resources) throw new Error('资源中心暂不可用，请稍后重试。');
+  try { return await resources.rpc(input); }
+  catch (error) {
+    if (/^[\u4e00-\u9fff]/.test(error.message)) throw error;
+    throw new Error('无法读取或更新资源中心，请检查位置连接后重试。');
+  }
+});
 handle('git', async input => {
   if (quitting) throw new Error('工作台正在退出，请稍后重试。');
   if (input?.action === 'message') return suggestGitMessage(input);
@@ -1892,8 +1901,14 @@ async function startSend(value,inputQueueId) {
         runTurn:async (roleId,control)=>{
           const role = job.round === 1 && roleId === selectedRole.id ? selectedRole : roles[roleId];
           const turnContext={...context,discussion:control,teamAssignments:assignments(roleId)};
-          if(role.engine===geminiWebEngine)return geminiWeb.run(chat,role,controller.signal,turnContext,Boolean(value.summary));
-          if(role.engine===slackChatEngine)return slackChat.run(chat,role,slackText,controller.signal);
+          if (role.engine===geminiWebEngine || role.engine===slackChatEngine) {
+            const entry=resources?.track({chatId:chat.id,projectId:project.id,roleId,locationId:role.locationId,
+              kind:'external',signal:controller.signal});
+            try {
+              return await (role.engine===geminiWebEngine ? geminiWeb.run(chat,role,controller.signal,turnContext,Boolean(value.summary)) :
+                slackChat.run(chat,role,slackText,controller.signal));
+            } finally { entry?.close(); }
+          }
           const targets = candidateRoles(roleId).map(target => ({id: target.id, name: target.name}));
           turnContext.invitationOffer = invitations.offer(targets, invitePolicy().limit.value - invited.size);
           const result = await agents.run(chat.id,role,structuredClone(project),controller.signal,Boolean(value.summary),turnContext);
@@ -2141,6 +2156,7 @@ async function tools(projectId, directoryIndex, chatId, treeRoot) {
   let manager = terminalManagers.get(location.id);
   if (!manager) { manager = new ProjectTerminals(facade, value => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('desk:terminal', value); phoneBridge?.broadcast('desk:terminal', value); }); terminalManagers.set(location.id, manager); }
   else manager.backend = facade;
+  manager.resources = resources;
   const loc = { kind: location.type === 'local' ? 'local' : 'remote', path: projectPath,
     locationId:location.id, workspacePath:directory.path, chatId };
   return { manager, facade, project: { ...project, locations: [loc] }, loc };
@@ -2577,7 +2593,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
     catch (error) { console.error('Could not close phone bridge:', error); }
     try { await mcpTunnels.close(); }
     catch (error) { console.error('Could not close MCP tunnels:', error); }
-    const cleanup = [() => store.close(), () => quotaConsole.close(), () => accountUsage.close(),
+    const cleanup = [() => resources?.close(), () => store.close(), () => quotaConsole.close(), () => accountUsage.close(),
       () => cliUpdates.close(), () => claudeUpdater.close(), () => locations.close(), () => backend.stop(), () => keepAwake.dispose()];
     for (const close of cleanup) {
       try { close(); } catch (error) { console.error('Workbench exit cleanup failed:', error); }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Brain } from 'lucide-react'
+import { Activity, Brain } from 'lucide-react'
 import '../../workbench/memory-policy.js'
 import '../../workbench/memory-ui.js'
 import '../../workbench/memory-ui.css'
+import '../../workbench/resource-ui.js'
 import { BookOpen, Folder, List, MapPin, Menu, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
@@ -35,6 +36,7 @@ import './styles/index.css'
 import './styles/workspace-tools.css'
 import './styles/mobile-v2.css'
 import './styles/git.css'
+import '../../workbench/resource-ui.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function subscribeColorScheme(notify: () => void) {
@@ -131,6 +133,11 @@ function App() {
       [chat.name, chat.lastMessage?.text || '', ...chat.roleIds.map(id => snapshot?.roles.find(role => role.id === id)?.name || '')]
         .some(value => value.toLowerCase().includes(needle))))
   const chat = chats.find((item) => item.id === selectedChat) || filtered[0] || chats[0]
+  const resourceTrigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (connection !== 'ready' || !resourceTrigger.current) return
+    return window.deskResources.mount(resourceTrigger.current, () => showingChat ? chat?.id : undefined)
+  }, [connection, showingChat, chat?.id])
   // Keep the current workspace stable when concurrent Git tasks reorder the conversation list.
   useEffect(() => {
     if (chat && !selectedChat) setChat(chat.id)
@@ -359,6 +366,7 @@ function App() {
           })}
         </div>}
       </div>
+      <button type="button" ref={resourceTrigger} className="rs-toggle" aria-label="资源中心" title="资源中心" aria-haspopup="dialog"><Activity /></button>
       {showingChat && chat && <Button variant="ghost" size="icon-sm" aria-label="搜索消息" title="搜索消息" aria-haspopup="dialog"
         onClick={() => setDialog('message-search')}><Search /></Button>}
       {showingChat && chat && <Button variant="ghost" size="icon-sm" aria-label="对话设置" title="对话设置"
@@ -436,6 +444,7 @@ function App() {
         <Button ref={mobileReading.closeReading} variant="ghost" size="sm" onClick={() => mobileReading.toggleReading(false)}>退出阅读</Button>
       </header>}
       {error && <p className="workspace-error" role="alert">{error}</p>}
+      <button type="button" id="resource-delay" key={'resources-' + chat?.id} hidden />
       {chat && snapshot ? <>{currentRun ? <RunConversation key={chat.id + ':' + currentRun.id} chat={chat} run={currentRun}
         roles={snapshot.roles} onTaskOutput={openTaskOutput} close={() => setRunView(undefined)} /> :
         <History key={'history-' + chat.id} chat={chat} roles={snapshot.roles} onWorkflowProposal={openWorkflowProposal}

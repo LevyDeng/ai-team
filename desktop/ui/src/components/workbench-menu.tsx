@@ -1,5 +1,5 @@
 import { useState, type Ref } from 'react'
-import { ArrowLeft, ChartNoAxesColumnIncreasing, CircleHelp, Coffee, Ellipsis, LogOut, Palette, RotateCw } from 'lucide-react'
+import { Activity, ArrowLeft, ChartNoAxesColumnIncreasing, CircleHelp, Coffee, Ellipsis, LogOut, Palette, RotateCw } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { actionError, desk, themePreferences, type ThemePreference, type WorkspaceSnapshot } from '@/api/desk'
 import { Button } from '@/components/ui/button'
@@ -83,6 +83,9 @@ export function WorkbenchMenu({ settings, triggerRef, openUsage }: {
       <div className="app-menu-group">
         <Button variant="ghost" size="sm" disabled={!settings} onClick={() => { setOpen(false); openUsage() }}>
           <ChartNoAxesColumnIncreasing data-icon="inline-start" aria-hidden="true" />帐号用量
+        </Button>
+        <Button variant="ghost" size="sm" disabled={!desk || pending} onClick={() => { setOpen(false); window.deskResources.open() }}>
+          <Activity data-icon="inline-start" aria-hidden="true" />资源中心
         </Button>
         {actionGroups[0].map(renderAction)}
         <Button variant="ghost" size="sm" disabled={!desk || pending} onClick={() =>

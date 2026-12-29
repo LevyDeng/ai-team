@@ -67,12 +67,18 @@ class InteractiveAgents {
     if(role.engine==='claude'&&!nativeSession.resumed&&!nativeSession.record.confirmed){nativeSession.record.id=id;this.store.save();}
     const overview = createOverviewTools({store:this.store, projectId:project.id, chatId, roleId});
     const worktrees = createWorktreeTools({store:this.store,locations:this.locations,projectId:project.id,chatId,roleId});
-    const context = [buildPrompt(role, project, nativeSession.context({...chat, discussion:undefined, overviewInstruction:overview.instruction})),
-      worktrees.instruction,nativeSession.instructions()].filter(Boolean).join('\n\n');
-    fs.mkdirSync(home, {recursive:true});
+    const resources = require('./resource-tools.cjs').createResourceTools({center:this.agents.resources,
+      store:this.store,chatId,projectId:project.id,role,kind:'interactive'});
     const contextFile = path.join(home, 'context.txt');
-    fs.writeFileSync(contextFile, context, {mode:0o600});
+    let context;
+    try {
+      context = [buildPrompt(role, project, nativeSession.context({...chat, discussion:undefined, overviewInstruction:overview.instruction})),
+        worktrees.instruction,resources?.instruction,nativeSession.instructions()].filter(Boolean).join('\n\n');
+      fs.mkdirSync(home, {recursive:true});
+      fs.writeFileSync(contextFile, context, {mode:0o600});
+    } catch (error) { resources?.session.close(); throw error; }
     const entry = {info:{id,chatId,projectId:project.id,roleId,state:'opening',engine:role.engine,taskState:'unknown',inputReady:false,nativeSessionId:nativeSession.id},nativeSession,role,output:'',sequence:0,home,secrets:[],transport:null,records:new Set(),logical:[],turn:0};
+    entry.resources=resources;
     entry.skillScope=this.agents.skills?.scope(chatId,roleId,'interactive:'+id);
     this.entries.set(id,entry);
     for(const [oldId,old] of this.entries)if(oldId!==id&&old.info.chatId===chatId&&old.info.roleId===roleId&&old.info.state==='ended')this.entries.delete(oldId);
@@ -92,6 +98,7 @@ class InteractiveAgents {
     };
     entry.end = error => {
       if (entry.info.state === 'ended'||entry.ending) return;entry.ending=true;
+      resources?.session.close();
       clearInterval(entry.historyTimer);entry.reader?.poll();
       error||=entry.nativeSessionError;
       if(entry.skillScope)this.agents.skills.closeTask(entry.skillScope.taskId);entry.skillBridge?.close();
@@ -107,7 +114,7 @@ class InteractiveAgents {
     notify();
     try {
       if (location.type === 'local') {
-        const prepared = entry.prepared = await this.agents.prepareLocal(role,home,project,entry.skillScope,undefined,nativeSession,undefined,{overview,worktrees});
+        const prepared = entry.prepared = await this.agents.prepareLocal(role,home,project,entry.skillScope,undefined,nativeSession,undefined,{overview,worktrees,resources});
         if (role.engine === 'codex') {
           const version = require('./codex-diagnostics.cjs').version(prepared.executable);
           const [major, minor] = version.split('.').map(Number);
@@ -123,6 +130,7 @@ class InteractiveAgents {
         if (/\.cmd$/i.test(prepared.executable)) throw new Error('Choose a native agent executable instead of a command shim.');
         entry.reader=new NativeHistory({root:role.engine==='claude'?prepared.env.CLAUDE_CONFIG_DIR:prepared.env.CODEX_HOME,engine:role.engine,session:nativeSession.id,originator:prepared.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,start:nativeSession.resumed?nativeSession.record.createdAt:Date.now(),fromEnd:nativeSession.resumed,exactSession:nativeSession.resumed,event:(row,record)=>this.sync(entry,row,record)});if(nativeSession.resumed)entry.reader.poll();
         const pty = this.spawn(prepared.executable,args,{cwd:directory.path,env:prepared.env,name:'xterm-256color',cols:100,rows:30,...(process.platform==='win32'&&{useConptyDll:true})});
+        resources?.session.process(pty.pid);
         entry.transport = {write:data=>pty.write(data),resize:(cols,rows)=>pty.resize(cols,rows),close:()=>pty.kill(),
           force:()=>new Promise(resolve=>{
             if(process.platform==='win32'){
@@ -140,13 +148,14 @@ class InteractiveAgents {
         }
         const remote = await this.locations.runner(location.id, directory.path, directory.gitWorktree);
         if (entry.info.state === 'ended' || this.closed) throw new Error('Interactive terminal was closed during startup.');
+        if (resources) this.agents.resources.watch(location.id);
         const mcpTargets = role.allowLocationTools === false ? [] : project.directories.map(d=>this.store.get('locations',d.locationId)).filter(l=>l.control==='windows-mcp').map(l=>({url:l.mcpUrl,token:this.vault.get('mcp:'+l.id)}));
         if (role.allowLocationTools !== false && !location.managed && location.os === 'linux' && this.agents?.mcpTunnels) {
           const tunnelTarget = await this.agents.mcpTunnels.ensureForAgent(location.id);
           if (tunnelTarget) mcpTargets.push(tunnelTarget);
         }
         const local = typeof remote.client.forwardIn === 'function' && await require('./mcp-tools.cjs').createTools({...project,directories:[]}, this.store, this.locations, {
-          service:this.agents.skills, scope:entry.skillScope, overview, worktrees,
+          service:this.agents.skills, scope:entry.skillScope, overview, worktrees, resources,
         });
         if (local) {
           try { entry.skillBridge = await require('../reverse-routes.cjs').expose(remote.client,local); }
@@ -158,10 +167,13 @@ class InteractiveAgents {
         if (entry.info.state === 'ended' || this.closed) { stream.close(); throw new Error('Interactive terminal was closed during startup.'); }
         const decoder = new StringDecoder('utf8');
         stream.on('data',data=>write(decoder.write(data)));
-        let control='';const controlDecoder=new StringDecoder('utf8');stream.stderr.on('data',data=>{
+        let control='';const controlDecoder=new StringDecoder('utf8');
+        const monitor=require('./resource-remote.cjs').receiver(resources?.session,data=>{
           control+=controlDecoder.write(data);if(control.length>2*1024*1024){control='';return;}
           let split;while((split=control.indexOf('\n'))>=0){const line=control.slice(0,split);control=control.slice(split+1);try{const frame=JSON.parse(line);if(frame.type==='relay-history'){this.sync(entry,frame.row,frame.record);continue;}}catch{}write(line+'\r\n');}
         });
+        stream.stderr.on('data',monitor.write);
+        stream.stderr.once('end',monitor.flush);
         stream.on('error',error=>entry.end(error));stream.on('close',()=>{write(decoder.end());entry.end();});
         entry.exited = new Promise(resolve => {
           stream.once('close', resolve);
@@ -175,7 +187,7 @@ class InteractiveAgents {
             return result;
           }};
         entry.secrets = mcpTargets.map(t=>t.token).filter(Boolean);
-        stream.write(JSON.stringify({interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,promptCacheTtl:role.promptCacheTtl,nativeCompactTokens:nativeCompactionTokens(role),managed:Boolean(location.managed),gitWorktree:directory.gitWorktree,gitReadOnly:role.permission==='read-only',mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
+        stream.write(JSON.stringify({resourceToken:monitor.token,interactive:true,syncHistory:true,nativeSessionId:nativeSession.id,nativeSessionStart:nativeSession.record.createdAt,resuming:nativeSession.resumed,cwd:directory.path,command:[role.executable||role.engine,...interactiveArgs(role,'__RELAY_CONTEXT__',nativeSession)],context,input:'',jobId:id,roleId:role.id,engine:role.engine,promptCacheTtl:role.promptCacheTtl,nativeCompactTokens:nativeCompactionTokens(role),managed:Boolean(location.managed),gitWorktree:directory.gitWorktree,gitReadOnly:role.permission==='read-only',mcpTargets,proxy:this.network?.policy(role)||{mode:'system',url:''}})+'\n');
       }
       if (entry.info.state !== 'ended') { entry.info.state='ready';notify(); }
       return id;
@@ -210,6 +222,7 @@ class InteractiveAgents {
     }
     if(event.state){
       const previous=entry.info.taskState;entry.info.taskState=event.state;
+      if (previous!==event.state && ['completed','interrupted','failed'].includes(event.state)) entry.resources?.session.endTurn();
       if(entry.screenText)this.screen(entry.info.id,entry.screenText);
       if(['completed','interrupted','failed'].includes(event.state))for(const item of entry.logical)if(item.message.kind==='assistant'&&item.message.status==='running'){item.message.status=event.state==='completed'?'complete':event.state==='failed'?'failed':'interrupted';this.message({chatId:entry.info.chatId,message:item.message});}
       if(event.state==='completed')entry.nativeSession.endInteractive('completed');this.store.scheduleSave();this.emit({type:'state',info:{...entry.info}});
