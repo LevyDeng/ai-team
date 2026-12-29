@@ -658,6 +658,9 @@ class PhoneBridge {
       this.config.port = p;
     }
     this._saveConfig();
+    for (const client of this.clients.values()) {
+      if (client.publicOrigin && !this._publicAllowed(client.publicOrigin)) client.conn.close(1001, 'Public access changed');
+    }
     if (tunnelChanged) await this._syncPublicTunnel();
     this.emit?.();
     return this.status();
@@ -715,6 +718,11 @@ class PhoneBridge {
     return device;
   }
 
+  _publicAllowed(origin) {
+    return this.config.remoteEnabled && this.config.publicBaseUrl &&
+      (!origin || origin === this.config.publicBaseUrl);
+  }
+
   _handleUpgrade(req, socket, head) {
     const url = new URL(req.url || '/', LOOPBACK_BASE);
     if (!url.pathname.endsWith('/api/ws')) {
@@ -723,10 +731,9 @@ class PhoneBridge {
       return;
     }
     const origin = req.headers.origin;
-    const expectedOrigin = req.headers['x-forwarded-prefix'] === '/app'
-      ? this.config.publicBaseUrl
-      : `${req.socket.encrypted ? HTTPS_SCHEME : HTTP_SCHEME}${req.headers.host}`;
-    if (origin && origin !== expectedOrigin) {
+    const expectedOrigin = `${req.socket.encrypted ? HTTPS_SCHEME : HTTP_SCHEME}${req.headers.host}`;
+    const forwarded = req.headers['x-forwarded-prefix'] === '/app';
+    if (forwarded ? !this._publicAllowed(origin) : origin && origin !== expectedOrigin) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -742,7 +749,7 @@ class PhoneBridge {
     if (!conn) return;
 
     const clientId = crypto.randomUUID();
-    const client = { id: clientId, deviceId: device.id, conn, sender: null };
+    const client = { id: clientId, deviceId: device.id, conn, sender: null, publicOrigin: forwarded ? this.config.publicBaseUrl : null };
     client.sender = new VirtualSender(client, () => this._hasDeviceAccess(client.deviceId));
     this.clients.set(clientId, client);
     this.emit?.();
@@ -757,7 +764,7 @@ class PhoneBridge {
     });
 
     conn.on('message', (data, isBinary) => {
-      if (isBinary) return;
+      if (isBinary || (client.publicOrigin && !this._publicAllowed(client.publicOrigin))) return;
       if (!this._hasDeviceAccess(client.deviceId)) {
         this._refreshDeviceAccess();
         return;
@@ -831,6 +838,9 @@ class PhoneBridge {
     const url = new URL(req.url || '/', LOOPBACK_BASE);
     const pathname = url.pathname;
     const forwardedPrefix = req.headers['x-forwarded-prefix'] === '/app' ? '/app' : '';
+    if (forwardedPrefix && !this._publicAllowed(req.headers.origin)) {
+      return jsonRes(res, 403, { error: '请检查电脑端公网访问开关和网关域名。' });
+    }
     const fetchSite = req.headers['sec-fetch-site'];
     if (pathname.startsWith('/api/') && fetchSite && !['same-origin', 'none'].includes(fetchSite)) {
       return jsonRes(res, 403, { error: '请从当前工作台页面发起请求。' });

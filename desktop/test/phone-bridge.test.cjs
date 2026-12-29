@@ -431,6 +431,12 @@ test('PhoneBridge public tunnel sync and MCP gateway /app/ HTTP + WebSocket prox
   t.after(() => keySocket.close());
   assert.equal(JSON.parse(await keySocket.nextMessage()).deviceName, 'Gateway Key');
 
+  const closePromise = keySocket.waitClose();
+  await bridge.updateSettings({ remoteEnabled: false });
+  assert.equal((await closePromise).code, 1001);
+  assert.equal((await drain(await fetch(gwBase + '/app/api/health'))).status, 403);
+  assert.equal((await drain(await fetch(HTTP + LOCAL_HOST + ':' + bridge.listeningPort + '/api/health'))).status, 200);
+
   // decodeRpcArgs unit check
   assert.deepEqual(decodeRpcArgs(['a', null, 'c'], [1]), ['a', undefined, 'c']);
 });
