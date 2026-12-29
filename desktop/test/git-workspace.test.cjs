@@ -198,6 +198,259 @@ test('Bound subdirectories isolate conversations, enforce activity guards and pr
   assert.equal(run(root,'branch','--list','feat/isolation').trim(),'feat/isolation');
 });
 
+test('Switches preserve dirty files, record visits once per checkout and never occupy historical trees',async t=>{
+  const {root,chat,peer,api,busy,rpc,change,write,store} = fixture(t);
+  write('one.txt','main edits');
+  const {binding} = await change('worktree-add',{name:'feat/history',bind:true});
+  const trees = () => rpc('trees');
+  assert.equal(chat.messages.length,1);
+  assert.equal(chat.messages[0].kind,'system');
+  assert.equal(chat.messages[0].worktreeSwitch,true);
+  assert.ok(chat.messages[0].text.includes(binding.head.slice(0,8)));
+  assert.ok(chat.messages[0].text.includes('main') && chat.messages[0].text.includes('feat/history'));
+  assert.equal(require('../workbench/conversations.cjs').historyFor(chat,{},true).length,0);
+  let result = await trees();
+  assert.equal(result.history.length,1);
+  assert.equal(result.history[0].root,root);
+  const main = result.entries.find(tree=>tree.main);
+  assert.deepEqual(main.chats.map(item=>item.id),[peer.id]);
+  assert.deepEqual(main.previousChats.map(item=>item.id),[chat.id]);
+  const back = {root,historyId:result.history[0].id,targetToken:main.token};
+  const childFile = path.join(binding.path,'one.txt');
+  fs.writeFileSync(childFile,'child edits');
+  chat.nativeSessions = {actor:{id:'native'}};
+  await change('bind',{root:binding.root});
+  assert.equal(chat.messages.length,1);
+  assert.equal(chat.nativeSessions.actor.id,'native');
+  busy.add(chat.id);
+  assert.match((await trees()).switchBlocked,/结束当前任务/);
+  await assert.rejects(change('bind',back),/结束当前任务/);
+  busy.clear();
+  chat.inputQueue = [{state:'pending'}];
+  await assert.rejects(change('bind',back),/排队消息/);
+  chat.inputQueue = [];
+  chat.scheduledTasks = [{kind:'message'}];
+  await assert.rejects(change('bind',back),/定时任务/);
+  chat.scheduledTasks = [];
+  await assert.rejects(change('bind',{...back,historyId:'forged'}),/历史工作树/);
+  await assert.rejects(change('bind',{...back,targetToken:'stale'}),/刷新/);
+  await assert.rejects(change('bind',{...back,token:'stale'}),/刷新/);
+  const old = structuredClone(chat);
+  const save = store.save;
+  store.save = () => { throw new Error('write failed'); };
+  await assert.rejects(change('bind',back),/write failed/);
+  assert.deepEqual(chat,old);
+  store.save = save;
+  await change('bind',back);
+  assert.equal(chat.nativeSessions,undefined);
+  assert.equal((await api.directory('p',0,chat.id)).path,root);
+  assert.equal(fs.readFileSync(path.join(root,'one.txt'),'utf8'),'main edits');
+  assert.equal(fs.readFileSync(childFile,'utf8'),'child edits');
+  result = await trees();
+  assert.deepEqual(result.history.map(item=>item.branch),['feat/history']);
+  assert.equal(result.entries[1].chats.length,0);
+  assert.deepEqual(result.entries[1].previousChats.map(item=>item.id),[chat.id]);
+  assert.deepEqual((await rpc('trees',{chatId:peer.id})).history,[]);
+  await change('bind',{root:binding.root,historyId:result.history[0].id});
+  await change('bind');
+  assert.equal(chat.messages.length,4);
+  assert.deepEqual((await trees()).history.map(item=>item.branch),['feat/history']);
+});
+
+test('Historical return follows a moved checkout, refuses a reused path, and retains a removed entry',async t=>{
+  const {base,chat,git,rpc,change} = fixture(t);
+  const {binding} = await change('worktree-add',{name:'history/one',bind:true});
+  await change('bind');
+  const historyId = (await rpc('trees')).history[0].id;
+  const moved = path.join(base,'moved');
+  git('worktree','move',binding.root,moved);
+  assert.equal((await rpc('trees')).history[0].currentRoot,moved);
+  await change('bind',{root:moved,historyId});
+  assert.equal(chat.gitWorktrees[0].root,moved);
+  await change('bind');
+  const target = (await rpc('trees')).entries[1];
+  const before = (await rpc('trees')).history[0];
+  await change('worktree-remove',{root:moved,targetToken:target.token});
+  assert.equal((await rpc('trees')).history[0].status,'removed');
+  git('worktree','add',moved,'history/one');
+  const replacement = await rpc('trees');
+  assert.equal(replacement.history[0].status,'replaced');
+  assert.equal(replacement.entries[1].previousChats,undefined);
+  await assert.rejects(change('bind',{root:moved,historyId:before.id}),/历史工作树/);
+  assert.deepEqual(chat.gitWorktrees,[]);
+  assert.equal(chat.messages.length,4);
+});
+
+test('Active checkout replacement cannot redirect a role, and recovery preserves historical identity',async t=>{
+  const {base,root,api,chat,git,change,rpc} = fixture(t);
+  const {binding} = await change('worktree-add',{name:'active',bind:true});
+  git('worktree','remove',binding.root);
+  git('worktree','add',binding.root,'active');
+  await assert.rejects(api.validate(chat),/身份/);
+  await assert.rejects(api.directory('p',0,chat.id),/身份/);
+  await rpc('bind',{confirm:true});
+  assert.equal((await rpc('trees')).history[0].status,'replaced');
+  await change('bind',{root:binding.root});
+  const away = path.join(base,'temporarily-offline');
+  fs.renameSync(root,away);
+  try { await rpc('bind',{confirm:true}); }
+  finally { fs.renameSync(away,root); }
+  assert.deepEqual(chat.gitWorktrees,[]);
+  const restored = await rpc('trees');
+  assert.equal(restored.history[0].status,'available');
+  assert.equal(restored.history[1].status,'replaced');
+  assert.equal(restored.entries[1].previousChats.length,1);
+});
+
+test('All directories of one repository move together, while other repositories retain their own active tree',async t=>{
+  const {root,base,chat,project,api,git,run,rpc,change} = fixture(t,{sub:'client'});
+  fs.mkdirSync(path.join(root,'server'));
+  fs.writeFileSync(path.join(root,'server','index'),'server');
+  git('add','server');git('commit','-m','add server');
+  const other = path.join(base,'other');
+  fs.mkdirSync(other);
+  run(other,'init','-b','main');
+  run(other,'-c','user.name=Tester','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','--allow-empty','-m','init');
+  project.directories.push({locationId:'local',path:path.join(root,'server')},{locationId:'local',path:other});
+  await assert.rejects(api.createChat('p',[{directory:0,mode:'new',name:'first'},{directory:1,mode:'new',name:'second'}],
+    null,()=>assert.fail()),/一个工作树/);
+  assert.equal(git('branch','--list','first'),'');
+  const {binding} = await change('worktree-add',{name:'client-task',bind:true});
+  assert.equal(chat.gitWorktrees.length,2);
+  assert.equal((await api.directory('p',1,chat.id)).path,path.join(binding.root,'server'));
+  assert.equal((await rpc('trees',{directory:1})).history.length,1);
+  assert.equal((await rpc('trees',{directory:1})).entries[0].chats.some(item=>item.id===chat.id),false);
+  const {binding:otherTree} = await rpc('worktree-add',{directory:2,name:'other-task',bind:true,confirm:true});
+  assert.equal(chat.gitWorktrees.length,3);
+  await api.validate(chat);
+  await rpc('bind',{directory:1,confirm:true});
+  assert.equal(chat.gitWorktrees.length,1);
+  assert.equal((await api.directory('p',2,chat.id)).path,otherTree.root);
+  assert.deepEqual((await rpc('trees',{directory:2})).history.map(item=>item.root),[other]);
+  const [past] = (await rpc('trees',{directory:1})).history;
+  await rpc('bind',{directory:1,root:binding.root,historyId:past.id,confirm:true});
+  assert.equal((await api.directory('p',0,chat.id)).path,binding.path);
+  const fresh = await api.createChat('p',[{directory:1,mode:'bind',root:binding.root}],null,items=>items);
+  assert.equal(fresh.length,2);
+  chat.gitWorktrees = [fresh[0]];
+  await assert.rejects(api.validate(chat),/不同工作树/);
+  assert.equal((await rpc('trees')).mixed,true);
+  await change('bind',{root:binding.root});
+  await api.validate(chat);
+  assert.equal((await rpc('trees')).mixed,false);
+});
+
+test('A missing sibling directory prevents a partial switch but never prevents releasing a broken binding',async t=>{
+  const {root,base,chat,project,git,change,rpc} = fixture(t,{sub:'client'});
+  const {binding:older} = await change('worktree-add',{name:'without-server'});
+  const server = path.join(root,'server');
+  fs.mkdirSync(server);
+  fs.writeFileSync(path.join(server,'worker'),'source');
+  git('add','server');git('commit','-m','server');
+  project.directories.push({locationId:'local',path:server});
+  await assert.rejects(change('bind',{root:older.root}),/对应子目录/);
+  assert.equal(chat.gitWorktrees,undefined);
+  assert.equal(chat.messages.length,0);
+  const {binding:active} = await change('worktree-add',{name:'with-server',bind:true});
+  assert.equal(chat.gitWorktrees.length,2);
+  assert.equal(chat.gitWorktreeHistory.length,1);
+  const moved = path.join(base,'outside');
+  fs.renameSync(server,moved);
+  try {
+    await assert.rejects(change('bind',{root:older.root}),/项目目录已失效/);
+    assert.equal(chat.gitWorktrees[0].root,active.root);
+    await rpc('bind',{confirm:true});
+    assert.deepEqual(chat.gitWorktrees,[]);
+  } finally { fs.renameSync(moved,server); }
+  assert.equal((await rpc('trees')).history[0].branch,'with-server');
+});
+
+test('Worktree MCP exposes only the current chat and location and rechecks permissions on every call',async t=>{
+  const {chat,root,project,store,state,rpc,change} = fixture(t);
+  const role = {id:'member',locationId:'local'};
+  state.roles = [role];
+  chat.roleIds = [role.id];
+  const controller = new AbortController();
+  const {createWorktreeTools} = require('../workbench/worktree-tools.cjs');
+  const worktrees = createWorktreeTools({store,locations:{},projectId:project.id,chatId:chat.id,roleId:role.id,signal:controller.signal});
+  const bridge = await require('../workbench/mcp-tools.cjs').createTools({directories:[]},store,{},{worktrees});
+  t.after(()=>bridge.close());
+  const call = async (name,args={}) => {
+    const response = await fetch(bridge.url,{method:'POST',headers:{authorization:'Bearer '+bridge.token},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:name?'tools/call':'tools/list',params:{name,arguments:args}})});
+    const {result} = await response.json();
+    assert.ok(!result.isError,result.content?.[0]?.text);
+    return name ? JSON.parse(result.content[0].text) : result.tools;
+  };
+  const listing = await call();
+  assert.deepEqual(listing.map(t=>t.name),['worktree_current','worktree_history']);
+  assert.ok(listing.every(t=>t.annotations.readOnlyHint && !t.inputSchema.additionalProperties));
+  assert.equal((await call('worktree_current')).root,root);
+  const first = await change('worktree-add',{name:'first',bind:true});
+  const second = await change('worktree-add',{name:'second',bind:true});
+  const current = await call('worktree_current');
+  assert.equal(current.bound,true);
+  assert.equal(current.path,second.binding.path);
+  assert.equal(current.branch,'second');
+  const page = await call('worktree_history',{limit:1});
+  assert.equal(page.total,2);
+  assert.equal(page.nextOffset,1);
+  assert.equal(page.items[0].root,first.binding.root);
+  assert.equal(page.items[0].id,undefined);
+  assert.equal((await call('worktree_history',{offset:1})).items[0].branch,'main');
+  assert.doesNotMatch(JSON.stringify([current,page]),/previousChats|gitWorktreeHistory|treeId|token|messages|Other/);
+  project.directories.push({locationId:'ssh',path:'/server'});
+  await assert.rejects(worktrees.call('worktree_current',{directory:1}),/无法查询/);
+  for (const args of [{chatId:'other'},{projectId:'p'},{root},{limit:21},{offset:-1},{directory:0.5},[],null]) {
+    await assert.rejects(worktrees.call('worktree_history',args),/参数无效/);
+  }
+  await assert.rejects(worktrees.call('bind',{}),/参数无效/);
+  await assert.rejects(worktrees.call('worktree_current',{limit:1}),/参数无效/);
+  role.enabled = false;
+  assert.deepEqual(await call(),[]);
+  role.enabled = true;
+  chat.roleIds = [];
+  await assert.rejects(worktrees.call('worktree_current'),/无法查询/);
+  chat.roleIds = [role.id];chat.disbandedAt = 1;
+  assert.deepEqual(await call(),[]);
+  delete chat.disbandedAt;
+  controller.abort();
+  await assert.rejects(worktrees.call('worktree_history'),/无法查询/);
+  assert.equal((await rpc('status')).root,second.binding.root);
+});
+
+test('A real ACP participant can query worktree state and detached tasks lose access on revocation',async t=>{
+  let store;
+  t.after(()=>store?.close());
+  const {base,root} = fixture(t);
+  const {Store} = require('../workbench/store.cjs');
+  const {Agents} = require('../workbench/agents.cjs');
+  const {createWorktreeTools} = require('../workbench/worktree-tools.cjs');
+  const {readWorktreeScope} = require('../workbench/workspace-db.cjs');
+  store = new Store(path.join(base,'data'),root);
+  const role = store.saveRole({...store.state.roles[0],id:undefined,name:'Reader',engine:'codebuddy',provider:'native',
+    executable:path.join(__dirname,'fixtures/acp-agent.cjs'),model:'fixture-model',permission:'read-only',
+    codexLoginSource:'isolated',allowLocationTools:false});
+  const project = store.saveProject({name:'Workspace',roleIds:[role.id],directories:[{locationId:'local',path:root}]});
+  const chat = store.createChat({projectId:project.id,name:'Task',roleIds:[role.id]});
+  const target = {chatId:chat.id,projectId:project.id};
+  await new GitService({store}).rpc({...target,action:'worktree-add',name:'active',bind:true,confirm:true});
+  const user = store.message(chat.id,{kind:'user',status:'accepted',text:'WORKTREE_TOOLS_FIXTURE'});
+  const agents = new Agents(store,{get:()=>''},{},()=>{});
+  try {
+    const result = await agents.run(chat.id,role,projectForChat(project,chat),new AbortController().signal,false,{taskId:user.id});
+    assert.equal(result.status,'complete',result.note);
+    assert.equal(result.text,'active / main');
+  } finally { agents.close(); }
+  const worker = {state:structuredClone(store.state),get:store.get,readWorktreeScope:(...args)=>store.database.use(db=>readWorktreeScope(db,...args))};
+  const tools = createWorktreeTools({store:worker,locations:{},...target,roleId:role.id});
+  assert.equal((await tools.call('worktree_current')).branch,'active');
+  chat.roleIds = [];
+  store.save();
+  assert.deepEqual(tools.list(),[]);
+  await assert.rejects(tools.call('worktree_history'),/无法查询/);
+});
+
 test('Recorded origins follow nested checkouts without binding, compare and merge only into the verified parent', async t => {
   const {root,run,chat,rpc,change,ref,busy,peer} = fixture(t);
   const trees = async () => (await rpc('trees')).entries;
@@ -553,6 +806,10 @@ test('SQLite preserves verified chat bindings and task summaries and guards chan
   assert.equal(trees.entries[1].origin.parentRoot,root);
   assert.equal(trees.entries[1].origin.baseHead,chat.gitWorktrees[0].baseHead);
   assert.deepEqual(trees.entries[1].chats,[]);
+  assert.equal(trees.history[0].branch,'feat/persist');
+  assert.equal(trees.history[0].status,'available');
+  assert.equal(store.get('chats',chat.id).messages.at(-1).worktreeSwitch,true);
+  assert.equal(store.summary().chats.find(item=>item.id===chat.id).gitWorktreeHistory,undefined);
   store.saveProject({...project,directories:[{locationId:'local',path:base}]});
   assert.ok(fs.existsSync(working.directories[0].path));
 });

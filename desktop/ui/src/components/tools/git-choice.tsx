@@ -35,6 +35,7 @@ export function NewTreeFields({ choice, change, refs, trees, source }: {
         onChange={event => change({...choice,folder:event.target.value})} />
     </label>
     {trees && <p className="git-hint">根目录 <bdi>{trees.parent}</bdi></p>}
+    {trees && trees.groupSize > 1 && <p className="git-hint">此位置有 {trees.groupSize} 个目录属于同一仓库。绑定工作树后，这些目录将一起切换。</p>}
     <p className="git-hint">新工作树从提交创建，不带入未提交的改动，也不会复制本地配置。</p>
   </div>
 }
@@ -80,6 +81,7 @@ function Choice({ project, source, directory, choice, change }: {
           <option value={tree.root} key={tree.root}>{branchName(tree.branch,tree.head)} · {tree.root}</option>)}
       </select>
     </label>}
+    {mode === 'bind' && trees && trees.groupSize > 1 && <p className="git-hint">同一仓库的 {trees.groupSize} 个目录将同步切换，只需设置一次。</p>}
     {choice?.mode === 'new' && <NewTreeFields choice={choice} change={change} refs={refs} trees={trees} />}
     {error && <p role="alert">{error}</p>}
   </div>

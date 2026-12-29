@@ -17,12 +17,20 @@ async function phoneTest(bridge,shot) {
   const status = await bridge.start({port:0,bindHost:'127.0.0.1',persist:false});
   const base = 'http://127.0.0.1:' + status.port;
   const pair = await bridge.createPairing({mode:'lan',baseUrl:base});
-  const phone = new BrowserWindow({show:false,width:390,height:844,useContentSize:true,webPreferences:{
+  const phone = new BrowserWindow({show:false,frame:false,width:390,height:844,useContentSize:true,webPreferences:{
     sandbox:true,contextIsolation:true,backgroundThrottling:false,partition:'git-mobile-test',
   }});
   const page = expression => phone.webContents.executeJavaScript(expression);
+  function viewport(width,height) {
+    // A physical window can round to a different CSS width on scaled Windows displays.
+    phone.setContentSize(width,height);
+    // Keep the phone bridge's viewport mode. Switching a loaded page to mobile resets it to 980px.
+    phone.webContents.enableDeviceEmulation({screenPosition:'desktop',screenSize:{width,height},
+      viewSize:{width,height},viewPosition:{x:0,y:0},deviceScaleFactor:1,scale:1});
+  }
   try {
     await phone.loadURL(base + '/workbench/?ui=v2');
+    viewport(390,844);
     await untilPage(page,'!!document.querySelector("#mobile-pair-input")');
     await page("document.querySelector('#mobile-pair-input').value=" + JSON.stringify(pair.pairing.token) +
       ";document.querySelector('#mobile-pair-form').requestSubmit()");
@@ -35,6 +43,14 @@ async function phoneTest(bridge,shot) {
     await page('document.querySelectorAll(".git-pages button")[3].click()');
     await untilPage(page,'!!document.querySelector(".git-tree")');
     await untilPage(page,'document.querySelectorAll(".git-tree-node").length >= 6');
+    await untilPage(page,'document.querySelector(".git-visit-row strong")?.textContent==="feat/isolated"');
+    await page('window.confirm=()=>true;document.querySelector(".git-visit-row button").click()');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="feat/isolated" && document.querySelector(".git-visit-row strong")?.textContent==="main"');
+    await page('document.querySelector(".git-visit-row button").click()');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="main"');
+    await shot('phone-visits',phone);
+    await page('document.querySelector(".git-visit-heading button").click()');
+    await untilPage(page,'!document.querySelector(".git-visit-list")');
     const plan = '[...document.querySelectorAll(".git-node-select")].find(button => button.textContent.includes("plan/a"))';
     assert(await page(plan + '.closest(".git-children").parentElement.querySelector(".git-node-title").textContent.includes("feat/isolated")'));
     await page(plan + '.click()');
@@ -44,15 +60,18 @@ async function phoneTest(bridge,shot) {
     assert(await page('(() => { const button=' + plan + ';const r=button.getBoundingClientRect();' +
       'return button.contains(document.elementFromPoint(r.x+20,r.y+12)) })()'));
     await shot('phone',phone);
-    assert(await page('innerWidth === 390 && document.documentElement.scrollWidth <= 390 && document.querySelector(".git-panel").scrollWidth <= 390'));
+    const layout = await page('({width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,panel:document.querySelector(".git-panel").scrollWidth})');
+    assert(layout.width===390 && layout.documentWidth<=390 && layout.panel<=390,JSON.stringify(layout));
     assert(await page('[".git-tree-node",".git-tree-controls",".git-forest",".git-scroll"].every(sel => {const el = document.querySelector(sel);return el.scrollWidth <= el.clientWidth + 1})'));
     await page('document.querySelector(".git-locate").click()');
     await untilPage(page,'!!document.querySelector(".git-node-select[aria-current=true][aria-pressed=true]")');
-    phone.setContentSize(320,680);
+    viewport(320,680);
     await untilPage(page,'innerWidth === 320');
+    await page('document.querySelector(".git-visit-heading button").click()');
+    await untilPage(page,'!!document.querySelector(".git-visit-row button")');
     await shot('phone-small',phone);
     assert(await page('document.documentElement.scrollWidth <= 320 && document.querySelector(".git-scroll").scrollWidth <= document.querySelector(".git-scroll").clientWidth + 1'));
-    phone.setContentSize(390,844);
+    viewport(390,844);
     await page('document.querySelectorAll(".git-pages button")[1].click()');
     await untilPage(page,'!!document.querySelector(".git-log button")');
     await page('document.querySelector(".git-log button").click()');
@@ -94,8 +113,10 @@ async function verifyNativePaths({page,chat,role,folder,agents,interactiveAgents
   const {prepareLocal} = agents, {spawn} = interactiveAgents;
   let context, cwd, prepared;
   try {
-    agents.prepareLocal = async (target,home,project) => {
+    agents.prepareLocal = async (target,home,project,_scope,_history,_session,_usage,{worktrees}) => {
       prepared = project.directories[0].path;
+      assert.equal((await worktrees.call('worktree_current')).path,folder);
+      assert.ok((await worktrees.call('worktree_history')).items.some(tree=>tree.branch==='main'));
       context = fs.readFileSync(path.join(home,'context.txt'),'utf8');
       return {executable:'git-test-agent',env:{CLAUDE_CONFIG_DIR:home},extra:[]};
     };
@@ -108,8 +129,14 @@ async function verifyNativePaths({page,chat,role,folder,agents,interactiveAgents
     assert.equal(cwd,folder);
     assert.equal(prepared,folder);
     assert.ok(context.includes('Working directory for this role: ' + folder));
+    assert.ok(context.includes('worktree_current') && context.includes('worktree_history'));
     assert.ok(chat.nativeSessions?.[role.id]);
+    await page('document.querySelectorAll(".git-pages button")[3].click();document.querySelector(".git-summary button").click()');
+    await untilPage(page,'document.querySelector(".git-visits .git-warning")?.textContent.includes("交互连接")');
+    assert(await page('!!document.querySelector(".git-visit-row button:disabled") && !document.querySelector(".git-visit-row button:enabled")'));
     await page('window.desk["agent-terminal-close"](' + JSON.stringify(id) + ')');
+    await page('document.querySelector(".git-summary button").click()');
+    await untilPage(page,'!!document.querySelector(".git-visit-row button:enabled")');
   } finally {
     agents.prepareLocal = prepareLocal;
     interactiveAgents.spawn = spawn;
@@ -215,11 +242,21 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
       assert(await page('document.querySelector(".git-node-title").getBoundingClientRect().bottom <= document.querySelector(".git-node-meta").getBoundingClientRect().top'));
       await shot('legacy-tree');
       const linked = store.state.chats.find(item=>item.name==='Git bound chat');
+      await page('window.confirm=()=>true;document.querySelector(".git-node-select").click()');
+      await untilPage(page,'document.querySelector(".git-tree h3")?.textContent==="main"');
+      await page('[...document.querySelectorAll(".git-tree button")].find(button=>button.textContent.trim()==="恢复默认").click()');
+      await untilPage(page,'document.querySelector(".git-visit-row strong")?.textContent==="legacy/branch"');
+      await untilPage(page,'document.querySelector(".system-message.git-switch-notice")?.textContent.includes("legacy/branch")');
+      await page('document.querySelector(".git-visit-row button").click()');
+      await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="legacy/branch"');
+      assert.equal(linked.messages.filter(m=>m.worktreeSwitch).length,2);
+      await shot('legacy-visits');
       const basicTarget = JSON.stringify({...target,chatId:linked.id});
       await page('window.deskGit.render(document.getElementById("git-tools"),window.desk,' + basicTarget +
         ',{id:' + JSON.stringify(linked.id) + '},' + JSON.stringify(project.directories[0]) + ',{enabled:false})');
       await page('document.querySelectorAll("#git-tools .tool-actions button")[2].click()');
       await untilPage(page,'document.querySelector("#git-tools .git-basic-children")?.textContent.includes("legacy/branch")');
+      assert(await page('document.querySelector(".git-basic-visits")?.textContent.includes("切回")'));
       await shot('basic-tree');
       await page('document.querySelector("#git-tools .git-basic-node > button").click()');
       await untilPage(page,'document.querySelector("#git-tools .git-basic-children").hidden');
@@ -269,6 +306,17 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
     assert.equal((await readFile(other.id)).path,path.join(root,'index.ts'));
     await click('工作树');
     await untilPage(page,'document.querySelectorAll(".git-tree-node").length===2');
+    await untilPage(page,'document.querySelector(".git-switch-notice")?.textContent.includes("feat/isolated")');
+    assert(await page('document.querySelector(".git-visit-row strong").textContent==="main"'));
+    await click('切回','.git-visit-row button');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="main"');
+    await page('document.querySelector(".git-children .git-node-select").click()');
+    await untilPage(page,'document.querySelector(".git-previous-chats")?.textContent.includes("本对话")');
+    await page('document.querySelector(".git-previous-chats summary").click()');
+    await shot('visits');
+    await click('切回','.git-visit-row button');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="feat/isolated"');
+    assert.equal(chat.messages.filter(item=>item.worktreeSwitch).length,3);
     assert(await page('document.querySelector(".git-children [data-edge=recorded] .git-node-title").textContent.includes("feat/isolated")'));
     await click('列表');
     await untilPage(page,'document.querySelectorAll(".git-tree").length===2 && !document.querySelector(".git-forest")');
@@ -334,6 +382,29 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
     await click('返回');
     assert.equal(fs.readFileSync(path.join(folder,'nested.txt'),'utf8'),'nested example\n');
     assert.equal(fs.existsSync(path.join(root,'nested.txt')),false);
+    await click('绑定此对话','.git-tree button');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="fix/nested"');
+    await click('切回','.git-visit-row button');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="feat/isolated"');
+    assert.equal(await page('document.querySelectorAll(".git-visit-row").length'),2);
+    const temporary = await call('worktree-add',{name:'experiment/discard',confirm:true,bind:true});
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="experiment/discard"');
+    await click('切回','.git-visit-row button');
+    await untilPage(page,'document.querySelector(".git-visit-heading strong")?.textContent==="feat/isolated"');
+    const retired = (await call('trees')).entries.find(item=>item.root===temporary.binding.root);
+    assert.equal(retired.chats.length,0);
+    assert.equal(retired.previousChats[0].id,chat.id);
+    await call('worktree-remove',{confirm:true,root:retired.root,targetToken:retired.token});
+    await page('document.querySelector(".git-summary button").click()');
+    await untilPage(page,'document.querySelector(".git-visit-row")?.textContent.includes("已移除")');
+    assert.equal(await page('!!document.querySelector(".git-visit-row").querySelector("button")'),false);
+    await page('document.querySelector(".tools-drawer button[aria-label=展开]").click()');
+    await untilPage(page,'document.querySelector(".git-panel").clientWidth>675');
+    await shot('history-wide');
+    const historyArea = await page('(() => {const r=document.querySelector(".git-panel").getBoundingClientRect();' +
+      'return {x:Math.floor(r.x)-6,y:Math.floor(r.y)-4,width:Math.ceil(r.width)+12,height:Math.floor(r.height)} })()');
+    fs.writeFileSync(path.join(output,'git-visit-panel.png'),(await window.webContents.capturePage(historyArea)).toPNG());
+    await page('document.querySelector(".tools-drawer button[aria-label=还原]").click()');
     const info = await page('(async()=>{const id=await window.desk["terminal-open"](' + JSON.stringify(project.id) + ',0,' +
       JSON.stringify(chat.id) + ');const item=(await window.desk.terminals()).find(row=>row.id===id);await window.desk["terminal-close"](id);return item;})()');
     assert.equal(info.cwd,folder);

@@ -65,6 +65,7 @@ export interface Message extends MessageCache {
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activity?: string; activityDetail?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]
+  worktreeSwitch?: boolean
   locationId?: string; thinking?: string; geminiWeb?: boolean; phase?: string; timedOut?: boolean
   workflowRunId?: string; workflowResult?: boolean; workflowTitle?: string; nativeTerminalId?: string
   workflowPath?: { title: string; round?: number }[]

@@ -1,6 +1,7 @@
 const { gitRunner } = require('./git-runner.cjs');
 const git = require('./git-repository.cjs');
 const origins = require('./git-origins.cjs');
+const visits = require('./git-worktree-history.cjs');
 const { bindingFor, projectForChat } = require('./project-directories.cjs');
 
 const readOnly = new Set(['status','refs','log','stashes','diff','trees','task','removal-info']);
@@ -30,19 +31,13 @@ function folderName(name, supplied) {
   return folder;
 }
 
-function replaceBinding(chat, directory, binding) {
-  const next = (chat.gitWorktrees || []).filter(item => item !== bindingFor(chat, directory));
-  if (binding) next.push(binding);
-  return next;
-}
-
 async function mapLimited(items, count, fn) {
   const result = [];
   let index = 0;
   await Promise.all(Array.from({length:Math.min(count, items.length)}, async () => {
     while (index < items.length) {
       const i = index++;
-      result[i] = await fn(items[i]);
+      result[i] = await fn(items[i],i);
     }
   }));
   return result;
@@ -91,16 +86,36 @@ class GitService {
       if (!treeRoot && (repo.key(binding.configuredRoot) !== repo.key(configuredRoot) || repo.key(folder) !== repo.key(binding.path))) {
         throw new Error('绑定的工作树与项目目录不匹配，请解除绑定后重新选择。');
       }
+      if (!treeRoot && binding.treeId) {
+        const ids = await repo.worktreeIds([tree.root]).catch(() => new Map());
+        if (binding.treeId !== visits.identity(ids,repo,tree.root) || binding.repository !== origins.repositoryKey({repo,location,common})) {
+          throw new Error('无法核实绑定工作树的身份，目录可能已被替换，请解除绑定后重新选择。');
+        }
+      }
     }
     return {...scope, configuredRoot, common, repo, relative, folder, trees};
   }
 
-  async validate(chat) {
-    if (!chat.gitWorktrees?.length) return;
+  async validate(chat,activeLocations) {
     const project = this.store.get('projects',chat.projectId);
     projectForChat(project,chat);
-    await Promise.all(project.directories.map((dir,directory) => bindingFor(chat,dir) &&
-      this.context(this.scope({projectId:project.id,chatId:chat.id,directory}))));
+    const active = new Map();
+    await mapLimited(project.directories,3,async (dir,directory) => {
+      const bound = bindingFor(chat,dir);
+      if (!bound && (activeLocations && !activeLocations.has(dir.locationId) ||
+          !project.directories.some(other => other !== dir && other.locationId === dir.locationId))) return;
+      const scope = this.scope({projectId:project.id,chatId:chat.id,directory});
+      const ctx = await this.context(scope).catch(error => {
+        if (bound) throw error;
+        // Ordinary project directories do not require Git.
+      });
+      if (!ctx) return;
+      const key = origins.repositoryKey(ctx), root = ctx.repo.key(ctx.repo.folder);
+      if (active.has(key) && active.get(key) !== root) {
+        throw new Error('同一仓库的项目目录指向不同工作树，请在 Git 面板中为本对话统一选择一个工作树。');
+      }
+      active.set(key,root);
+    });
   }
 
   async directory(projectId, directory, chatId, treeRoot) {
@@ -152,17 +167,57 @@ class GitService {
       }
       return item;
     });
-    await origins.annotate(this.store,ctx,entries);
-    return { entries, parent, current:repo.folder, configuredRoot };
+    const index = await visits.catalog(ctx,entries);
+    await origins.annotate(this.store,ctx,entries,index.ids);
+    const history = visits.annotate(this.store,ctx,index,entries);
+    const group = await this.repositoryDirectories(ctx);
+    const mixed = group.some(item => repo.key(item.binding?.root || item.configuredRoot) !== repo.key(repo.folder));
+    return {entries,parent,current:repo.folder,configuredRoot,history,mixed,groupSize:group.length,
+      switchBlocked:ctx.chat && this.bindingIssue(ctx.chat)};
   }
 
-  async makeBinding(ctx, root, base = {}) {
+  async repositoryDirectories(ctx) {
+    const {repo,project,location} = ctx;
+    const dirs = project.directories.filter(dir => dir.locationId === location.id);
+    const group = await mapLimited(dirs,3,async config => {
+      const binding = bindingFor(ctx.chat,config);
+      if (config === ctx.config) return ctx;
+      const checkout = await git.checkout(repo.at(config.path)).catch(() => undefined);
+      if (!checkout || repo.key(checkout.common) !== repo.key(ctx.common)) {
+        if (binding?.repository === origins.repositoryKey(ctx)) return {...ctx,config,binding,missing:true};
+        return;
+      }
+      return {...ctx,config,binding,configuredRoot:checkout.root,relative:checkout.relative};
+    });
+    return group.filter(Boolean);
+  }
+
+  async makeBinding(ctx, root, base = {}, index) {
     const {repo,config,configuredRoot,relative} = ctx;
-    const tree = treeByRoot(repo,await git.worktrees(repo),root);
+    index ||= await visits.catalog(ctx);
+    const tree = typeof root === 'string' && index.find(root);
+    if (!tree || tree.bare || tree.prunable) throw new Error('工作树不存在或已失效，请刷新列表后重新绑定。');
     if (repo.key(tree.root) === repo.key(configuredRoot)) return;
     const path = repo.paths.join(tree.root,relative);
     await verifyCheckout(repo.at(path),tree.root,ctx.common);
-    return {locationId:config.locationId, projectPath:config.path, configuredRoot, root:tree.root, path, ...base};
+    return {...index.snapshot(tree),projectPath:config.path,configuredRoot,path,...base};
+  }
+
+  async bindingsFor(group,previous,root,index,created) {
+    const next = previous.filter(entry => !group.some(({config}) =>
+      entry.locationId === config.locationId && entry.projectPath === config.path));
+    const base = created ? {baseHead:created.baseHead,baseBranch:created.baseBranch} : {};
+    for (const item of group) {
+      if (item.missing) throw new Error('同仓库的其他项目目录已失效，请先解除绑定或检查目录设置。\n' + item.config.path);
+      const binding = await this.makeBinding(item,root,base,index).catch(error => {
+        if (group.length === 1) throw error;
+        throw new Error('无法同步切换此仓库的所有项目目录，请确认目标工作树中包含对应子目录。\n' + item.config.path + '\n' + error.message);
+      });
+      if (!binding || bindingFor({gitWorktrees:next},item.config)) continue;
+      const old = item.binding;
+      next.push(old?.treeId && old.treeId === binding.treeId ? {...old,...binding} : binding);
+    }
+    return next;
   }
 
   async createTree(ctx, input) {
@@ -209,46 +264,96 @@ class GitService {
     }
   }
 
-  ensureBindable(chat) {
-    if (!chat || chat.disbandedAt) throw new Error('请选择可用对话后再绑定工作树。');
-    if (this.busy(chat.id) || chat.inputQueue?.length || chat.scheduledTasks?.length ||
-        ['queued','running','scheduled'].includes(chat.workflow?.status)) {
-      throw new Error('请先结束当前任务、交互连接并处理待发送或定时任务，再切换工作树。');
+  bindingIssue(chat) {
+    if (!chat || chat.disbandedAt) return '请选择可用对话后再绑定工作树。';
+    if (this.busy(chat.id) || ['queued','running','scheduled'].includes(chat.workflow?.status)) {
+      return '请先结束当前任务或交互连接，再切换工作树。';
     }
+    if (chat.inputQueue?.length) return '请先处理排队消息，再切换工作树。';
+    if (chat.scheduledTasks?.length) return '请先处理定时任务，再切换工作树。';
   }
 
-  bind(scope, binding) {
-    const {chat,config} = scope;
+  ensureBindable(chat) {
+    const reason = this.bindingIssue(chat);
+    if (reason) throw new Error(reason);
+  }
+
+  async bind(ctx,input,created) {
+    const {chat,config,repo} = ctx;
+    const group = await this.repositoryDirectories(ctx);
+    if (!created && !input.root && input.historyId === undefined && ctx.binding && group.some(item=>item.missing)) {
+      return this.detach(ctx);
+    }
+    const index = await visits.catalog(ctx);
+    const root = created?.root || input.root || ctx.configuredRoot;
+    const tree = typeof root === 'string' && index.find(root);
+    if (!tree || tree.bare || tree.prunable) throw new Error('工作树不存在或已失效，请刷新后重新选择。');
+    if (input.historyId !== undefined) {
+      const record = chat.gitWorktreeHistory?.find(item => item.id === input.historyId &&
+        item.repository === origins.repositoryKey(ctx));
+      if (!record || index.resolve(record).tree !== tree) throw new Error('历史工作树已移除或身份已改变，请刷新后重新选择。');
+      if (input.token) {
+        const current = await this.context(ctx);
+        if ((await git.status(current.repo)).token !== input.token) throw new Error(git.stale);
+      }
+    }
+    const bindings = await this.bindingsFor(group,chat.gitWorktrees || [],tree.root,index,created);
+    if (input.targetToken !== undefined && (await git.status(repo.at(tree.root))).token !== input.targetToken) throw new Error(git.stale);
+    const previous = group.map(item => index.previous(item.binding?.root || item.configuredRoot,item.binding));
+    const target = index.snapshot(tree);
+    if (created?.treeId && created.treeId !== target.treeId) throw new Error(git.stale);
     this.ensureBindable(chat);
-    const previous = chat.gitWorktrees, sessions = chat.nativeSessions;
-    chat.gitWorktrees = replaceBinding(chat,config,binding);
-    delete chat.nativeSessions;
-    try { this.store.save(); }
-    catch (error) { chat.gitWorktrees = previous; chat.nativeSessions = sessions; throw error; }
+    const prefix = [ctx.location.name,ctx.project.directories.length > group.length && repo.paths.basename(ctx.configuredRoot)]
+      .filter(Boolean).join(' · ');
+    visits.save(this.store,chat,bindings,repo.key,previous,target,prefix);
     this.emit();
-    return {ok:true, binding};
+    return {ok:true,binding:bindingFor(chat,config)};
+  }
+
+  // Preserve the recovery path even if the configured checkout is offline or gone.
+  detach(scope) {
+    const {chat,binding,location} = scope;
+    this.ensureBindable(chat);
+    const group = chat.gitWorktrees.filter(item => item.locationId === binding.locationId &&
+      (binding.repository ? item.repository === binding.repository : item.configuredRoot === binding.configuredRoot));
+    const next = chat.gitWorktrees.filter(item => !group.includes(item));
+    const {root,branch,head,treeId,repository,locationId} = binding;
+    visits.save(this.store,chat,next,value=>value,[{root,branch,head,treeId,repository,locationId}],null,location.name);
+    this.emit();
+    return {ok:true};
   }
 
   async createChat(projectId, choices, source, create) {
     if (!choices?.length) return create(source?.gitWorktrees ? structuredClone(source.gitWorktrees) : []);
     if (!Array.isArray(choices) || choices.length > 12) throw new Error('请选择有效的工作树配置。');
     return this.exclusive(projectId, async () => {
-      const holder = {gitWorktrees:structuredClone(source?.gitWorktrees || [])};
+      let bindings = structuredClone(source?.gitWorktrees || []);
       const created = [];
       try {
+        const plans = new Map();
         for (const choice of choices) {
           const scope = this.scope({projectId,chatId:source?.id,directory:choice.directory});
-          let binding;
-          if (choice.mode === 'new' || choice.mode === 'bind') {
-            const ctx = await this.context(scope, {configured:choice.mode === 'bind'});
-            if (choice.mode === 'new') {
-              binding = await this.createTree(ctx,choice);
-              created.push(binding.root);
-            } else binding = await this.makeBinding(ctx,choice.root);
-          } else if (choice.mode !== 'default') throw new Error('请选择工作树绑定方式。');
-          holder.gitWorktrees = replaceBinding(holder,scope.config,binding);
+          if (!['new','bind','default'].includes(choice.mode)) throw new Error('请选择工作树绑定方式。');
+          if (choice.mode === 'default' && !scope.binding) continue;
+          const ctx = await this.context(scope,{configured:choice.mode !== 'new'});
+          const key = origins.repositoryKey(ctx);
+          const root = choice.mode === 'default' ? ctx.configuredRoot : choice.root;
+          const prior = plans.get(key);
+          if (prior) {
+            if (prior.choice.mode === 'new' || choice.mode === 'new' || !root || prior.root !== root) {
+              throw new Error('同一位置的同一仓库只能使用一个工作树，请只在其中一个目录设置，其他目录将同步切换。');
+            }
+            continue;
+          }
+          plans.set(key,{ctx,choice,root});
         }
-        return create(holder.gitWorktrees);
+        for (const {ctx,choice,root} of plans.values()) {
+          const group = await this.repositoryDirectories(ctx);
+          const binding = choice.mode === 'new' ? await this.createTree(ctx,choice) : undefined;
+          if (binding) created.push(binding.root);
+          bindings = await this.bindingsFor(group,bindings,binding?.root || root,await visits.catalog(ctx),binding);
+        }
+        return create(bindings);
       } catch (error) {
         if (created.length) throw new Error(error.message + '\n已创建的工作树仍保留，可在 Git 面板中绑定或移除：\n' + created.join('\n'));
         throw error;
@@ -282,13 +387,15 @@ class GitService {
       }
       const current = await git.status(ctx.repo);
       if (current.token !== input.token) throw new Error(git.stale);
+      const group = await this.repositoryDirectories(ctx);
       const created = [];
       try {
         for (const plan of plans) {
           const binding = await this.createTree(ctx,{name:plan.name,token:current.token});
+          const gitWorktrees = await this.bindingsFor(group,[],binding.root,await visits.catalog(ctx),binding);
           const text = [goal.trim(),plan.note.trim()].filter(Boolean).join('\n\n');
           const result = this.store.createChat({projectId:project.id,name:plan.name,roleIds:[plan.roleId]},
-            {gitWorktrees:[binding],draft:text});
+            {gitWorktrees,draft:text});
           created.push({id:result.id,roleId:plan.roleId,text});
         }
         return created;
@@ -390,11 +497,19 @@ class GitService {
       return this.exclusive(project.id, async () => {
         if (switching.has(action)) {
           git.confirmed(input);
-          if (action === 'bind' && !input.root) return this.bind(scope, undefined);
           if (action === 'bind' || input.bind) this.ensureBindable(chat);
-          const ctx = await this.context(scope, {configured:action === 'bind'});
-          const binding = action === 'bind' ? await this.makeBinding(ctx,input.root) : await this.createTree(ctx,input);
-          if (action === 'bind' || input.bind) return this.bind(scope,binding);
+          let ctx;
+          try { ctx = await this.context(scope,{configured:action === 'bind'}); }
+          catch (error) {
+            if (action === 'bind' && scope.binding && !input.root && input.historyId === undefined) return this.detach(scope);
+            throw error;
+          }
+          if (action === 'bind') return this.bind(ctx,input);
+          const binding = await this.createTree(ctx,input);
+          if (input.bind) {
+            try { return await this.bind(ctx,input,binding); }
+            catch (error) { throw new Error('工作树已创建并保留在 ' + binding.root + '，但未绑定对话。\n' + error.message); }
+          }
           return {ok:true,binding};
         }
         const ctx = await this.context(scope);

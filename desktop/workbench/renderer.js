@@ -564,7 +564,7 @@ function renderMessages() {
     if (!element) {
       element = document.createElement('article'); element.id = 'msg-' + m.id; element.className = 'message ' + m.kind;
       if (m.kind === 'system') {
-        element.className = m.agentInvitation ? 'system-message agent-invitation' : 'system-message';
+        element.className = m.agentInvitation ? 'system-message agent-invitation' : m.worktreeSwitch ? 'system-message git-switch-notice' : 'system-message';
         element.textContent = m.text;
         if (m.workflowProposal && !c.disbandedAt) {
           element.classList.add('workflow-proposal');

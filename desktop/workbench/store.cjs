@@ -162,7 +162,7 @@ class Store {
     const { chats, gitWorktreeOrigins, ...workspace } = this.state;
     return structuredClone({ ...workspace, chats: chats.map(chat => {
       const hidden=privateRuns(chat);
-      const { messages, nativeSessions, interactiveTerminals, moderatorMemory, nativeHandoffs, voice, roleVoices, workflowRuns, workflow, scheduledTasks, ...metadata } = chat;
+      const { messages, gitWorktreeHistory, nativeSessions, interactiveTerminals, moderatorMemory, nativeHandoffs, voice, roleVoices, workflowRuns, workflow, scheduledTasks, ...metadata } = chat;
       const historyVersion = this.database.historyVersion(chat.id);
       const cache = workflow || workflowRuns?.length ? workflowTotals(messages,historyVersion) : null;
       const {nativeSessions:workflowSessions,batchSessions:workflowBatchSessions,batchCheckpoints:workflowCheckpoints,sourceSnapshots:workflowSources,

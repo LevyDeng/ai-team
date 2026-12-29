@@ -88,8 +88,8 @@ test('Linux SSH uses literal arguments, preserves NUL records, and isolates chat
   await assert.rejects(gitRunner({...location,os:'windows'},locations),/Linux SSH/);
   if (nativeWindows) return;
   const project = {id:'test',name:'Project',directories:[{locationId:'local',path:base},{locationId:'ssh',path:folder}]};
-  const chat = {id:'chat',name:'Chat',projectId:'test'};
-  const data = {locations:[{id:'local',type:'local'},location],projects:[project],chats:[chat]};
+  const chat = {id:'chat',name:'Chat',projectId:'test',roleIds:['remote'],messages:[]};
+  const data = {locations:[{id:'local',type:'local'},location],projects:[project],chats:[chat],roles:[{id:'remote',locationId:'ssh'}]};
   const store = {state:data,get(key,id){return data[key].find(row=>row.id===id);},save(){}};
   const service = new GitService({store,locations});
   const target = {projectId:project.id,chatId:chat.id,directory:1};
@@ -119,4 +119,18 @@ test('Linux SSH uses literal arguments, preserves NUL records, and isolates chat
       input:JSON.stringify({gitWorktree:projectForChat(project,chat).directories[1].gitWorktree,gitReadOnly:true})});
     assert.deepEqual(JSON.parse(result),['--mount','type=bind,source=' + folder + '/.git,target=' + folder + '/.git,readonly']);
   }
+  const tools = require('../workbench/worktree-tools.cjs').createWorktreeTools({store,locations,...target,roleId:'remote'});
+  const current = await tools.call('worktree_current');
+  assert.equal(current.directory,1);
+  assert.equal(current.root,binding.root);
+  assert.equal((await tools.call('worktree_history')).items[0].root,folder);
+  await assert.rejects(tools.call('worktree_current',{directory:0}),/无法查询/);
+  await service.rpc({...target,action:'bind',confirm:true});
+  const previous = (await service.rpc({...target,action:'trees'})).history[0];
+  assert.equal(previous.status,'available');
+  assert.equal(previous.currentRoot,binding.root);
+  await service.rpc({...target,action:'bind',confirm:true,historyId:previous.id,root:previous.currentRoot});
+  assert.equal((await service.directory('test',1,'chat')).path,binding.path);
+  assert.equal((await service.directory('test',0,'chat')).path,base);
+  assert.equal(chat.messages.filter(message=>message.worktreeSwitch).length,3);
 });

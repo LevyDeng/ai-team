@@ -8,6 +8,7 @@ const { shellQuote } = require('../config.cjs');
 const { startBridge } = require('./api/bridge.cjs');
 const { createTools } = require('./mcp-tools.cjs');
 const { createOverviewTools } = require('./workspace-overview.cjs');
+const { createWorktreeTools } = require('./worktree-tools.cjs');
 const {createWorkflowEditTools,instruction:workflowEditInstruction} = require('./workflow-edit-tools.cjs');
 const { historyFor } = require('./conversations.cjs');
 const { supportsCodexSpeed } = require('./chat-settings.js');
@@ -212,7 +213,7 @@ class Agents {
   constructor(store, vault, locations, emit, { fetch: request = fetch, network, desktopCodexHome = desktopHome } = {}) { Object.assign(this, { store, vault, locations, emit, network }); this.desktopHome = desktopCodexHome; this.jobs = new Map(); this.createBridge = options => startBridge({ upstreamFetch: request, ...options }); }
   home(role) { const folder = path.join(this.store.directory, 'profiles', role.id); fs.mkdirSync(folder, { recursive: true }); return folder; }
   environment(role, home = this.home(role)) { const env = cleanEnv(home); if (usesDesktopLogin(role)) env.CODEX_HOME = this.desktopHome(); return vendors.environment(role,env); }
-  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, onUsage, { workflow, overview, stepToolNamespace } = {}) {
+  async prepareLocal(role, runHome, project, skillScope, history, nativeSession, onUsage, { workflow, overview, worktrees, stepToolNamespace } = {}) {
     const home = this.home(role); let env = this.environment(role, home); const executable = findExecutable(role); const shared = usesDesktopLogin(role);
     if (shared && !String(role.model || '').trim()) { const error = new Error('Choose a model for this role or chat before reusing desktop Codex login. Its desktop default is not used.'); error.code = 'CODEX_MODEL_REQUIRED'; throw error; }
     if (this.network) env = await this.network.environmentFor(role, env);
@@ -245,7 +246,7 @@ class Agents {
     }
     if (role.engine === 'zcode') return { executable, env, extra:[] };
     let tools;
-    try { tools = await createTools(role.allowLocationTools===false?{...project,directories:[]}:project, this.store, this.locations,{...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),history,workflow,overview}); } catch (error) { bridge?.close(); throw error; }
+    try { tools = await createTools(role.allowLocationTools===false?{...project,directories:[]}:project, this.store, this.locations,{...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),history,workflow,overview,worktrees}); } catch (error) { bridge?.close(); throw error; }
     const mcp = {};
     const namespace = shared ? nativeSession?.namespace||stepToolNamespace||'relay_job_' + crypto.randomBytes(6).toString('hex') + '_' : '';
     if (tools) mcp[namespace + 'relay_locations'] = { command: process.execPath, args: [path.join(__dirname, 'mcp-tools.cjs')], env: { ELECTRON_RUN_AS_NODE: '1', RELAY_TOOLS_URL: tools.url, RELAY_TOOLS_TOKEN: tools.token } };
@@ -323,6 +324,8 @@ class Agents {
       ? createWorkflowEditTools({store:this.store,chatId,roleId:role.id,taskId:context.taskId,signal,emit:this.emit}) : undefined;
     const overview = participant && !context.workflowAttemptId
       ? createOverviewTools({store:this.store, projectId:project.id, chatId, roleId:role.id, signal}) : undefined;
+    const worktrees = participant && !context.workflowAttemptId
+      ? createWorktreeTools({store:this.store,locations:this.locations,projectId:project.id,chatId,roleId:role.id,signal}) : undefined;
     let historyUnavailable=false;
     const makeTransfer = () => {
       if (moderation) return { prompt: moderation.prompt, history: moderation.history };
@@ -342,6 +345,7 @@ class Agents {
       const value = prepareContext(role, project, chat, summary, context.promptBuilder || buildPrompt);
       if (nativeSession?.resumed) value.prompt += '\n\n' + nativeSession.instructions(context.continuationInstruction);
       if (workflowEditTools) value.prompt += '\n\n' + workflowEditInstruction;
+      if (worktrees?.instruction) value.prompt += '\n\n' + worktrees.instruction;
       if (context.workflowDeliveryBrief!==undefined) value.manifest={
         messages:value.inlineMessageIds||[],
         brief:context.workflowDeliveryBrief, batchKey:context.workflowBatchKey,
@@ -543,7 +547,7 @@ class Agents {
         const prepared = await this.prepareLocal(role, runHome, project,skillScope,transfer.history,nativeSession,(usage, request)=>{
           providerUsage[request.index] = promptCache.requestUsage(role,usage,request);
           providerTokens[request.index] = promptCache.reportedTokens(role.engine,usage);
-        },{workflow:workflowEditTools,overview,stepToolNamespace});
+        },{workflow:workflowEditTools,overview,worktrees,stepToolNamespace});
         bridge = prepared.bridge; tools = prepared.tools;
         if(prepared.desktopToolPolicy){message.desktopToolPolicy=prepared.desktopToolPolicy;terminal(state,'[Desktop tools] '+(prepared.desktopToolPolicy==='inherit'?'Follow enabled desktop MCP servers and plugins, plus Relay project tools.':'Desktop MCP servers and plugins are disabled for this invocation.')+'\r\n');update();}
         if (prepared.env.CODEX_LAUNCH_TOKEN) secrets.push(prepared.env.CODEX_LAUNCH_TOKEN);
@@ -683,10 +687,10 @@ class Agents {
           delete message.contextTransfer;
         };
         if (optionalArchive && typeof remote.client.forwardIn!=='function') dropOptionalArchive();
-        else if ((this.skills && skillScope || transfer.history || workflowEditTools || overview) && (typeof remote.client.forwardIn==='function' || transfer.metadata || moderation?.history)) {
+        else if ((this.skills && skillScope || transfer.history || workflowEditTools || overview || worktrees) && (typeof remote.client.forwardIn==='function' || transfer.metadata || moderation?.history)) {
           const local = await createTools({...project,directories:[]},this.store,this.locations,{
             ...(this.skills&&skillScope?{service:this.skills,scope:skillScope}:{}),
-            history:transfer.history,workflow:workflowEditTools,overview,
+            history:transfer.history,workflow:workflowEditTools,overview,worktrees,
           });
           if (local) {
             try {

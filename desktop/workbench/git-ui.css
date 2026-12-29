@@ -14,6 +14,9 @@
 #git-tools .git-basic-tree { padding:6px 0; font-size:13px; }
 #git-tools .git-basic-tree summary { cursor:pointer; font-weight:550; }
 #git-tools .git-basic-tree p { margin-block:5px; }
+#git-tools .git-basic-visits { font-size:13px; max-height:174px; overflow-y:auto; }
+#git-tools .git-basic-visits p { display:flex; align-items:center; gap:6px; justify-content:space-between; }
+.system-message.git-switch-notice { color:var(--ink); background:var(--green-soft); text-align:center; overflow-wrap:anywhere; }
 #git-tools .git-basic-node > button { float:right; }
 #git-tools .git-basic-children { clear:both; margin-left:6px; }
 #git-tools .git-basic-children > .git-basic-node { padding-left:12px; border-left:1px solid var(--muted); }

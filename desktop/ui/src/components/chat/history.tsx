@@ -534,6 +534,12 @@ export function MessageRow({
   const [actionStatus, setActionStatus] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const assistant = message.kind === 'assistant'
+  if (message.kind === 'system' && message.worktreeSwitch) {
+    return <article className={'message git-switch-notice' + (highlight ? ' message-search-match' : '')}
+      data-message-id={message.id} title={new Date(message.at).toLocaleString('zh-CN')}>
+      <span>{message.text}</span>
+    </article>
+  }
   if (message.kind === 'skill' || message.moderatorTask) {
     return <SpecialMessage chatId={chatId} projectId={projectId}
       message={message} role={role} highlight={highlight} onTaskOutput={onTaskOutput} onHandoff={onHandoff} onQuotePath={onQuotePath} />

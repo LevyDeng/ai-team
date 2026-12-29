@@ -15,6 +15,9 @@ const pages: [GitPage,string][] = [
   ['changes','变更'],['history','历史'],['branches','分支'],['trees','工作树'],['stashes','贮藏'],
 ]
 
+// Changing the chat directory remounts both renderers to discard stale diffs and forms.
+let lastTreeView: {key:string;path:string} | undefined
+
 export function GitPanel({project,chat,roles,directory,initial,openTree,openChat,insertReview}:{
   project: Project; chat?: Chat; roles: Role[]; directory: number; initial?: GitOpen
   openTree: OpenTree; openChat: GitModel['openChat']; insertReview?: (value: string) => void
@@ -23,7 +26,12 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
   const path = workingPath(project,chat,directory)
   const configured = project.directories[directory]
   const binding = bindingFor(chat,configured)
-  const [page,setPage] = useState<GitPage>(initial?.page || 'changes')
+  const viewKey = JSON.stringify([project.id,chat?.id,directory])
+  const [page,setPage] = useState<GitPage>(initial?.page ||
+    (!initial && lastTreeView?.key === viewKey && lastTreeView.path !== path ? 'trees' : 'changes'))
+  useEffect(() => {
+    lastTreeView = page === 'trees' && path ? {key:viewKey,path} : undefined
+  },[page,path,viewKey])
   const [revision,setRevision] = useState(0)
   const [details,setDetails] = useState<Detail[]>([])
   const [review,setReview] = useState<{detail?: Detail}>()
@@ -56,7 +64,7 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
     load()
     const timer = setInterval(() => { if (!document.hidden) load() }, 20000)
     return () => { active = false; clearInterval(timer) }
-  },[project.id,chat?.id,directory,path,page,revision])
+  },[project.id,chat?.id,directory,path,page,revision,chat?.lastDiscussion?.state,chat?.inputQueue?.length,chat?.scheduledTasks?.length])
 
   async function perform<T>(label: string, fn: () => Promise<T>) {
     if (running.current) return

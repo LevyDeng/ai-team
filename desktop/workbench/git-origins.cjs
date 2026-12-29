@@ -35,12 +35,12 @@ async function remember(store,ctx,record) {
 }
 
 // A path is enough for historical context on a server without stat, never a merge target.
-async function recorded(store,ctx,entries) {
+async function recorded(store,ctx,entries,knownIds) {
   const {repo} = ctx;
   const saved = records(store,ctx);
   const matches = new Map();
   if (!saved.length) return matches;
-  const ids = await repo.worktreeIds(entries.map(item => item.root)).catch(() => new Map());
+  const ids = knownIds || await repo.worktreeIds(entries.map(item => item.root)).catch(() => new Map());
   const byId = new Map(), byRoot = new Map();
   for (const entry of entries) {
     const key = repo.key(entry.root), id = ids.get(key);
@@ -192,9 +192,9 @@ function removeCycles(entries) {
   }
 }
 
-async function annotate(store,ctx,entries) {
+async function annotate(store,ctx,entries,ids) {
   if (entries.length < 2) return;
-  const saved = await recorded(store,ctx,entries);
+  const saved = await recorded(store,ctx,entries,ids);
   for (const [tree,origin] of saved) tree.origin = origin;
   const live = entries.filter(tree => !tree.bare && !tree.prunable && !tree.unavailable && git.oid.test(tree.head));
   const graph = await history(ctx.repo,live);
@@ -223,4 +223,4 @@ async function annotate(store,ctx,entries) {
   }
 }
 
-module.exports = { remember, recorded, annotate, forget:(store,ctx,root,id) => replace(store,ctx,root,id) };
+module.exports = { repositoryKey, remember, recorded, annotate, forget:(store,ctx,root,id) => replace(store,ctx,root,id) };

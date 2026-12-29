@@ -10,7 +10,7 @@ const { Backend } = require('../backend.cjs');
 const { ProxyRouter } = require('./proxy.cjs');
 const { Agents } = require('./agents.cjs');
 const { Skills } = require('./skills.cjs');
-const { readSkillAvailability, readOverview } = require('./workspace-db.cjs');
+const { readSkillAvailability, readOverview, readWorktreeScope } = require('./workspace-db.cjs');
 
 function launch(directory) {
   const workspace = path.dirname(path.dirname(directory));
@@ -49,6 +49,7 @@ function launch(directory) {
       try { return fn(db); } finally { db.close(); }
     }};
     store.readOverview = action => store.database.use(db => readOverview(db, action));
+    store.readWorktreeScope = (chatId,roleId) => store.database.use(db => readWorktreeScope(db,chatId,roleId));
     if (request.memorySelection) {
       agents.memory = new (require('./memory-library.cjs').MemoryLibrary)({store, vault, readOnly:true});
     }

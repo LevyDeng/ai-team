@@ -113,7 +113,7 @@ input.on('line',line=>{
         notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'PAGED_CONTEXT_COMPLETE '+messages.length}});send({id:message.id,result:{stopReason:'end_turn'}});
       })().catch(error=>send({id:message.id,error:{code:-32603,message:error.message}}));return;
     }
-    if(text.includes('CREATE_WORKFLOW_FIXTURE') || text.includes('WORKSPACE_OVERVIEW_FIXTURE')){
+    if(text.includes('CREATE_WORKFLOW_FIXTURE') || text.includes('WORKSPACE_OVERVIEW_FIXTURE') || text.includes('WORKTREE_TOOLS_FIXTURE')){
       (async()=>{
         const server=servers.find(item=>item.env?.some(variable=>variable.name==='RELAY_TOOLS_URL'));
         const env=Object.fromEntries(server.env.map(variable=>[variable.name,variable.value]));
@@ -123,6 +123,13 @@ input.on('line',line=>{
           const {result}=await response.json();
           if(result.isError) throw new Error(result.content[0].text);
           return JSON.parse(result.content[0].text);
+        }
+        if (text.includes('WORKTREE_TOOLS_FIXTURE')) {
+          if (!text.includes('worktree_current') || !text.includes('worktree_history')) throw new Error('Missing worktree instructions');
+          const current = await call('worktree_current',{});
+          const previous = await call('worktree_history',{limit:1});
+          notify({sessionUpdate:'agent_message_chunk',content:{type:'text',text:current.branch + ' / ' + previous.items[0]?.branch}});
+          return send({id:message.id,result:{stopReason:'end_turn'}});
         }
         if (text.includes('WORKSPACE_OVERVIEW_FIXTURE')) {
           if (!text.includes('workspace_overview')) throw new Error('Missing overview instructions');

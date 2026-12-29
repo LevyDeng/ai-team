@@ -301,4 +301,15 @@ function readOverview(db, action) {
   } finally { db.exec('ROLLBACK'); }
 }
 
-module.exports = { WorkspaceDatabase, messageData, messageView, readMessageDetail, readSkillAvailability, readOverview };
+// Check only the calling chat and role. An executor's launch snapshot can outlive membership.
+function readWorktreeScope(db,chatId,roleId) {
+  const row = db.prepare("SELECT p.id AS projectId, json_extract(p.data,'$.directories') AS directories, " +
+    "json_extract(c.data,'$.roleIds') AS roleIds, json_extract(c.data,'$.disbandedAt') AS disbandedAt, " +
+    "json_extract(c.data,'$.gitWorktrees') AS gitWorktrees, json_extract(r.data,'$.enabled') AS enabled, " +
+    "json_extract(r.data,'$.locationId') AS locationId FROM chats c " +
+    "JOIN entities p ON p.kind='projects' AND p.id=json_extract(c.data,'$.projectId') " +
+    "JOIN entities r ON r.kind='roles' AND r.id=? WHERE c.id=?").get(roleId,chatId);
+  if (row) return {...row,directories:JSON.parse(row.directories),roleIds:JSON.parse(row.roleIds),gitWorktrees:JSON.parse(row.gitWorktrees)};
+}
+
+module.exports = { WorkspaceDatabase, messageData, messageView, readMessageDetail, readSkillAvailability, readOverview, readWorktreeScope };

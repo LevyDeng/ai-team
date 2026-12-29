@@ -1804,7 +1804,8 @@ async function startSend(value,inputQueueId) {
   const {invocation,roleIds,files,requestedRounds,autoStop,slackTargets,slackText}=prepareInput(value,true);
   const chat = store.get('chats', value.chatId);
   gitWorkspace.assertIdle(chat.projectId);
-  if (chat.gitWorktrees?.length) await gitWorkspace.validate(chat);
+  await gitWorkspace.validate(chat,new Set(store.state.roles.filter(role => roleIds.includes(role.id)).map(role => role.locationId)));
+  gitWorkspace.assertIdle(chat.projectId);
   const project = structuredClone(projectForChat(store.get('projects', chat.projectId),chat));
   if (running.has(chat.id)) throw new Error('This chat is already running. Pause it before sending another task.');
   if(invocation?.skill.kind==='image'){

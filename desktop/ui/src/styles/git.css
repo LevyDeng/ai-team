@@ -82,6 +82,41 @@
 .git-tag, .git-badge small { font-size: 11px; color: var(--focus-ring); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; }
 .git-meta { gap: 4px 10px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .git-tree details { font-size: 12px; color: var(--text-secondary); }
+.git-visits { background: var(--bg-canvas); padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+.git-visits .git-actions { margin: 3px 0 7px; }
+.git-visit-heading, .git-visit-heading button, .git-visit-row {
+  display: flex; align-items: center; min-width: 0; gap: 6px; font-size: 12px;
+}
+.git-visit-heading > svg, .git-visit-heading > strong { color: var(--focus-ring); }
+.git-visits svg { flex: none; width: 14px; height: 14px; }
+.git-visit-heading > span, .git-visit-heading button, .git-visit-row > small, .git-visit-row > button { flex: none; }
+.git-visit-heading > strong, .git-visit-row strong, .git-visit-path {
+  display: block; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 550;
+}
+.git-visit-heading button { margin-left: auto; color: var(--text-secondary); padding: 4px 0; gap: 4px; }
+.git-visit-heading button:enabled:hover { color: var(--focus-ring); }
+.git-visits .git-visit-list {
+  padding: 0 3px 0 0; margin: 3px 0 0; list-style: none; overflow-y: auto; max-height: 156px; scrollbar-width: thin;
+}
+.git-visits .git-visit-row { padding: 6px 0; border-top: 1px solid var(--border-subtle); gap: 10px; }
+.git-visit-row > div { flex: 1; min-width: 0; }
+.git-visit-row > button { font-size: 12px; height: 29px; padding-inline: 8px; gap: 4px; }
+.git-visit-path { color: var(--text-muted); font-weight: 400; direction: rtl; text-align: left; }
+.git-visit-row > small, .git-previous-chats { color: var(--text-muted); }
+.git-switch-notice {
+  display: flex; justify-content: center; padding: 6px; text-align: center; color: var(--text-secondary);
+  font-size: 12px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.git-switch-notice > span { padding: 4px 12px; background: var(--accent-soft); border-radius: var(--radius-sm); }
+@container git (max-width: 360px) {
+  .git-visit-heading { flex-wrap: wrap; gap: 4px; }
+  .git-visit-heading > strong { max-width: calc(100% - 90px); }
+  .git-visit-heading button > svg:first-child { display: none; }
+}
+@container git (min-width: 675px) {
+  .git-visit-row > div { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr); column-gap: 12px; }
+  .git-visit-path { grid-area: 1 / 2 / 3 / 3; }
+}
 .git-tree-controls, .git-view-mode, .git-view-mode button, .git-map-heading .git-locate, .git-node-title, .git-tree-node {
   display: flex; align-items: center; min-width: 0;
 }

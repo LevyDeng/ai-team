@@ -6,6 +6,7 @@ import type { RoleSettings } from '@/api/management'
 import { NewTreeFields } from './git-choice'
 import type { GitModel } from './git-model'
 import { TreeMap } from './git-tree-map'
+import { LastVisit, switchTree, WorktreeVisits } from './git-visits'
 
 function CreateTree({model,source,close}:{model: GitModel; source?: GitTree; close: (root?: string) => void}) {
   const [choice,setChoice] = useState<GitChoice>({directory:model.target.directory,mode:'new'})
@@ -27,8 +28,9 @@ function CreateTree({model,source,close}:{model: GitModel; source?: GitTree; clo
     <h3>{source ? '从此节点创建工作树' : '创建工作树'}</h3>
     <NewTreeFields choice={choice} change={setChoice} refs={model.refs} trees={model.trees} source={source} />
     {model.chat && <label className="git-check"><input type="checkbox" checked={bind} onChange={e => setBind(e.target.checked)} />绑定当前对话</label>}
+    {bind && model.trees?.switchBlocked && <p className="git-warning">{model.trees.switchBlocked}取消勾选可单独创建。</p>}
     <div className="git-actions">
-      <Button type="submit" size="sm" disabled={model.readOnly || model.busy || !model.trees}>创建工作树</Button>
+      <Button type="submit" size="sm" disabled={model.readOnly || model.busy || !model.trees || bind && !!model.trees.switchBlocked}>创建工作树</Button>
       <Button type="button" size="sm" variant="ghost" onClick={() => close()}>取消</Button>
     </div>
   </form>
@@ -157,23 +159,28 @@ function TreeRow({tree,model,create}:{tree: GitTree; model: GitModel; create: (t
     </div>
     <TreeOrigin tree={tree} model={model} />
     {!!tree.chats.length && <details open={active || tree.chats.length <= 3}>
-      <summary>关联对话 · {tree.chats.length}{active && ' · 正在运行'}</summary>
+      <summary>当前使用的对话 · {tree.chats.length}{active && ' · 正在运行'}</summary>
       {tree.chats.map(item => <button type="button" className="git-chat" key={item.id} disabled={item.id === chat?.id}
         onClick={() => model.openChat(item.id,item.projectId)}>
         <span>{item.name}</span><small className={item.running ? 'git-warning' : ''}>
           {item.running ? (item.role || '') + ' 运行中' : item.id === chat?.id ? '当前对话' : '空闲'}</small>
       </button>)}
     </details>}
+    {!!tree.previousChats?.length && <details className="git-previous-chats">
+      <summary>曾经使用的对话 · {tree.previousChats.length}</summary>
+      {tree.previousChats.map(item => <button type="button" className="git-chat" key={item.id} disabled={item.id === chat?.id}
+        onClick={() => model.openChat(item.id,item.projectId)}>
+        <span>{item.name}{item.id === chat?.id && '（本对话）'}</span><small><LastVisit at={item.at} /></small>
+      </button>)}
+      <p className="git-hint">曾用记录不占用工作树。</p>
+    </details>}
     {!tree.prunable && !tree.bare && !tree.unavailable && <>
       <div className="git-actions">
         <Button size="sm" variant="outline" disabled={disabled || !tree.head} onClick={() => create(tree)}>
           <GitFork />从此节点创建工作树</Button>
-        {!tree.current && chat && <Button size="sm" variant="outline" disabled={disabled} onClick={() => {
-          if (confirm('将本对话切换到「' + name + '」？原工作树会保留，下次发言将建立新的原生会话。')) {
-            void write('bind',{root},'已切换工作树')
-          }
-        }}>{tree.configured ? '恢复默认' : '绑定此对话'}</Button>}
-        {tree.current && binding && <Button variant="outline" size="sm" disabled={disabled} onClick={() => {
+        {!tree.current && chat && <Button size="sm" variant="outline" disabled={disabled || !!model.trees?.switchBlocked} onClick={() => switchTree(model,tree)}>
+          {tree.configured ? '恢复默认' : '绑定此对话'}</Button>}
+        {tree.current && binding && <Button variant="outline" size="sm" disabled={disabled || !!model.trees?.switchBlocked} onClick={() => {
           if (confirm('解除当前绑定，恢复项目默认目录？工作树和分支会保留，下次发言将建立新的原生会话。')) {
             void write('bind',{},'已解除工作树绑定')
           }
@@ -249,6 +256,7 @@ export function Trees({model,startCreate}:{model: GitModel; startCreate?: boolea
         </div>
       </div>}
     {!items && <p className="git-hint">正在检查工作树和关联对话…</p>}
+    {!form && <WorktreeVisits model={model} />}
     {items && !items.length && <p className="git-hint">当前仓库没有可用的工作树。</p>}
     {items && selected && (mode === 'list' ?
       items.slice().sort((a,b) => Number(b.current) - Number(a.current)).map(tree =>

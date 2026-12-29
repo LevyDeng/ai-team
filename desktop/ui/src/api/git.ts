@@ -12,6 +12,11 @@ export type GitChoice = {
 }
 export type GitFile = { path: string; original?: string; x: string; y: string; untracked?: boolean; conflict?: boolean; submodule?: boolean }
 export type GitChat = { id: string; name: string; projectId: string; running: boolean; role?: string }
+export type GitVisit = {
+  id: string; root: string; branch: string; head: string; at: number
+  status: 'available' | 'removed' | 'replaced' | 'unavailable'
+  currentRoot?: string; currentBranch?: string; currentHead?: string
+}
 export type GitStatus = {
   head: string; branch: string; upstream: string; ahead: number; behind: number; files: GitFile[]
   root: string; configuredRoot: string; folder: string; relative: string; chats: GitChat[]; token: string
@@ -25,9 +30,13 @@ export type GitTree = {
   path: string
   root: string; main: boolean; branch: string; head: string; current: boolean; configured: boolean
   locked?: string | boolean; prunable?: string | boolean; bare?: boolean; unavailable?: boolean
-  chats: GitChat[]; projects: string[]; dirty?: number; terminals: number; token: string; origin?: GitOrigin
+  chats: GitChat[]; previousChats?: { id:string; name:string; projectId:string; at:number }[]
+  projects: string[]; dirty?: number; terminals: number; token: string; origin?: GitOrigin
 }
-export type GitTrees = { entries: GitTree[]; current: string; configuredRoot: string; parent: string }
+export type GitTrees = {
+  entries: GitTree[]; current: string; configuredRoot: string; parent: string
+  history: GitVisit[]; mixed: boolean; groupSize: number; switchBlocked?: string
+}
 export type GitBranch = {
   name: string; ref: string; head: string; remote: boolean; upstream: string; remoteName: string; remoteRef: string
 }

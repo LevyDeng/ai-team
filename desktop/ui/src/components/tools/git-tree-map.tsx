@@ -41,7 +41,8 @@ function NodeSummary({tree}:{tree: GitTree}) {
     </span>
     <span className="git-node-meta">
       <span className={tree.dirty || tree.unavailable || tree.prunable || tree.origin?.pending ? 'git-warning' : tree.origin?.merged ? 'git-clean' : ''}>{info}</span>
-      {role ? <span className="git-warning"> · {role}</span> : !!tree.chats.length && ' · ' + tree.chats.length + ' 个对话'}
+      {role ? <span className="git-warning"> · {role}</span> : !!tree.chats.length && ' · ' + tree.chats.length + ' 个对话在用'}
+      {!!tree.previousChats?.length && ' · ' + tree.previousChats.length + ' 个曾用'}
       {!tree.branch && tree.head && ' · 分离头指针'}
       {tree.origin?.changed && ' · 已切换版本'}
     </span>

@@ -107,7 +107,7 @@
     }
     async function trees() {
       const at = ++view;
-      const {entries} = await get('trees');
+      const {entries,history=[],mixed,switchBlocked} = await get('trees');
       if (!current() || at !== view) return;
       const key = 'ai-team.git.worktree-view';
       let list = false;
@@ -123,6 +123,7 @@
       flat.setAttribute('aria-pressed',String(list));
       modes.append(outline,flat);
       panel.append(modes);
+      if (switchBlocked && !chat?.disbandedAt) panel.append(el('p',switchBlocked,'hint'));
       if (!chat?.disbandedAt) {
         const input = el('input','');
         input.placeholder = '新工作树分支名';input.setAttribute('aria-label',input.placeholder);
@@ -130,6 +131,24 @@
           '从当前提交创建工作树「' + input.value.trim() + '」？' + (chat ? '下次发言将建立新的原生会话。' : ''))));
       }
       const roots = new Map(entries.map(item=>[item.root,item]));
+      if (chat && history.length) {
+        const visits = el('details','','git-basic-visits');
+        visits.open = true;
+        visits.append(el('summary','历史工作树 · ' + history.length));
+        for (const visit of history) {
+          const target = roots.get(visit.currentRoot);
+          const label = visit.branch || '分离头指针 · ' + visit.head.slice(0,8);
+          const entry = el('p',label + ' · ' + new Date(visit.at).toLocaleString('zh-CN'));
+          if (target && visit.status === 'available') {
+            entry.append(button('切回',()=>write('bind',{root:target.root,historyId:visit.id,targetToken:target.token},
+              '切回「' + (target.branch || target.head.slice(0,8)) + '」？\n' + target.root +
+              '\n将使用当前检出的版本，未提交的修改留在原工作树。下次发言将建立新的原生会话。'),!!switchBlocked));
+          } else entry.append(' · ' + (visit.status === 'removed' ? '已移除' : visit.status === 'replaced' ? '目录已复用' : '无法核实'));
+          visits.append(entry);
+        }
+        panel.append(visits);
+      }
+      if (mixed) panel.append(el('p','同一仓库的目录指向不同工作树，请统一选择一个工作树。','hint'));
       function row(item) {
         const box = el(list ? 'section' : 'details','','git-basic-tree');
         const label = item.branch || '分离头指针 · ' + item.head.slice(0,8);
@@ -146,7 +165,9 @@
         if (item.bare || item.prunable || item.unavailable) box.append(el('p','工作树不可用。','hint'));
         else {
           box.append(el('p',item.dirty ? item.dirty + ' 个文件修改' : '工作区干净','hint'));
-          for (const c of item.chats) box.append(button(c.name + ' · ' + (c.running ? '运行中' : '空闲'),
+          for (const c of item.chats) box.append(button(c.name + ' · ' + (c.running ? '运行中' : '当前使用'),
+            ()=>options.openChat(c.id,c.projectId),c.id===chat?.id));
+          for (const c of item.previousChats || []) box.append(button(c.name + ' · 曾经使用',
             ()=>options.openChat(c.id,c.projectId),c.id===chat?.id));
           if (item.head && !chat?.disbandedAt) {
             const create = el('details',''), name = el('input','');
@@ -163,8 +184,8 @@
               item.head !== parent.head && item.head !== origin.baseHead) box.append(button('合并到父节点',()=>write('integrate-parent',
             {root:parent.root,targetToken:parent.token,sourceRoot:item.root,sourceToken:item.token,baseHead:origin.baseHead},
             '将「' + label + '」合并到父分支「' + parent.branch + '」？\n父工作树：' + parent.root),Boolean(item.dirty || parent.dirty)));
-          if (chat && !chat.disbandedAt && !item.current) box.append(button(item.configured ? '恢复默认目录' : '绑定此对话',
-            ()=>write('bind',{root:item.root},'切换到「' + label + '」？下次发言将建立新的原生会话。')));
+          if (chat && !chat.disbandedAt && (!item.current || mixed)) box.append(button(mixed ? '统一使用此工作树' : item.configured ? '恢复默认目录' : '绑定此对话',
+            ()=>write('bind',{root:item.root,targetToken:item.token},'切换到「' + label + '」？同一仓库的目录会同步切换，下次发言将建立新的原生会话。'),!!switchBlocked));
           if (!item.main && !chat?.disbandedAt) {
             box.append(button(item.locked ? '解锁' : '锁定',()=>write(item.locked ? 'worktree-unlock' : 'worktree-lock',
               {root:item.root},'确认更改「' + label + '」的锁定状态？')));
