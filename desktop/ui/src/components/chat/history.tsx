@@ -637,6 +637,24 @@ export function MessageRow({
     }
   }
 
+  const timeline = assistant && !message.truncated && !!message.blocks?.length && displayText === (message.text || '')
+  const markdown = (text: string) => <div className="markdown">
+        <Markdown skipHtml urlTransform={safeUrlTransform} remarkPlugins={markdownPlugins} components={{
+          pre: CodeBlock,
+          img: ({ alt }) => alt ? <span>{alt}</span> : null,
+          a: ({ href, children }) => href && isSafeLink(href)
+            ? <span className="markdown-link-group">
+                <button className="markdown-link" type="button" title={href} onClick={async () => {
+                  try { await desk?.open(href, projectId, { chatId, messageId: message.id }); setLinkError('') }
+                  catch { setLinkError('无法打开链接。') }
+                }}>{children}</button>
+                {!isWebLink(href) && onQuotePath && <button type="button" className="path-quote-btn"
+                  title={'引用此文件：' + href} aria-label={'引用此文件：' + href}
+                  onClick={() => onQuotePath(href, message.id)}>引用</button>}
+              </span>
+            : <span>{children}</span>,
+        }}>{text}</Markdown>
+      </div>
   return <article className={`message message-${message.kind}${highlight ? ' message-search-match' : ''}`} data-message-id={message.id}>
     {assistant && !branchContext && (canOpenRole ? (
       <button type="button" className="message-avatar-btn" aria-label={roleName + ' · 本对话设置'}
@@ -656,23 +674,7 @@ export function MessageRow({
         ...(message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : ''))].join(' / ')}</small>}
       {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id}
         onBindChat={canOpenRole && role?.engine === 'gemini-web' ? () => onOpenRoleSettings!(message.roleId!) : undefined} />}
-      {assistant ? <div className="markdown">
-        <Markdown skipHtml urlTransform={safeUrlTransform} remarkPlugins={markdownPlugins} components={{
-          pre: CodeBlock,
-          img: ({ alt }) => alt ? <span>{alt}</span> : null,
-          a: ({ href, children }) => href && isSafeLink(href)
-            ? <span className="markdown-link-group">
-                <button className="markdown-link" type="button" title={href} onClick={async () => {
-                  try { await desk?.open(href, projectId, { chatId, messageId: message.id }); setLinkError('') }
-                  catch { setLinkError('无法打开链接。') }
-                }}>{children}</button>
-                {!isWebLink(href) && onQuotePath && <button type="button" className="path-quote-btn"
-                  title={'引用此文件：' + href} aria-label={'引用此文件：' + href}
-                  onClick={() => onQuotePath(href, message.id)}>引用</button>}
-              </span>
-            : <span>{children}</span>,
-        }}>{displayText || fallbackText}</Markdown>
-      </div> : (message.text ? <p className="plain-message">{message.text}</p> : null)}
+      {assistant ? (timeline ? <Timeline message={message} markdown={markdown} /> : markdown(displayText || fallbackText)) : (message.text ? <p className="plain-message">{message.text}</p> : null)}
       {!!otherFiles?.length && <ul className="message-attachments">{otherFiles.map((file) => {
         const label = file.name || file.path
         return <li key={file.id || file.path} title={file.path}>
@@ -688,8 +690,8 @@ export function MessageRow({
       })}</ul>}
       {(message.attachments?.some(isImage) || assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || ''))) && <MessageImages
         chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} onQuotePath={onQuotePath} />}
-      {message.thinking && <Thinking text={message.thinking} running={message.status === 'running'} />}
-      {!!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
+      {!timeline && message.thinking && <Thinking text={message.thinking} running={message.status === 'running'} />}
+      {!timeline && !!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
         {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
       </Button>}
@@ -935,4 +937,33 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
     {(chat.unread || newer) && <span className="scroll-bottom-dot" aria-hidden="true" />}
   </button>}
   </div>
+}
+
+function Timeline({ message, markdown }: { message: Message; markdown: (text: string) => ReactNode }) {
+  const blocks = message.blocks!
+  const running = message.status === 'running'
+  const last = blocks.at(-1)
+  const final = message.status === 'complete' && last?.kind === 'text' ? last : undefined
+  const steps = final ? blocks.slice(0, -1) : blocks
+  const thoughts = steps.filter(b => b.kind === 'thinking').length
+  const tools = steps.filter(b => b.kind === 'tool').length
+  const failures = steps.filter(b => b.kind === 'tool' && b.status === 'failed').length
+  const [expanded, setExpanded] = useState(false)
+  return <>
+    <details className="activity execution-steps" open={!final || expanded}
+      onToggle={e => { if (final) setExpanded(e.currentTarget.open) }}>
+      <summary>执行过程{thoughts > 0 && ' · ' + thoughts + ' 段思考'}{tools > 0 && ' · ' + tools + ' 项工具'}
+        {failures > 0 && <span> · {failures} 项失败</span>}</summary>
+      <div className="activity-content">
+        {steps.map((block, index) => {
+          if (block.kind === 'tool') return <ToolCall key={index} title={block.title} status={block.status} />
+          const text = message[block.kind]?.slice(block.start, block.end) || ''
+          return block.kind === 'thinking'
+            ? <Thinking key={index} text={text} running={running && block === last} />
+            : <div key={index}>{markdown(text)}</div>
+        })}
+      </div>
+    </details>
+    {final && markdown(message.text!.slice(final.start, final.end))}
+  </>
 }

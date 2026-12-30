@@ -175,3 +175,15 @@
 .tool-call [aria-expanded=false] code { white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to right, black 88%, transparent); }
 .tool-call [aria-expanded=true] svg { transform: rotate(180deg); }
 .tool-call > button + button { display: flex; margin: 0 5px 5px auto; }
+
+.execution-steps > summary span { color: var(--danger); }
+.execution-steps > .activity-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border-default);
+}
+.execution-steps .markdown { margin-block: 6px; }
+
+.execution-steps .activity:not([open]) > summary::after { content: "▾"; }

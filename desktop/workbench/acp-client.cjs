@@ -144,6 +144,7 @@ class AcpClient {
         const output=(Array.isArray(item.content)?item.content:[]).filter(block=>block.type==='content' && block.content?.type==='text').map(block=>block.content.text).join('\n');
         terminal(this.state,'\r\n['+tool.title+' · '+tool.status+']\r\n'+output.slice(-32000)+'\r\n');
       }
+      require('./message-timeline.cjs').record(this.state);
       this.update();return;
     }
     if(message.id!==undefined)this.send({id:message.id,error:{code:-32601,message:'ai-team does not provide this client operation.'}});

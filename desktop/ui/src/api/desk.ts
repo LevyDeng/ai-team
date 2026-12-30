@@ -56,6 +56,7 @@ export interface HandoffProposal {
   targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
 }
 export interface Message extends MessageCache {
+  blocks?: ({ kind: 'tool'; title: string; status: string } | { kind: 'thinking' | 'text'; start: number; end: number })[]
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]
@@ -151,7 +152,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'project-move'(id: string, offset: -1 | 1): Promise<void>
   'project-delete'(id: string): Promise<boolean>
   'project-import-scan'(input: { locationId: string; engines: string[]; codexHome: string; claudeDir: string }): Promise<{ projects: ImportProject[] }>
-  'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; roleMap?: Record<string, string>; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[]; importedChats?: number; importedMessages?: number }>
+  'project-import-run'(input: { locationId: string; codexHome: string; claudeDir: string; roleMap?: Record<string, string>; agyMode?: string; projects: { cwd: string; name: string; mergeProjectId: string; sessions: ImportSession[] }[] }): Promise<{ projectIds?: string[]; importedChats?: number; importedMessages?: number }>
   'chat-save'(input: { id: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<void>
   'chat-branch'(id: string, name: string): Promise<{ id: string; projectId: string }>
   'attachment-restore'(id: string, messageId: string): Promise<{ text: string; attachments: Attachment[] }>

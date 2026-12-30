@@ -12,6 +12,7 @@ const { historyFor } = require('./conversations.cjs');
 const { supportsCodexSpeed } = require('./chat-settings.js');
 const promptCache = require('./prompt-cache.cjs');
 const { formatMissingProjectDirectories, describeProjectDirectories, fileReferenceInstruction } = require('./project-directories.cjs');
+const timeline = require('./message-timeline.cjs');
 const { parseActivity, terminal } = require('./activity.cjs');
 const { requireCodexLogin, fileAuthArgs } = require('./native-auth.cjs');
 const { desktopHome, usesDesktopLogin, usesDesktopTools, sharedTaskArgs } = require('./desktop-login.cjs');
@@ -399,6 +400,7 @@ class Agents {
       const terminalView = discussion.project(state.terminal || '', context.discussion).text;
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
       message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));
+      if (!moderation && !summary && !context.workflowAttemptId) message.blocks=timeline.blocks(state,message);
       if (state.actualModel) message.model = state.actualModel;
       if (message.status !== 'running') {
         let requests = state.stepRequests ? Array.from(state.stepRequests.values(), item=>item.entry)
@@ -467,6 +469,7 @@ class Agents {
           const event=JSON.parse(line);
           diagnostics?.event(event);
           parseEvent(role.engine,event,state,update,role);
+          timeline.record(state,partialReply,event.item?.type==='agent_message' && event.type==='item.completed' ? event.item.id : undefined);
           if (event.type==='turn.started') reportGoalProgress('waiting');
           if (state.completed && ['turn.completed','result'].includes(event.type)) reportGoalProgress('finishing');
           if(expectedSessionId&&state.nativeSessionId&&state.nativeSessionId!==expectedSessionId){const error=new Error('The agent resumed a different native session.');error.code='NATIVE_SESSION_MISMATCH';throw error;}
@@ -611,7 +614,7 @@ class Agents {
             if (appServer) appServer.connect(child, {role, session:launchSession, cwd:directory.path,
               prompt:recoveryInput ?? input, approvals:this.approvals, chatId, redact, signal, submitted,
               event: value => {
-                if (value.type==='assistant.delta') { partialReply+=value.delta; update(); return; }
+                if (value.type==='assistant.delta') { partialReply+=value.delta; timeline.record(state,partialReply,value.id); update(); return; }
                 if (value.item?.type==='agent_message' || value.type.startsWith('turn.')) partialReply='';
                 consume(Buffer.from(JSON.stringify(value)+'\n'));
               }});
