@@ -221,11 +221,13 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
   const [codexHome, setCodexHome] = useState('')
   const [claudeDir, setClaudeDir] = useState('')
   const [projects, setProjects] = useState<ImportProject[]>()
+  const [agyMode, setAgyMode] = useState('history')
   const [engines, setEngines] = useState(['codex', 'claude'])
   const [filter, setFilter] = useState('')
   const [merge, setMerge] = useState(true)
-  const [roleMap, setRoleMap] = useState<{ codex: string; claude: string }>(() => ({
+  const [roleMap, setRoleMap] = useState<{ codex: string; claude: string; antigravity: string }>(() => ({
     codex: defaultImportRole(roles, 'local', 'codex'),
+    antigravity: defaultImportRole(roles, 'local', 'antigravity'),
     claude: defaultImportRole(roles, 'local', 'claude'),
   }))
   const [projectSelected, setProjectSelected] = useState<Record<string, boolean>>({})
@@ -295,7 +297,7 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
     setPending(true)
     setError('')
     try {
-      const result = await desk['project-import-run']({ locationId, codexHome, claudeDir, roleMap, projects: chosen })
+      const result = await desk['project-import-run']({ locationId, codexHome, claudeDir, roleMap, agyMode, projects: chosen })
       if (result.projectIds?.[0]) onImported(result.projectIds[0])
       close()
     } catch (reason) { setError(actionError(reason, '无法导入所选会话。')) }
@@ -319,14 +321,14 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
   }
   const totalProjects = newProjects + mergeProjects
 
-  function renderRoleSelect(engine: 'codex' | 'claude', label: string) {
+  function renderRoleSelect(engine: 'codex' | 'claude' | 'antigravity', label: string) {
     const matching = enabledRoles.filter((role) => role.locationId === locationId && role.engine === engine)
     const others = enabledRoles.filter((role) => !(role.locationId === locationId && role.engine === engine))
     return <label className="dialog-field">{label} 会话绑定角色<select value={roleMap[engine]} disabled={pending}
       onChange={(event) => { const next = event.currentTarget.value; setRoleMap((before) => ({ ...before, [engine]: next })) }}>
       <option value="__auto__">自动匹配或新建默认 {label} 角色</option>
       {matching.map((role) => <option key={role.id} value={role.id}>{role.name}（推荐 · 同位置）</option>)}
-      {!!others.length && <optgroup label="其他角色">
+      {engine !== 'antigravity' && !!others.length && <optgroup label="其他角色">
         {others.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
       </optgroup>}
     </select></label>
@@ -339,7 +341,8 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
       setLocationId(next)
       setCodexHome('')
       setClaudeDir('')
-      setRoleMap({ codex: defaultImportRole(roles, next, 'codex'), claude: defaultImportRole(roles, next, 'claude') })
+      if (next!=='local') setEngines(before=>before.filter(e=>e!=='antigravity'))
+      setRoleMap({ antigravity: defaultImportRole(roles,next,'antigravity'), codex: defaultImportRole(roles, next, 'codex'), claude: defaultImportRole(roles, next, 'claude') })
       setProjects(undefined)
       setProjectSelected({})
       setSessionSelected({})
@@ -347,7 +350,7 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
       {locations.filter((location) => location.type === 'local' || (location.type === 'ssh' && location.os === 'linux'))
         .map((location) => <option key={location.id} value={location.id}>{location.type === 'local' ? '本机' : location.name}</option>)}
     </select></label>
-    <div className="dialog-options">{[['codex', 'Codex'], ['claude', 'Claude']].map(([id, name]) => <label key={id} className="check-row">
+    <div className="dialog-options">{[['codex', 'Codex'], ['claude', 'Claude'], ...(locationId==='local' ? [['antigravity','Antigravity']] : [])].map(([id, name]) => <label key={id} className="check-row">
       <Checkbox disabled={pending} checked={engines.includes(id)} onCheckedChange={(value) => {
         setEngines((current) => value ? [...current, id] : current.filter((item) => item !== id))
         setProjects(undefined); setProjectSelected({}); setSessionSelected({})
@@ -384,7 +387,14 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
     {!!enabledRoles.length && <div className="management-fields">
       {renderRoleSelect('codex', 'Codex')}
       {renderRoleSelect('claude', 'Claude')}
+      {engines.includes('antigravity') && renderRoleSelect('antigravity','Antigravity')}
     </div>}
+    {engines.includes('antigravity') && <label className="dialog-field">Antigravity 导入方式
+      <select disabled={pending} value={agyMode} onChange={e=>setAgyMode(e.target.value)}>
+        <option value="history">仅导入历史记录</option>
+        <option value="resume">关联原会话，后续回复写入原会话</option>
+        <option value="fork">在 Antigravity 创建副本并续接</option>
+      </select><small>读取最近 200 条消息。创建副本会在本机新增原生会话。</small></label>}
     {projects && <>
       <div className="dialog-options">
         <input type="search" aria-label="筛选可导入项目" placeholder="筛选项目名或路径…" value={filter}
@@ -432,11 +442,11 @@ export function ImportProjects({ locations, roles = [], onImported, close }: {
             <details><summary>查看会话（{selectedCount}/{project.sessions.length}）</summary>
               {project.sessions.map((session) => {
                 const id = key(project, session.engine, session.sessionId)
-                return <label key={id} className="check-row"><Checkbox checked={Boolean(sessionSelected[id])} disabled={pending} onCheckedChange={(value) => {
+                return <label key={id} className="check-row"><Checkbox checked={Boolean(sessionSelected[id])} disabled={pending || (session.engine==='antigravity' && session.alreadyImported)} onCheckedChange={(value) => {
                   const nextChecked = value === true
                   setSessionSelected((before) => ({ ...before, [id]: nextChecked }))
                   if (nextChecked) setProjectSelected((before) => ({ ...before, [project.key]: true }))
-                }} /><span>{session.engine === 'codex' ? '[Codex] ' : '[Claude] '}{session.title || '未命名会话'}
+                }} /><span>{session.engine === 'codex' ? '[Codex] ' : session.engine==='antigravity' ? '[Antigravity] ' : '[Claude] '}{session.title || '未命名会话'}
                   {session.updatedAt ? <small className="tool-empty"> · {formatImportTime(session.updatedAt)}</small> : null}
                   {session.alreadyImported ? <small className="tool-empty"> · 已导入过</small> : null}</span></label>
               })}

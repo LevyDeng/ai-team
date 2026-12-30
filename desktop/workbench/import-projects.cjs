@@ -7,6 +7,8 @@ const { desktopHome, usesDesktopLogin } = require('./desktop-login.cjs');
 const nativeSessions = require('./native-sessions.cjs');
 const { findExecutable } = require('./agents.cjs');
 
+const agy = require('./agy-import.cjs');
+const label = engine => ({codex:'Codex',claude:'Claude',antigravity:'Antigravity'})[engine];
 const MAX_SCAN_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_MESSAGE_CHARS = 50000;
 const MAX_MESSAGES_PER_SESSION = 200;
@@ -424,7 +426,7 @@ function groupSessionsIntoProjects(store, location, sessions, remoteHome = '') {
   const byKey = new Map();
 
   for (const s of sessions || []) {
-    if (!s || !['codex', 'claude'].includes(s.engine) || !s.cwd || !s.sessionId) continue;
+    if (!s || !['codex', 'claude', 'antigravity'].includes(s.engine) || !s.cwd || !s.sessionId) continue;
     const norm = normalizeDirPath(s.cwd, location, remoteHome);
     if (!norm) continue;
     let group = byKey.get(norm);
@@ -459,6 +461,7 @@ function groupSessionsIntoProjects(store, location, sessions, remoteHome = '') {
       alreadyImported,
     });
     if (s.engine === 'codex') group.codexCount++;
+    else if (s.engine==='antigravity') group.antigravityCount=(group.antigravityCount||0)+1;
     else group.claudeCount++;
     if ((s.updatedAt || 0) > group.updatedAt) group.updatedAt = s.updatedAt || 0;
   }
@@ -506,12 +509,12 @@ class ProjectImporter {
 
   async scan({ locationId = 'local', engines = ['codex', 'claude'], codexHome = '', claudeDir = '' } = {}) {
     const location = this.store.get('locations', locationId);
-    const wanted = [...new Set((Array.isArray(engines) ? engines : ['codex', 'claude']).filter(e => e === 'codex' || e === 'claude'))];
-    if (!wanted.length) throw new Error('请至少选择 Codex 或 Claude 之一进行扫描。');
+    const wanted = [...new Set((Array.isArray(engines) ? engines : ['codex', 'claude']).filter(e => e === 'codex' || e === 'claude' || (location.type==='local' && e==='antigravity')))];
+    if (!wanted.length) throw new Error('请至少选择一个可用的会话来源。');
 
     if (location.type === 'local') {
       const dirs = defaultLocalDirs({ codexHome, claudeDir });
-      let sessions = [];
+      let sessions = wanted.includes('antigravity') ? await agy.scan() : [];
       if (wanted.includes('codex')) sessions.push(...scanLocalCodex(dirs.codexHome));
       if (wanted.includes('claude')) sessions.push(...scanLocalClaude(dirs.claudeDir));
       sessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -560,15 +563,15 @@ class ProjectImporter {
 
     // Create a clean default native role for this location + engine
     const baseName = location.type === 'local'
-      ? (engine === 'codex' ? 'Codex' : 'Claude')
-      : `${location.name} ${engine === 'codex' ? 'Codex' : 'Claude'}`;
+      ? (label(engine))
+      : `${location.name} ${label(engine)}`;
     let name = baseName;
     for (let i = 2; this.store.state.roles.some(r => r.name === name); i++) {
       name = `${baseName} ${i}`;
     }
     return this.store.saveRole({
       name,
-      description: `导入 ${engine === 'codex' ? 'Codex' : 'Claude'} 项目自动创建的角色`,
+      description: `导入 ${label(engine)} 项目自动创建的角色`,
       engine,
       provider: 'native',
       locationId: location.id,
@@ -610,10 +613,11 @@ class ProjectImporter {
 
   _trySeedNativeSession(chat, role, project, location, sessionId, localCodexHome) {
     // Only bind native session directly when AI Team runs that role against the exact same CLI state directory
-    if (location.type !== 'local' || role.engine !== 'codex' || !usesDesktopLogin(role)) return;
+    const isAgy = role.engine === 'antigravity' && role.provider==='native';
+    if (location.type !== 'local' || (!isAgy && (role.engine !== 'codex' || !usesDesktopLogin(role)))) return;
     if (!nativeSessions.validId(sessionId)) return;
     const expectedHome = this.agents?.desktopHome ? this.agents.desktopHome() : desktopHome();
-    if (normalizeDirPath(localCodexHome, location) !== normalizeDirPath(expectedHome, location)) return;
+    if (!isAgy && normalizeDirPath(localCodexHome, location) !== normalizeDirPath(expectedHome, location)) return;
     const directory = project.directories.find(d => d.locationId === location.id);
     if (!directory) return;
 
@@ -628,7 +632,7 @@ class ProjectImporter {
       location,
       directory,
       executable,
-      desktopHome: expectedHome,
+      desktopHome: isAgy ? '' : expectedHome,
       env,
       relayReplies: chat.relayReplies,
     });
@@ -640,7 +644,7 @@ class ProjectImporter {
     plan.record.updatedAt = Date.now();
   }
 
-  async importProjects({ locationId = 'local', codexHome = '', claudeDir = '', roleMap = {}, projects = [] } = {}) {
+  async importProjects({ locationId = 'local', codexHome = '', claudeDir = '', roleMap = {}, agyMode = 'history', projects = [] } = {}) {
     const location = this.store.get('locations', locationId);
     if (!Array.isArray(projects) || !projects.length) {
       throw new Error('请至少选择一个要导入的项目。');
@@ -655,12 +659,26 @@ class ProjectImporter {
     const readItems = [];
     projects.forEach((proj, pIdx) => {
       for (const s of proj.sessions || []) {
-        if (!['codex', 'claude'].includes(s.engine) || !s.sessionId) continue;
+        if (!['codex', 'claude', 'antigravity'].includes(s.engine) || !s.sessionId) continue;
         const key = `${pIdx}:${s.engine}:${s.sessionId}`;
-        readItems.push({ key, engine: s.engine, sessionId: s.sessionId, filePath: s.filePath });
+        readItems.push({ key, engine: s.engine, sessionId: s.sessionId, filePath: s.filePath, cwd:proj.cwd });
       }
     });
-    const transcripts = await this._readSessionMessages(location, readItems, { codexHome, claudeDir });
+    const agyItems=readItems.filter(i=>i.engine==='antigravity');
+    const transcripts = await this._readSessionMessages(location, readItems.filter(i=>i.engine!=='antigravity'), { codexHome, claudeDir });
+    if (agyItems.length) {
+      if (!localDirs || !['history','resume','fork'].includes(agyMode)) throw new Error('请选择本机 Antigravity 导入方式。');
+      const seen=existingImportedSessionKeys(this.store);
+      for (const item of agyItems) {
+        const key=location.id+'::antigravity::'+item.sessionId;
+        if (seen.has(key)) throw new Error('该 Antigravity 会话已导入，请取消重复选择。');
+        seen.add(key);
+      }
+      const id=roleMap.antigravity;
+      if (id && id!=='__auto__' && !this.store.state.roles.some(r=>r.id===id && r.engine==='antigravity' && r.locationId===location.id && r.provider==='native' && r.enabled!==false))
+        throw new Error('请选择本机 Antigravity 角色。');
+      Object.assign(transcripts,await agy.read(agyItems,agyMode));
+    }
 
     const createdProjects = [];
     const mergedProjects = [];
@@ -672,7 +690,7 @@ class ProjectImporter {
       const cwd = String(spec.cwd || '').trim();
       if (!cwd) continue;
 
-      const selectedSessions = (spec.sessions || []).filter(s => ['codex', 'claude'].includes(s.engine) && s.sessionId);
+      const selectedSessions = (spec.sessions || []).filter(s => ['codex', 'claude', 'antigravity'].includes(s.engine) && s.sessionId);
       const enginesNeeded = [...new Set(selectedSessions.map(s => s.engine))];
       const rolesByEngine = new Map();
       for (const eng of enginesNeeded) {
@@ -711,7 +729,7 @@ class ProjectImporter {
         const key = `${pIdx}:${s.engine}:${s.sessionId}`;
         const transcript = transcripts[key];
         const role = rolesByEngine.get(s.engine);
-        const chatName = String(s.title || transcript?.title || `${s.engine === 'codex' ? 'Codex' : 'Claude'} 会话`).trim().slice(0, 100);
+        const chatName = String(s.title || transcript?.title || `${label(s.engine)} 会话`).trim().slice(0, 100);
         const rawMessages = Array.isArray(transcript?.messages) ? transcript.messages : [];
         const baseAt = Number(s.updatedAt || transcript?.updatedAt || Date.now());
 
@@ -763,6 +781,9 @@ class ProjectImporter {
           }
         );
 
+        if (s.engine==='antigravity' && agyMode!=='history') {
+          this._trySeedNativeSession(chat,role,project,location,transcript.sessionId);
+        }
         if (localDirs && s.engine === 'codex') {
           try {
             this._trySeedNativeSession(chat, role, project, location, s.sessionId, localDirs.codexHome);

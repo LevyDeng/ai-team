@@ -306,3 +306,47 @@ test('ProjectImporter scans and imports from a Linux SSH location', async t => {
   assert.equal(createdChat.importedSession.locationId, vps.id);
   assert.ok(remoteCalls.some(c => c.includes('scan-cli-projects.py')));
 });
+
+test('Antigravity scan and import isolate source history, native resume and fork',async t=>{
+  const agy=require('../workbench/agy-import.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'agy-test-'));
+  const store=new Store(dir,dir);
+  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const importer=new ProjectImporter({store});
+  const rows=['history','resume','fork'].map(sessionId=>({sessionId,cwd:dir,title:sessionId}));
+  const client={capabilities:{sessionCapabilities:{fork:{}}},call:async method=>method==='session/list'?{sessions:rows}:{sessionId:'copy'}};
+  const read=agy.read;
+  t.mock.method(agy,'scan',async()=>[...(await agy.list(client)).values()]);
+  t.mock.method(agy,'read',(items,mode)=>read(items,mode,fn=>fn(client)));
+  t.mock.method(os,'homedir',()=>dir);
+  const {projects}=await importer.scan({engines:['antigravity']});
+  assert.equal(projects[0].sessions.length,3);
+  for (const s of projects[0].sessions) {
+    writeJsonl(path.join(dir,'.gemini','antigravity-cli','brain',s.sessionId,'.system_generated','logs','transcript_full.jsonl'),[
+      {type:'USER_INPUT',content:'<USER_REQUEST>hello</USER_REQUEST>metadata'},
+      {type:'SYSTEM_MESSAGE',content:'internal'},
+      {type:'PLANNER_RESPONSE',content:'reply',thinking:'private'}
+    ]);
+    const options={agyMode:s.sessionId,projects:[{cwd:dir,sessions:[s]}]};
+    const result=await importer.importProjects(options);
+    const chat=store.get('chats',result.createdChats[0]);
+    assert.deepEqual(chat.messages.map(x=>x.text),['hello','reply']);
+    assert.equal(chat.nativeSessions?.[chat.roleIds[0]]?.id,({resume:'resume',fork:'copy'})[s.sessionId]);
+    await assert.rejects(importer.importProjects(options),/已导入/);
+  }
+});
+
+test('Antigravity loads missing logs through ACP without importing other sessions or internal events',async()=>{
+  const agy=require('../workbench/agy-import.cjs');
+  const entry={sessionId:'fixture-missing-log',cwd:process.cwd(),key:'k'};
+  const client={capabilities:{loadSession:true},async call(method){
+    if (method==='session/list') return {sessions:[entry]};
+    assert.equal(method,'session/load');
+    for (const [sessionId,sessionUpdate,text] of [
+      ['other','user_message_chunk','unrelated'],[entry.sessionId,'user_message_chunk','hello'],
+      [entry.sessionId,'agent_thought_chunk','internal'],[entry.sessionId,'agent_message_chunk','answer']
+    ]) this.notification({method:'session/update',params:{sessionId,update:{sessionUpdate,content:{type:'text',text}}}});
+  }};
+  const data=await agy.read([entry],'history',fn=>fn(client));
+  assert.deepEqual(data.k.messages.map(m=>m.text),['hello','answer']);
+});
