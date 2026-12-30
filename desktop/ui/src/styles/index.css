@@ -656,9 +656,9 @@ code, pre { font-family: var(--font-mono); }
   padding: 8px 10px;
   animation: appear var(--duration-normal) var(--ease-out);
 }
-.activity-content li { display: flex; gap: 8px; font-size: 12px; }
-.activity-content li span { color: var(--text-muted); flex: none; }
-.activity-content pre {
+.activity-content > ul > li { display: flex; gap: 8px; font-size: 12px; }
+.activity-content > ul > li > span { color: var(--text-muted); flex: none; }
+.activity-content > pre {
   background: var(--bg-rail); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
   padding: 8px 10px; overflow: auto; white-space: pre; max-height: 320px; font-size: 12px; line-height: 1.5;
 }

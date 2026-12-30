@@ -318,8 +318,51 @@ function Thinking({ text, running }: { text: string; running: boolean }) {
   </details>
 }
 
-function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
-  chatId: string; messageId: string; projectId: string; status?: string
+function normalizeImageRef(raw: string): string {
+  const trimmed = raw.trim().replace(/^<|>$/g, '').replace(/^file:\/\//i, '')
+  try { return decodeURIComponent(trimmed).replace(/\\/g, '/').toLowerCase() }
+  catch { return trimmed.replace(/\\/g, '/').toLowerCase() }
+}
+
+function imageRefBase(raw: string): string {
+  const normalized = normalizeImageRef(raw)
+  const idx = normalized.lastIndexOf('/')
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized
+}
+
+function extractMarkdownImageCaptions(text?: string): Map<string, string> {
+  const captions = new Map<string, string>()
+  if (!text) return captions
+  const pattern = /!\[([^\]\r\n]+)\]\(([^)\r\n]+)\)/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(text))) {
+    const alt = match[1].trim()
+    const rawTarget = match[2].trim().replace(/\s+["'][^"']*["']\s*$/, '')
+    if (!alt || !rawTarget) continue
+    const full = normalizeImageRef(rawTarget)
+    const base = imageRefBase(rawTarget)
+    if (full && !captions.has(full)) captions.set(full, alt)
+    if (base && !captions.has(base)) captions.set(base, alt)
+  }
+  return captions
+}
+
+function matchImageCaption(file: { path: string; name: string; sourcePath?: string }, captions?: Map<string, string>): string | undefined {
+  if (!captions?.size) return undefined
+  return captions.get(normalizeImageRef(file.sourcePath || ''))
+    || captions.get(normalizeImageRef(file.path))
+    || captions.get(imageRefBase(file.sourcePath || file.path))
+    || captions.get(imageRefBase(file.name))
+}
+
+function isOpaqueImageFilename(name: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(name.trim())
+}
+
+function MessageImages({ chatId, messageId, projectId, status, kind, captions, openRequest, onQuotePath }: {
+  chatId: string; messageId: string; projectId: string; status?: string; kind?: Message['kind']
+  captions?: Map<string, string>
+  openRequest?: { src: string; alt: string; seq: number }
   onQuotePath?: (path: string, messageId?: string) => void
 }) {
   type ReplyImage = { path: string; name: string; thumbnail?: string; sourcePath?: string }
@@ -332,6 +375,23 @@ function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
   const [imageBusy, setImageBusy] = useState(false)
   const [error, setError] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
+  const handledRequest = useRef(0)
+
+  useEffect(() => {
+    if (!openRequest || openRequest.seq === handledRequest.current || !images?.length) return
+    const targetFull = normalizeImageRef(openRequest.src)
+    const targetBase = imageRefBase(openRequest.src)
+    const hit = images.find(file => {
+      const candidates = [file.sourcePath, file.path, file.name].filter(Boolean) as string[]
+      return candidates.some(item => normalizeImageRef(item) === targetFull || imageRefBase(item) === targetBase)
+    })
+    handledRequest.current = openRequest.seq
+    if (hit) {
+      setOriginal(undefined)
+      setFeedback('')
+      setPreview(hit)
+    }
+  }, [openRequest, images])
 
   useEffect(() => {
     if (!desk || status === 'running') return
@@ -402,11 +462,19 @@ function MessageImages({ chatId, messageId, projectId, status, onQuotePath }: {
         <Image aria-hidden="true" />重试加载图片
       </Button>
     </div>}
-    {images?.map(file => <button key={file.path} type="button" className="image-thumb" title={file.name || file.path}
-      onClick={() => { setOriginal(undefined); setFeedback(''); setPreview(file) }}>
-      {file.thumbnail ? <img src={file.thumbnail} alt={file.name} loading="lazy" /> : <><Image />{file.name}</>}
-    </button>)}
-    {preview && <ImageViewer name={preview.name} src={original || preview.thumbnail} close={() => setPreview(undefined)}
+    {images?.map(file => {
+      const caption = matchImageCaption(file, captions)
+      const label = caption || (kind === 'user' && isOpaqueImageFilename(file.name) ? '' : file.name)
+      const accessibleName = caption || file.name || file.path
+      return <button key={file.path} type="button" className={'image-thumb' + (label ? ' has-caption' : '')} title={accessibleName}
+        onClick={() => { setOriginal(undefined); setFeedback(''); setPreview(file) }}>
+        {file.thumbnail
+          ? <span className="image-thumb-media"><img src={file.thumbnail} alt={accessibleName} loading="lazy" /></span>
+          : <span className="image-thumb-fallback"><Image size={16} aria-hidden="true" /><span>{accessibleName}</span></span>}
+        {file.thumbnail && label && <span className="image-thumb-caption">{label}</span>}
+      </button>
+    })}
+    {preview && <ImageViewer name={matchImageCaption(preview, captions) || preview.name} src={original || preview.thumbnail} close={() => setPreview(undefined)}
       step={images && images.length > 1 ? delta => {
         setOriginal(undefined)
         setPreview(images[(images.indexOf(preview) + delta + images.length) % images.length])
@@ -589,6 +657,7 @@ export function MessageRow({
   const [linkError, setLinkError] = useState('')
   const [actionStatus, setActionStatus] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
+  const [imageOpenRequest, setImageOpenRequest] = useState<{ src: string; alt: string; seq: number }>()
   const assistant = message.kind === 'assistant'
   if (message.kind === 'skill' || message.moderatorTask) {
     return <SpecialMessage chatId={chatId} projectId={projectId}
@@ -661,11 +730,24 @@ export function MessageRow({
     }
   }
 
+  const imageCaptions = assistant ? extractMarkdownImageCaptions(message.text) : undefined
+  const hasMessageImages = Boolean(message.attachments?.some(isImage) || assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || '')))
   const timeline = assistant && !message.truncated && !!message.blocks?.length && displayText === (message.text || '')
   const markdown = (text: string) => <div className="markdown">
         <Markdown skipHtml urlTransform={safeUrlTransform} remarkPlugins={markdownPlugins} components={{
           pre: CodeBlock,
-          img: ({ alt }) => alt ? <span>{alt}</span> : null,
+          img: ({ alt, src }) => {
+            const label = (alt || '').trim()
+            if (!label) return null
+            if (hasMessageImages && src) {
+              return <button type="button" className="markdown-image-ref" title={'点击预览图片：' + label}
+                onClick={() => setImageOpenRequest(prev => ({ src, alt: label, seq: (prev?.seq || 0) + 1 }))}>
+                <Image size={13} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            }
+            return <span className="markdown-image-ref"><Image size={13} aria-hidden="true" /><span>{label}</span></span>
+          },
           a: ({ href, children }) => href && isSafeLink(href)
             ? <span className="markdown-link-group">
                 <button className="markdown-link" type="button" title={href} onClick={async () => {
@@ -717,8 +799,9 @@ export function MessageRow({
           }}><Copy aria-hidden="true" /></Button>
         </li>
       })}</ul>}
-      {(message.attachments?.some(isImage) || assistant && (!!message.imagePaths?.length || /!\[|\.(?:png|jpe?g|gif|webp)\b/i.test(message.text || ''))) && <MessageImages
-        chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} onQuotePath={onQuotePath} />}
+      {hasMessageImages && <MessageImages
+        chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} kind={message.kind}
+        captions={imageCaptions} openRequest={imageOpenRequest} onQuotePath={onQuotePath} />}
       {!timeline && message.thinking && <Thinking text={message.thinking} running={message.status === 'running'} />}
       {!timeline && !!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
