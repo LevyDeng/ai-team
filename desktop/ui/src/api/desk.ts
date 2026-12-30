@@ -89,6 +89,16 @@ export type TerminalEvent = { type: 'state'; info: TerminalInfo } |
   { type: 'data'; id: string; sequence: number; data: string } | { type: 'closed'; id: string }
 export interface QuotaBucket { id: string; name: string; description: string; window: string; remaining: number; resetTime: string }
 export interface QuotaGroup { name: string; description: string; buckets: QuotaBucket[] }
+export interface CodexQuestionOption { label: string; description: string }
+export interface CodexQuestion {
+  id: string; header: string; question: string; isOther: boolean; isSecret: boolean
+  options: CodexQuestionOption[] | null
+}
+export interface CodexInteractionCard {
+  id: string; kind?: 'approval' | 'question'; role: string; title: string; detail: string
+  questions?: CodexQuestion[]
+}
+export type CodexDecision = boolean | { answers: Record<string, string[]> }
 export interface QuotaReport { roleId: string; title: string; description: string; fetchedAt: number; groups: QuotaGroup[] }
 export interface QuotaSession { kind: 'quota'; id: string; roleId: string; title: string }
 export interface UsageEntry {
@@ -184,8 +194,8 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
   'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
-  'codex-approvals'(chatId: string): Promise<{ id: string; role: string; title: string; detail: string }[]>
-  'codex-decide'(chatId: string, id: string, allow: boolean): Promise<boolean>
+  'codex-approvals'(chatId: string): Promise<CodexInteractionCard[]>
+  'codex-decide'(chatId: string, id: string, decision: CodexDecision): Promise<boolean>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
   'message-details'(chatId: string, id: string, field: 'task-log'): Promise<MessageCache & { terminal: string }>

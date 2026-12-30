@@ -16,23 +16,87 @@ class Approvals {
   list(chatId) {
     return [...this.pending.values()].filter(x => x.chatId === chatId).map(x => x.card);
   }
-  decide(chatId, id, allow) {
+  decide(chatId, id, decision) {
     const entry = this.pending.get(id);
-    if (!entry || entry.chatId !== chatId || typeof allow !== 'boolean') return false;
-    entry.finish(allow);
+    if (!entry || entry.chatId !== chatId) return false;
+    if (entry.card.kind === 'question') {
+      if (decision === false) {
+        entry.finish(false);
+        return true;
+      }
+      if (!decision || typeof decision !== 'object' || !decision.answers || typeof decision.answers !== 'object' || Array.isArray(decision.answers)) {
+        return false;
+      }
+      const allowedIds = new Set(entry.card.questions.map(q => q.id));
+      const clean = {};
+      for (const [qId, list] of Object.entries(decision.answers)) {
+        if (!allowedIds.has(qId) || !Array.isArray(list)) return false;
+        const values = list
+          .filter(v => typeof v === 'string')
+          .map(v => v.trim().slice(0, 4000))
+          .filter(Boolean)
+          .slice(0, 20);
+        if (values.length) clean[qId] = values;
+      }
+      entry.finish({ answers: clean });
+      return true;
+    }
+    if (typeof decision !== 'boolean') return false;
+    entry.finish(decision);
     return true;
   }
   ask(chatId, card, reply) {
     const id = randomUUID();
-    const finish = allow => {
+    const finish = decision => {
       if (!this.pending.delete(id)) return;
       clearTimeout(timer);
-      reply(allow);
+      reply(decision);
     };
     const timer = setTimeout(() => finish(false), 300000);
-    this.pending.set(id, {chatId,card:{...card,id},finish});
+    this.pending.set(id, {chatId,card:{kind:'approval',...card,id},finish});
     return () => finish(false);
   }
+}
+
+function normalizeQuestions(raw, redact) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const questions = [];
+  for (const item of raw.slice(0, 12)) {
+    const id = typeof item?.id === 'string' ? item.id.trim().slice(0, 120) : '';
+    const question = typeof item?.question === 'string' ? redact(item.question.trim()).slice(0, 1000) : '';
+    if (!id || !question || seen.has(id)) continue;
+    seen.add(id);
+    const header = typeof item?.header === 'string' ? redact(item.header.trim()).slice(0, 120) : '';
+    const options = Array.isArray(item?.options)
+      ? item.options.slice(0, 20).flatMap(opt => {
+        const label = typeof opt?.label === 'string' ? redact(opt.label.trim()).slice(0, 240) : '';
+        if (!label) return [];
+        const description = typeof opt?.description === 'string' ? redact(opt.description.trim()).slice(0, 500) : '';
+        return [{ label, description }];
+      })
+      : null;
+    questions.push({
+      id,
+      header,
+      question,
+      isOther: Boolean(item?.isOther),
+      isSecret: Boolean(item?.isSecret),
+      options: options?.length ? options : null,
+    });
+  }
+  return questions;
+}
+
+function formatUserInputResult(questions, decision) {
+  const answers = {};
+  if (decision && typeof decision === 'object' && decision.answers) {
+    for (const q of questions) {
+      const values = decision.answers[q.id];
+      if (Array.isArray(values) && values.length) answers[q.id] = { answers: values };
+    }
+  }
+  return { answers };
 }
 
 function approval(method, p, item) {
@@ -107,6 +171,18 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
       return;
     }
     if (id!=null) {
+      if (method==='item/tool/requestUserInput') {
+        const questions = normalizeQuestions(p.questions, redact);
+        if (!turnId || p.threadId!==threadId || (p.turnId!=null && p.turnId!==turnId) || !questions.length || requests.has(id)) {
+          send({id,result:{answers:{}}});
+          return;
+        }
+        requests.set(id,approvals.ask(chatId,{kind:'question',role:role.name,title:'需要你的选择',detail:'',questions},decision=>{
+          requests.delete(id);
+          send({id,result:formatUserInputResult(questions,decision)});
+        }));
+        return;
+      }
       const spec=approval(method,p,items.get(p.itemId));
       if (!spec) return send({id,error:{code:-32601,message:'当前工作台不支持此交互请求。'}});
       const [title,lines,response,unsupported]=spec;
@@ -116,7 +192,7 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
         if (unsupported) event({type:'error',message:'该插件需要填写表单或浏览器授权，请在原生客户端处理。'});
         return;
       }
-      requests.set(id,approvals.ask(chatId,{role:role.name,title,detail},yes=>{
+      requests.set(id,approvals.ask(chatId,{kind:'approval',role:role.name,title,detail},yes=>{
         requests.delete(id);
         send({id,result:response(yes)});
       }));

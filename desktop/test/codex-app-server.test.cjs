@@ -50,6 +50,81 @@ test('MCP confirmation resumes the original turn, forms fail closed',()=>{
   assert.equal(events.at(-1).type,'turn.completed');
 });
 
+test('requestUserInput exposes interactive questions, validates answers, and handles skip/abort',()=>{
+  const {send,approvals,sent,controller}=fixture();
+  send(7,'item/tool/requestUserInput',{
+    itemId:'call_q1',
+    isBlocking:true,
+    questions:[
+      {
+        id:'status',
+        header:'键盘状态',
+        question:'现在键盘处于哪种状态？',
+        isOther:true,
+        isSecret:false,
+        options:[
+          {label:'还卡着',description:'当前仍无法输入'},
+          {label:'已恢复',description:'已经恢复正常'},
+        ],
+      },
+      {
+        id:'note',
+        header:'补充',
+        question:'有其他说明吗？',
+        isOther:false,
+        isSecret:false,
+        options:null,
+      },
+    ],
+  });
+  const [card]=approvals.list('chat');
+  assert.equal(card.kind,'question');
+  assert.equal(card.questions.length,2);
+  assert.equal(card.questions[0].options.length,2);
+  // Reject unknown question IDs or invalid decision payloads.
+  assert.equal(approvals.decide('chat',card.id,true),false);
+  assert.equal(approvals.decide('chat',card.id,{answers:{unknown:['x']}}),false);
+  assert.equal(approvals.decide('other',card.id,{answers:{status:['还卡着']}}),false);
+  // Submit valid structured answers.
+  assert.equal(approvals.decide('chat',card.id,{answers:{status:['还卡着'],note:['切到截图软件后恢复']}}),true);
+  assert.deepEqual(sent.at(-1),{
+    id:7,
+    result:{
+      answers:{
+        status:{answers:['还卡着']},
+        note:{answers:['切到截图软件后恢复']},
+      },
+    },
+  });
+  // Skip / decline returns empty answers map.
+  send(8,'item/tool/requestUserInput',{
+    itemId:'call_q2',
+    isBlocking:true,
+    questions:[{id:'q2',header:'确认',question:'继续吗？',options:[{label:'继续',description:''}]}],
+  });
+  const [card2]=approvals.list('chat');
+  assert.equal(approvals.decide('chat',card2.id,false),true);
+  assert.deepEqual(sent.at(-1),{id:8,result:{answers:{}}});
+  // Stale turnId fails closed immediately without queuing a card.
+  send(9,'item/tool/requestUserInput',{
+    itemId:'call_q3',
+    turnId:'wrong',
+    isBlocking:true,
+    questions:[{id:'q3',header:'旧轮次',question:'测试',options:null}],
+  });
+  assert.deepEqual(sent.at(-1),{id:9,result:{answers:{}}});
+  assert.deepEqual(approvals.list('chat'),[]);
+  // Abort clears pending question cards cleanly.
+  send(10,'item/tool/requestUserInput',{
+    itemId:'call_q4',
+    isBlocking:true,
+    questions:[{id:'q4',header:'中断',question:'测试',options:null}],
+  });
+  assert.equal(approvals.list('chat').length,1);
+  controller.abort();
+  assert.deepEqual(approvals.list('chat'),[]);
+});
+
 test('installed CLI starts and resumes against loopback Responses fixture',{skip:!process.env.TEST_APP_SERVER},async t=>{
   const fs=require('node:fs'), path=require('node:path');
   const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'app-test-'));

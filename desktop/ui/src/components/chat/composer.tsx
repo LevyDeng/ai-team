@@ -1689,6 +1689,8 @@ function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
 
 function CodexApproval({ chatId }: { chatId: string }) {
   const [card, setCard] = useState<Awaited<ReturnType<ChatDesk['codex-approvals']>>[number]>()
+  const [selected, setSelected] = useState<Record<string, string>>({})
+  const [customText, setCustomText] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -1699,29 +1701,127 @@ function CodexApproval({ chatId }: { chatId: string }) {
     async function refresh() {
       try {
         const [next] = await api['codex-approvals'](chatId)
-        if (active) setCard(old => old?.id === next?.id ? old : next)
+        if (active) {
+          setCard(old => {
+            if (old?.id === next?.id) return old
+            setSelected({})
+            setCustomText({})
+            setError('')
+            return next
+          })
+        }
       } catch { if (active) setCard(undefined) }
-      if (active) timer = window.setTimeout(refresh, 900)
+      if (active) timer = window.setTimeout(refresh, 700)
     }
     void refresh()
     return () => { active = false; window.clearTimeout(timer) }
   }, [chatId, busy])
   if (!card) return null
-  async function decide(allow: boolean) {
+
+  async function decide(decision: boolean | { answers: Record<string, string[]> }) {
     if (!card || busy) return
     setBusy(true)
     try {
-      await desk!['codex-decide'](chatId, card.id, allow)
+      await desk!['codex-decide'](chatId, card.id, decision)
       setCard(undefined)
+      setSelected({})
+      setCustomText({})
       setError('')
-    } catch { setError('无法提交审批，请重试。') }
+    } catch { setError('无法提交交互响应，请重试。') }
     finally { setBusy(false) }
   }
+
+  if (card.kind === 'question' && card.questions?.length) {
+    const questions = card.questions
+    const resolvedAnswer = (q: NonNullable<typeof card.questions>[number]) => {
+      const choice = selected[q.id]
+      const typed = (customText[q.id] || '').trim()
+      if (!q.options?.length) return typed
+      if (choice === '__other__') return typed
+      return choice || (q.isOther ? typed : '')
+    }
+    const answeredCount = questions.filter(q => Boolean(resolvedAnswer(q))).length
+    const ready = answeredCount === questions.length
+
+    const submitQuestions = () => {
+      const answers: Record<string, string[]> = {}
+      for (const q of questions) {
+        const value = resolvedAnswer(q)
+        if (value) answers[q.id] = [value]
+      }
+      void decide({ answers })
+    }
+
+    return <section className="codex-approval codex-question" aria-label="交互提问卡片">
+      <header className="codex-card-header">
+        <Sparkles size={14} aria-hidden="true" />
+        <strong role="status">{card.role} · {card.title || '需要你的选择'}</strong>
+        <span className="codex-card-badge">待回答{questions.length > 1 ? ` ${answeredCount}/${questions.length}` : ''}</span>
+      </header>
+      <div className="codex-question-list">
+        {questions.map((q) => {
+          const choice = selected[q.id] || ''
+          const typed = customText[q.id] || ''
+          const showInput = q.isOther || !q.options?.length
+          return <div key={q.id} className="codex-question-item">
+            <div className="codex-question-prompt">
+              {q.header && <span className="codex-question-tag">{q.header}</span>}
+              <p>{q.question}</p>
+            </div>
+            {q.options && q.options.length > 0 && <div className="codex-question-options" role="radiogroup" aria-label={q.header || q.question}>
+              {q.options.map((opt) => {
+                const active = choice === opt.label
+                return <button key={opt.label} type="button" role="radio" aria-checked={active} disabled={busy}
+                  className={'codex-option-btn' + (active ? ' is-selected' : '')}
+                  onClick={() => {
+                    setSelected(prev => ({ ...prev, [q.id]: opt.label }))
+                    setError('')
+                  }}>
+                  <span className="codex-option-radio" aria-hidden="true">{active && <Check size={11} />}</span>
+                  <span className="codex-option-copy">
+                    <strong>{opt.label}</strong>
+                    {opt.description && <small>{opt.description}</small>}
+                  </span>
+                </button>
+              })}
+            </div>}
+            {showInput && <input className="codex-question-input" type={q.isSecret ? 'password' : 'text'}
+              disabled={busy} value={typed}
+              aria-label={(q.header || q.question) + (q.options?.length ? ' · 其他输入' : '')}
+              placeholder={q.options?.length ? '或输入其他回答…' : '请输入回答…'}
+              onFocus={() => { if (q.options?.length) setSelected(prev => ({ ...prev, [q.id]: '__other__' })) }}
+              onChange={(event) => {
+                const value = event.target.value
+                setCustomText(prev => ({ ...prev, [q.id]: value }))
+                if (q.options?.length && value.trim()) setSelected(prev => ({ ...prev, [q.id]: '__other__' }))
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && ready) {
+                  event.preventDefault()
+                  submitQuestions()
+                }
+              }} />}
+          </div>
+        })}
+      </div>
+      {error && <p className="codex-card-error" role="alert">{error}</p>}
+      <footer className="codex-card-actions">
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>跳过</Button>
+        <Button type="button" size="sm" disabled={busy || !ready} onClick={submitQuestions}>提交回答</Button>
+      </footer>
+    </section>
+  }
+
   return <section className="codex-approval" aria-label="操作审批">
-    <strong role="status">{card.role} 请求{card.title}</strong>
+    <header className="codex-card-header">
+      <strong role="status">{card.role} 请求{card.title}</strong>
+      <span className="codex-card-badge">待审批</span>
+    </header>
     <pre dir="ltr">{card.detail}</pre>
-    {error && <span role="alert">{error}</span>}
-    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>拒绝</Button>
-    <Button type="button" size="sm" disabled={busy} onClick={() => void decide(true)}>{card.title === '授予本轮权限' ? '本轮允许' : '允许一次'}</Button>
+    {error && <p className="codex-card-error" role="alert">{error}</p>}
+    <footer className="codex-card-actions">
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>拒绝</Button>
+      <Button type="button" size="sm" disabled={busy} onClick={() => void decide(true)}>{card.title === '授予本轮权限' ? '本轮允许' : '允许一次'}</Button>
+    </footer>
   </section>
 }
