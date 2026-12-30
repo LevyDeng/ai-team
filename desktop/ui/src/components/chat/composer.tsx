@@ -1,14 +1,15 @@
 import { ImageViewer } from './image-viewer'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { SelectionTools } from './selection-tools'
-import { markdownEdit, wrapMarkdown } from './markdown-edit'
-import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, FileCode2, Pause, Play, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import { formats, markdownEdit, wrapMarkdown } from './markdown-edit'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, Bold, Check, Code, CodeXml, FileCode2, Italic, Link, Minus, MoreHorizontal, Pause, Play, Plus, SlidersHorizontal, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
 import type { ModelOffering, Skill } from '@/api/management'
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { useMobileLayout } from '@/components/mobile-view'
 import { attachModelMenu } from '@/components/manage/model-menu'
 import { roleRules } from '@/components/manage/role-controls'
 import type { SendShortcut } from '@/lib/send-shortcut'
@@ -48,6 +49,8 @@ interface BrowserSpeechRecognition {
   stop(): void
 }
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition
+
+const formatIcons = { b: Bold, i: Italic, e: Code, C: CodeXml, k: Link }
 
 const mentions = (window as Window & typeof globalThis & { deskMentions: {
   choices(roles: MentionRole[]): Array<MentionRole & { label: string }>
@@ -236,6 +239,9 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const [queueOpen, setQueueOpen] = useState(true)
   const [expanded, setExpanded] = useState(false)
   const [strategyExpanded, setStrategyExpanded] = useState(false)
+  const [mobileStrategyOpen, setMobileStrategyOpen] = useState(false)
+  const [mobileKeyboard, setMobileKeyboard] = useState(() => document.documentElement.hasAttribute('data-mobile-keyboard'))
+  const mobileComposer = useMobileLayout()
   const [scheduledAt, setScheduledAt] = useState(() => draftSchedules.get(chat.id))
   const [schedulePicker, setSchedulePicker] = useState<{ task?: ScheduledTask }>()
   const [agentTerminals, setAgentTerminals] = useState<AgentTerminal[]>([])
@@ -266,7 +272,39 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   const modelInput = useRef<HTMLInputElement>(null)
   const quickMenu = useRef<ReturnType<typeof attachModelMenu> | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const mobileDraftInput = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    if (!mobileComposer) return
+    const root = document.documentElement
+    const sync = () => {
+      const open = root.hasAttribute('data-mobile-keyboard')
+      setMobileKeyboard(open)
+      if (open) {
+        setStrategyExpanded(false)
+        setQueueOpen(false)
+      }
+    }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { attributes: true, attributeFilter: ['data-mobile-keyboard'] })
+    return () => observer.disconnect()
+  }, [mobileComposer])
+
+  useLayoutEffect(() => {
+    const node = input.current
+    if (!node) return
+    if (mobileComposer && !expanded) {
+      node.style.height = 'auto'
+      const next = Math.min(120, Math.max(38, node.scrollHeight))
+      node.style.height = next + 'px'
+      node.style.setProperty('--fade-top', node.scrollTop > 1 ? '15px' : '0px')
+      node.style.setProperty('--fade-bottom', node.scrollHeight - node.clientHeight - node.scrollTop > 1 ? '15px' : '0px')
+    } else {
+      node.style.height = ''
+    }
+  }, [mobileComposer, expanded, text, sending])
   const request = useRef(false)
   const dirty = useRef(unsavedDrafts.has(chat.id))
   const draftRevision = useRef(0)
@@ -1127,7 +1165,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           const blocked = roles.some(role => role?.enabled === false || !role)
           return <article data-queue-id={entry.id} className="queue-row" key={entry.id}>
             <b>{index + 1}</b>
-            <div className="queue-row-info">
+            <div className="queue-row-info" onClick={mobileComposer && !locked ? () => editQueue(entry) : undefined}>
               {roles.length > 0 && <small title={(entry.value.roleIds || []).map((id, i) =>
                 (roles[i]?.name || id) + ' · ' + (entry.value.roleSettings?.[id]?.model || '默认模型')).join('\n')}>
                 {roles.map(role => role?.name || '已移除角色').join(' → ')}
@@ -1137,7 +1175,28 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               <p title={entry.value.text}>{entry.value.text || '仅附件消息'}</p>
               {!!entry.value.files?.length && <small>附件：{entry.value.files.map(file => file.name || file.path).join('、')}</small>}
             </div>
-            <div className="queue-actions">
+            {mobileComposer ? <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" className="queue-more-btn" size="icon-sm" variant="ghost" aria-label="更多队列操作" disabled={locked}>
+                  <MoreHorizontal size={16} />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content className="tool-popover mobile-action-menu" side="top" align="end" sideOffset={6}>
+                  <DropdownMenu.Item disabled={locked || blocked || workflowBusy}
+                    onSelect={() => void act(() => desk!['queue-now'](chat.id, entry.id), '无法插队。')}>立即插队</DropdownMenu.Item>
+                  <DropdownMenu.Item disabled={locked} onSelect={() => editQueue(entry)}>编辑</DropdownMenu.Item>
+                  <DropdownMenu.Item disabled={locked || index === 0}
+                    onSelect={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, -1), '无法上移待发消息。')}>上移</DropdownMenu.Item>
+                  <DropdownMenu.Item disabled={locked || index === pendingInputs.length - 1}
+                    onSelect={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, 1), '无法下移待发消息。')}>下移</DropdownMenu.Item>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item className="danger-item" disabled={locked} onSelect={() => {
+                    if (confirm('移除这条待发消息？')) void act(() => desk!['queue-remove'](chat.id, entry.id), '无法移除待发消息。')
+                  }}>移除</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root> : <div className="queue-actions">
               <Button type="button" size="icon-sm" variant="ghost" aria-label="上移" disabled={locked || index === 0}
                 onClick={() => void act(() => composerApi!['queue-move'](chat.id, entry.id, -1), '无法上移待发消息。')}><ArrowUp /></Button>
               <Button type="button" size="icon-sm" variant="ghost" aria-label="下移" disabled={locked || index === pendingInputs.length - 1}
@@ -1148,12 +1207,23 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => {
                 if (confirm('移除这条待发消息？')) void act(() => desk!['queue-remove'](chat.id, entry.id), '无法移除待发消息。')
               }}>移除</Button>
-            </div>
+            </div>}
           </article>
         })}
       </div>}
     </section>}
-    {roster.length > 1 && <div className="composer-strategy" data-expanded={strategyExpanded}>
+    {roster.length > 1 && (mobileComposer ? (!mobileKeyboard && <div className="mobile-strategy-bar">
+      <button type="button" className="mobile-strategy-pill" aria-label="群聊策略与默认回复" disabled={freeze}
+        onClick={() => setMobileStrategyOpen(true)}>
+        <SlidersHorizontal size={13} aria-hidden="true" />
+        <span>
+          {relayMode ? `接力 · 首位 ${roster[0]?.name || '默认'} · ${rounds} 轮` : '独立作答'}
+          {' · '}
+          {configuredReplies.length > 1 ? `回复 ${configuredReplies.length} 人` : configuredReplies[0]?.name || '全员'}
+        </span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+    </div>) : <div className="composer-strategy" data-expanded={strategyExpanded}>
       <Button className="composer-strategy-toggle" type="button" variant="secondary" size="sm"
         aria-controls={strategyId} aria-expanded={strategyExpanded} aria-label="群聊策略"
         onClick={() => setStrategyExpanded(!strategyExpanded)}>
@@ -1197,9 +1267,66 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
           <label><Switch checked={autoStop} disabled={freeze} onCheckedChange={(checked) => persistDiscussion(rounds, checked)} aria-label="允许提前结束" /> AI 判断提前结束</label>
         </>}
       </div>
-    </div>}
+    </div>)}
+    {mobileComposer && mobileStrategyOpen && roster.length > 1 && createPortal(
+      <div className="mobile-sheet-backdrop" onClick={() => setMobileStrategyOpen(false)}>
+        <section className="mobile-sheet" role="dialog" aria-modal="true" aria-label="群聊策略" onClick={(event) => event.stopPropagation()}>
+          <header className="mobile-sheet-header">
+            <h3>群聊策略</h3>
+            <Button type="button" size="icon-sm" variant="ghost" aria-label="关闭" onClick={() => setMobileStrategyOpen(false)}><X size={16} /></Button>
+          </header>
+          <div className="mobile-sheet-body">
+            <div className="mobile-sheet-field">
+              <span>讨论模式</span>
+              <div className="mobile-sheet-segmented">
+                <button type="button" aria-pressed={relayMode} disabled={freeze}
+                  onClick={() => void act(() => desk!['chat-flow'](chat.id, true), '无法更新群聊模式。')}>接力讨论</button>
+                <button type="button" aria-pressed={!relayMode} disabled={freeze}
+                  onClick={() => void act(() => desk!['chat-flow'](chat.id, false), '无法更新群聊模式。')}>独立作答</button>
+              </div>
+            </div>
+            <div className="mobile-sheet-field">
+              <span>首位发言</span>
+              <div className="mobile-sheet-pills">
+                {roster.map((role) => <button key={role.id} type="button" aria-pressed={chat.roleIds[0] === role.id} disabled={freeze}
+                  onClick={() => void act(() => desk!['chat-order'](chat.id, [role.id, ...chat.roleIds.filter((other) => other !== role.id)]), '无法调整发言顺序。')}>
+                  {role.name}
+                </button>)}
+              </div>
+            </div>
+            {relayMode && <>
+              <div className="mobile-sheet-row">
+                <span>最多讨论轮数</span>
+                <div className="mobile-stepper">
+                  <Button type="button" size="icon-sm" variant="outline" aria-label="减少轮数" disabled={freeze || rounds <= 1}
+                    onClick={() => persistDiscussion(Math.max(1, rounds - 1), autoStop)}><Minus size={14} /></Button>
+                  <strong>{rounds} 轮</strong>
+                  <Button type="button" size="icon-sm" variant="outline" aria-label="增加轮数" disabled={freeze || rounds >= 50}
+                    onClick={() => persistDiscussion(Math.min(50, rounds + 1), autoStop)}><Plus size={14} /></Button>
+                </div>
+              </div>
+              <label className="mobile-sheet-row">
+                <span>AI 判断提前结束</span>
+                <Switch checked={autoStop} disabled={freeze} onCheckedChange={(checked) => persistDiscussion(rounds, checked)} aria-label="允许提前结束" />
+              </label>
+            </>}
+            <div className="mobile-sheet-field">
+              <span>默认回复角色</span>
+              <div className="mobile-sheet-pills">
+                {[{ id: '', name: '全员' }, ...replyOptions].map(({ id, name }) => <button key={id} type="button"
+                  aria-pressed={defaultReply === id} disabled={freeze}
+                  onClick={() => void act(() => desk!['chat-default-replies'](chat.id, id ? [id] : []), '无法设置默认回复角色。')}>
+                  {name}
+                </button>)}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>,
+      document.body,
+    )}
     <form className={'composer-card' + (dragging ? ' file-drag-over' : '')} onSubmit={(event) => { event.preventDefault(); submit('queue') }}>
-      <SelectionTools input={input} value={text} enabled={markdown && !busy}
+      <SelectionTools input={input} value={text} enabled={markdown && !busy} inline={mobileComposer}
         format={key => input.current && applyMarkdown(wrapMarkdown(input.current, key))} />
       <div className="input-area">
         {matchingSkills.length > 0 && <div id="v2-slash-skills" className="mention-menu slash-skill-menu" aria-label="斜杠技能" role="listbox">
@@ -1221,7 +1348,8 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => insertMention(label)}>@{label}</Button>)}
         </div>}
-        <textarea ref={input} aria-label="消息输入框" rows={3} data-expanded={expanded} maxLength={150000}
+        <textarea ref={input} aria-label="消息输入框" rows={mobileComposer ? 1 : 3} data-expanded={expanded} maxLength={150000}
+          enterKeyHint={mobileComposer ? 'enter' : undefined}
           placeholder={sending ? '正在发送…' : '发送消息，输入 @ 点名角色'} value={sending ? '' : text} readOnly={busy}
           aria-autocomplete="list"
           aria-controls={matchingSkills.length ? 'v2-slash-skills' : matchingMentions.length ? 'v2-mentions' : undefined}
@@ -1270,13 +1398,14 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
               }
             }
             if (markdown && !busy) {
-              const change = markdownEdit(event, event.key === 'Enter' && (event.shiftKey || shortcut === 'ctrl-enter'))
+              const change = markdownEdit(event, event.key === 'Enter' && (mobileComposer || event.shiftKey || shortcut === 'ctrl-enter'))
               if (change) {
                 event.preventDefault()
                 applyMarkdown(change)
                 return
               }
             }
+            if (mobileComposer) return
             if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
             const modified = event.ctrlKey || event.metaKey
             if (modified === (shortcut === 'ctrl-enter')) {
@@ -1296,110 +1425,228 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         <Button type="button" size="sm" variant="ghost" disabled={freeze} onClick={() => { setError(''); setSchedulePicker({}) }}>改时间</Button>
         <Button type="button" size="sm" variant="ghost" disabled={freeze} onClick={() => chooseTime()}>取消定时</Button>
       </div>}
-      <div className="composer-toolbar">
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="添加附件" disabled={freeze} onClick={() => void act(async () => {
-          const selected = await desk!.pick('files')
-          if (selected.length) await desk!['attachment-stage'](chat.id, selected)
-        }, '无法添加附件。')}><Paperclip /></Button>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={desk?.isMobileWeb ? '选择图片' : '粘贴图片'} disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')}><Camera /></Button>
-        {voiceMode !== 'none' && <Button type="button" size="icon-sm" variant="ghost"
-          className={'voice-input-btn' + (voiceListening ? ' is-recording' : '')}
-          aria-label={voiceButtonLabel} title={voiceButtonLabel}
-          aria-pressed={voiceMode === 'mac' ? undefined : voiceListening}
-          disabled={freeze || voiceBusy}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={handleVoiceClick}><Mic /></Button>}
-        {voiceMode === 'web' && <label className="voice-auto-send" title="关闭时：语音识别文字先留在输入框；开启时：识别完毕自动发送">
-          <input type="checkbox" checked={voiceAutoSend} onChange={(event) => {
-            const next = event.currentTarget.checked
-            setVoiceAutoSend(next)
-            saveVoiceAutoSend(next)
-          }} />
-          <span>语音直发</span>
-        </label>}
-        <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" disabled={sending} onClick={() => {
-          const from = input.current?.selectionStart ?? text.length
-          const to = input.current?.selectionEnd ?? from
-          const insertion = from && !isMentionBoundary(text[from - 1]) ? ' @' : '@'
-          const nextValue = text.slice(0, from) + insertion + text.slice(to)
-          const caret = from + insertion.length
-          edit(nextValue)
-          setSlashRange(null)
-          setMentionIndex(0)
-          setMentionRange({ start: caret - 1, end: caret, query: '' })
-          requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
-        }}><AtSign /></Button>
-        <Button type="button" size="icon-sm" variant="ghost" className="markdown-switch" aria-pressed={markdown}
-          aria-label="Markdown 编辑" title={markdown ? '关闭 Markdown 编辑（⌘/Ctrl + B 粗体、I 斜体、E 行内代码、Shift+C 代码块、K 链接）' : '开启 Markdown 编辑'}
-          onClick={() => {
-            localStorage.setItem('composer.markdown', markdown ? 'off' : 'on')
-            setMarkdown(!markdown)
-            input.current?.focus()
-          }}><FileCode2 /></Button>
-        {invocableSkills.length > 0 && <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={sending} className="composer-skills">
-            <Sparkles />技能<ChevronDown />
-          </Button></DropdownMenu.Trigger>
-          <DropdownMenu.Portal><DropdownMenu.Content className="tool-popover" side="top" align="start" sideOffset={6}
-            onCloseAutoFocus={(event) => { event.preventDefault(); input.current?.focus() }}>
-            {invocableSkills.map((skill) =>
-              <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
-          </DropdownMenu.Content></DropdownMenu.Portal>
-        </DropdownMenu.Root>}
-        {(canPersist || (single && showQuickModel)) && <div className="composer-model-controls">
-          {canPersist && <button type="button" className="persistent-toggle" title={persistentHint}
-            aria-label={persistentHint} aria-pressed={persistent} onClick={() => {
-              setPersistentKey(persistent ? '' : targetKey)
-              if (!persistent) showBriefNotice(persistentHint)
-            }}>∞</button>}
-          {single && showQuickModel && <>
-            <span className="composer-model">
-              <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
-              <input aria-label="对话模型" ref={modelInput} autoComplete="off" value={model} maxLength={200}
-                title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
-                onChange={(event) => setModel(event.target.value)}
-                onBlur={event => {
-                  const nextModel = event.currentTarget.value.trim()
-                  if (roleRules.probesModelEffort(single.engine || '') && desk) {
-                    void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
-                      if (result.models) setCatalog(result.models)
-                    }).catch(() => {})
-                  }
-                  void saveQuickRoleSettings(nextModel, effort)
-                }}
-                placeholder={single.model || '跟随角色模型'} />
-            </span>
-            {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
-              const nextEffort = event.target.value
-              setEffort(nextEffort)
-              void saveQuickRoleSettings(model, nextEffort)
-            }}>
-              {effortOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>}
-          </>}
-        </div>}
-        <div className="send-actions">
-          <Button type="button" size="icon-sm" variant="ghost" aria-label="设置定时发送" title="设置定时发送" disabled={freeze}
-            onClick={() => { setError(''); setSchedulePicker({}) }}><Clock aria-hidden="true" /></Button>
-          {canSteer && <Button type="button" variant="secondary" size="sm"
-            title={files.length ? '插话仅支持文字，请先移除附件' : '在当前任务运行中插入补充说明'}
-            disabled={freeze || !resolvedRecipients.content || files.length > 0}
-            onClick={() => submit('steer')}>插话</Button>}
-          {inputBusy && !workflowBusy && !scheduledAt && <Button type="button" variant="secondary" size="sm"
-            disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>立即插队</Button>}
-          <Button type="submit" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />
-            {scheduledAt ? '定时发送' : queuePending ? '加入队列' : '发送'}</Button>
-        </div>
+      <div className={'composer-toolbar' + (mobileComposer ? ' composer-toolbar-mobile' : '')}>
+        {mobileComposer ? <>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" size="icon-sm" variant="ghost" className="mobile-more-trigger" aria-label="更多输入功能" disabled={freeze}>
+                <Plus />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="tool-popover mobile-more-menu" side="top" align="start" sideOffset={8}>
+                <DropdownMenu.Item disabled={freeze} onSelect={() => void act(async () => {
+                  const selected = await desk!.pick('files')
+                  if (selected.length) await desk!['attachment-stage'](chat.id, selected)
+                }, '无法添加附件。')}><Paperclip size={15} /><span>添加附件</span></DropdownMenu.Item>
+                <DropdownMenu.Item disabled={freeze} onSelect={() => void act(() => desk!.image(chat.id), '无法上传图片。')}>
+                  <Camera size={15} /><span>选择图片</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item disabled={freeze} onSelect={() => { setError(''); setSchedulePicker({}) }}>
+                  <Clock size={15} /><span>定时发送</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => {
+                  localStorage.setItem('composer.markdown', markdown ? 'off' : 'on')
+                  setMarkdown(!markdown)
+                }}><FileCode2 size={15} /><span>Markdown 编辑</span><small>{markdown ? '已开启' : '已关闭'}</small></DropdownMenu.Item>
+                {voiceMode === 'web' && <DropdownMenu.Item onSelect={() => {
+                  const next = !voiceAutoSend
+                  setVoiceAutoSend(next)
+                  saveVoiceAutoSend(next)
+                }}><Mic size={15} /><span>语音直发</span><small>{voiceAutoSend ? '已开启' : '已关闭'}</small></DropdownMenu.Item>}
+                <DropdownMenu.Item onSelect={() => setExpanded(true)}>
+                  <Maximize2 size={15} /><span>全屏编辑</span>
+                </DropdownMenu.Item>
+                {invocableSkills.length > 0 && <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Label className="mobile-more-label"><Sparkles size={13} />快捷技能</DropdownMenu.Label>
+                  {invocableSkills.map((skill) => <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>
+                    <span>/{skill.command} · {skill.name}</span>
+                  </DropdownMenu.Item>)}
+                </>}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" disabled={sending} onClick={() => {
+            const from = input.current?.selectionStart ?? text.length
+            const to = input.current?.selectionEnd ?? from
+            const insertion = from && !isMentionBoundary(text[from - 1]) ? ' @' : '@'
+            const nextValue = text.slice(0, from) + insertion + text.slice(to)
+            const caret = from + insertion.length
+            edit(nextValue)
+            setSlashRange(null)
+            setMentionIndex(0)
+            setMentionRange({ start: caret - 1, end: caret, query: '' })
+            requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
+          }}><AtSign /></Button>
+          {voiceMode !== 'none' && <Button type="button" size="icon-sm" variant="ghost"
+            className={'voice-input-btn' + (voiceListening ? ' is-recording' : '')}
+            aria-label={voiceButtonLabel} title={voiceButtonLabel}
+            aria-pressed={voiceMode === 'mac' ? undefined : voiceListening}
+            disabled={freeze || voiceBusy}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={handleVoiceClick}><Mic /></Button>}
+          <div className="send-actions">
+            {canSteer && <Button type="button" variant="secondary" size="sm"
+              disabled={freeze || !resolvedRecipients.content || files.length > 0}
+              onClick={() => submit('steer')}>插话</Button>}
+            {inputBusy && !workflowBusy && !scheduledAt && <Button type="button" variant="secondary" size="sm"
+              disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>插队</Button>}
+            <Button type="submit" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />
+              {scheduledAt ? '定时' : queuePending ? '排队' : '发送'}</Button>
+          </div>
+        </> : <>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="添加附件" disabled={freeze} onClick={() => void act(async () => {
+            const selected = await desk!.pick('files')
+            if (selected.length) await desk!['attachment-stage'](chat.id, selected)
+          }, '无法添加附件。')}><Paperclip /></Button>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label={desk?.isMobileWeb ? '选择图片' : '粘贴图片'} disabled={freeze} onClick={() => void act(() => desk!.image(chat.id), desk?.isMobileWeb ? '无法上传图片。' : '无法粘贴剪贴板图片。')}><Camera /></Button>
+          {voiceMode !== 'none' && <Button type="button" size="icon-sm" variant="ghost"
+            className={'voice-input-btn' + (voiceListening ? ' is-recording' : '')}
+            aria-label={voiceButtonLabel} title={voiceButtonLabel}
+            aria-pressed={voiceMode === 'mac' ? undefined : voiceListening}
+            disabled={freeze || voiceBusy}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={handleVoiceClick}><Mic /></Button>}
+          {voiceMode === 'web' && <label className="voice-auto-send" title="关闭时：语音识别文字先留在输入框；开启时：识别完毕自动发送">
+            <input type="checkbox" checked={voiceAutoSend} onChange={(event) => {
+              const next = event.currentTarget.checked
+              setVoiceAutoSend(next)
+              saveVoiceAutoSend(next)
+            }} />
+            <span>语音直发</span>
+          </label>}
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="选择发言角色" disabled={sending} onClick={() => {
+            const from = input.current?.selectionStart ?? text.length
+            const to = input.current?.selectionEnd ?? from
+            const insertion = from && !isMentionBoundary(text[from - 1]) ? ' @' : '@'
+            const nextValue = text.slice(0, from) + insertion + text.slice(to)
+            const caret = from + insertion.length
+            edit(nextValue)
+            setSlashRange(null)
+            setMentionIndex(0)
+            setMentionRange({ start: caret - 1, end: caret, query: '' })
+            requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(caret, caret) })
+          }}><AtSign /></Button>
+          <Button type="button" size="icon-sm" variant="ghost" className="markdown-switch" aria-pressed={markdown}
+            aria-label="Markdown 编辑" title={markdown ? '关闭 Markdown 编辑（⌘/Ctrl + B 粗体、I 斜体、E 行内代码、Shift+C 代码块、K 链接）' : '开启 Markdown 编辑'}
+            onClick={() => {
+              localStorage.setItem('composer.markdown', markdown ? 'off' : 'on')
+              setMarkdown(!markdown)
+              input.current?.focus()
+            }}><FileCode2 /></Button>
+          {invocableSkills.length > 0 && <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={sending} className="composer-skills">
+              <Sparkles />技能<ChevronDown />
+            </Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content className="tool-popover" side="top" align="start" sideOffset={6}
+              onCloseAutoFocus={(event) => { event.preventDefault(); input.current?.focus() }}>
+              {invocableSkills.map((skill) =>
+                <DropdownMenu.Item key={skill.id} onSelect={() => edit('/' + skill.command + ' ' + text)}>{skill.name}</DropdownMenu.Item>)}
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root>}
+          {(canPersist || (single && showQuickModel)) && <div className="composer-model-controls">
+            {canPersist && <button type="button" className="persistent-toggle" title={persistentHint}
+              aria-label={persistentHint} aria-pressed={persistent} onClick={() => {
+                setPersistentKey(persistent ? '' : targetKey)
+                if (!persistent) showBriefNotice(persistentHint)
+              }}>∞</button>}
+            {single && showQuickModel && <>
+              <span className="composer-model">
+                <CacheExpiryRing entry={chat.nativeSessions?.[single.id]?.cacheWindow} model={model.trim() || single.model || ''} name={single.name} />
+                <input aria-label="对话模型" ref={modelInput} autoComplete="off" value={model} maxLength={200}
+                  title={single.name + ' · 选择或输入模型 ID，仅在本对话中生效，留空跟随角色'}
+                  onChange={(event) => setModel(event.target.value)}
+                  onBlur={event => {
+                    const nextModel = event.currentTarget.value.trim()
+                    if (roleRules.probesModelEffort(single.engine || '') && desk) {
+                      void desk.models(single, { force: false, model: nextModel || single.model }).then((result) => {
+                        if (result.models) setCatalog(result.models)
+                      }).catch(() => {})
+                    }
+                    void saveQuickRoleSettings(nextModel, effort)
+                  }}
+                  placeholder={single.model || '跟随角色模型'} />
+              </span>
+              {showQuickEffort && <select className="quick-effort" aria-label="推理强度" disabled={persistent} value={effort} onChange={(event) => {
+                const nextEffort = event.target.value
+                setEffort(nextEffort)
+                void saveQuickRoleSettings(model, nextEffort)
+              }}>
+                {effortOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>}
+            </>}
+          </div>}
+          <div className="send-actions">
+            <Button type="button" size="icon-sm" variant="ghost" aria-label="设置定时发送" title="设置定时发送" disabled={freeze}
+              onClick={() => { setError(''); setSchedulePicker({}) }}><Clock aria-hidden="true" /></Button>
+            {canSteer && <Button type="button" variant="secondary" size="sm"
+              title={files.length ? '插话仅支持文字，请先移除附件' : '在当前任务运行中插入补充说明'}
+              disabled={freeze || !resolvedRecipients.content || files.length > 0}
+              onClick={() => submit('steer')}>插话</Button>}
+            {inputBusy && !workflowBusy && !scheduledAt && <Button type="button" variant="secondary" size="sm"
+              disabled={freeze || (!text.trim() && !files.length)} onClick={() => submit('interrupt')}>立即插队</Button>}
+            <Button type="submit" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}><Send aria-hidden="true" />
+              {scheduledAt ? '定时发送' : queuePending ? '加入队列' : '发送'}</Button>
+          </div>
+        </>}
       </div>
     </form>
-    <div className="composer-footer">
+    {mobileComposer && expanded && createPortal(
+      <div className="mobile-draft-modal" role="dialog" aria-modal="true" aria-label="全屏编辑消息">
+        <header className="mobile-draft-header">
+          <Button type="button" size="sm" variant="ghost" onClick={() => setExpanded(false)}>收起</Button>
+          <h3>编辑消息</h3>
+          <Button type="button" size="sm" className="composer-send" disabled={freeze || (!text.trim() && !files.length)}
+            onClick={() => { setExpanded(false); submit('queue') }}>
+            <Send size={14} aria-hidden="true" />{scheduledAt ? '定时' : queuePending ? '排队' : '发送'}
+          </Button>
+        </header>
+        {markdown && <div className="mobile-draft-format" role="group" aria-label="Markdown 格式">
+          {formats.map(([key, label]) => {
+            const Icon = formatIcons[key]
+            return <button key={key} type="button" title={label} aria-label={label}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const node = mobileDraftInput.current
+                if (!node) return
+                const next = wrapMarkdown(node, key)
+                if (!next) return
+                flushSync(() => edit(next.value))
+                node.focus()
+                node.setSelectionRange(next.start, next.end)
+              }}><Icon size={16} /></button>
+          })}
+        </div>}
+        <textarea ref={mobileDraftInput} className="mobile-draft-textarea" aria-label="全屏消息输入框" autoFocus
+          enterKeyHint="enter" maxLength={150000} placeholder="输入详细内容…" value={sending ? '' : text} readOnly={busy}
+          onChange={(event) => updateText(event.target.value, event.target.selectionStart, event.target.selectionEnd)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (markdown && !busy) {
+              const change = markdownEdit(event, event.key === 'Enter')
+              if (change) {
+                event.preventDefault()
+                const node = mobileDraftInput.current
+                flushSync(() => edit(change.value))
+                if (node) {
+                  node.focus()
+                  node.setSelectionRange(change.start, change.end)
+                }
+              }
+            }
+          }} />
+      </div>,
+      document.body,
+    )}
+    {(!mobileComposer || voiceStatus || notice) && <div className="composer-footer">
       {(voiceStatus || notice) && <p role="status" className="voice-status">{voiceStatus || notice}</p>}
-      <Button type="button" size="sm" variant="ghost" className="composer-shortcut-toggle"
+      {!mobileComposer && <Button type="button" size="sm" variant="ghost" className="composer-shortcut-toggle"
         title={shortcutHint} aria-label={shortcutLabel + '（' + shortcutHint + '）'} aria-pressed={modifiedSend}
         onPointerDown={event => event.preventDefault()} onClick={() => changeShortcut(modifiedSend ? 'enter' : 'ctrl-enter')}>
         {shortcutLabel}
-      </Button>
-    </div>
+      </Button>}
+    </div>}
     {error && !schedulePicker && <p role="alert" className="message-note">{error}</p>}
   </section>
 }

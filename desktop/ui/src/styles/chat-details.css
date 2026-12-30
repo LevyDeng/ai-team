@@ -1,6 +1,20 @@
-.chat-main > .chat-scroll {
+.chat-scroll-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-main .chat-scroll {
   mask-image: linear-gradient(black calc(100% - 20px), transparent);
   scroll-padding-bottom: 26px;
+}
+.scroll-bottom-btn {
+  position: absolute; right: 14px; bottom: 14px; z-index: 6;
+  width: 36px; height: 36px; border-radius: var(--radius-full);
+  display: grid; place-items: center; cursor: pointer;
+  background: var(--bg-elevated); color: var(--text-primary);
+  border: 1px solid var(--border-default); box-shadow: var(--shadow-popover);
+  transition: transform var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+.scroll-bottom-btn:hover { background: var(--bg-hover); transform: translateY(-1px); }
+.scroll-bottom-dot {
+  position: absolute; top: 6px; right: 6px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 2px var(--bg-elevated);
 }
 .chat-scroll .reading-column { grid-template-columns: minmax(0, 1fr); padding-bottom: 32px; }
 .thinking-body {
@@ -115,6 +129,13 @@
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .format-actions button:hover { background: var(--accent-soft); color: var(--text-primary); }
+.format-actions-inline {
+  position: static; transform: none; z-index: auto;
+  justify-content: flex-start; gap: 4px; padding: 0 2px 6px; margin-bottom: 4px;
+  background: transparent; border: 0; border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0; box-shadow: none;
+}
+.format-actions-inline button { width: 38px; height: 34px; }
 .input-area textarea {
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
   scroll-padding-block: 16px;

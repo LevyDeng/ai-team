@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
-import { Activity, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2, X } from 'lucide-react'
+import { Activity, ArrowDown, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
@@ -742,6 +742,8 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
   const [messages, setMessages] = useState<Message[]>([])
   const [older, setOlder] = useState(false)
   const [newer, setNewer] = useState(false)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
+  const touchStartY = useRef<number | null>(null)
   const hasNewer = useRef(false)
   const [latestAfterJump, setLatestAfterJump] = useState<number>()
   const [highlight, setHighlight] = useState<string>()
@@ -876,13 +878,41 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
 
   const visibleMessages = showWorkflowInstructions ? messages : messages.filter((message) => !message.workflowInstruction)
 
-  return <div ref={scroller} className="chat-scroll" onScroll={(event) => {
-    const node = event.currentTarget
-    follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60
-    if (follow.current && !newer && chat.unread && !loading && !error && document.visibilityState !== 'hidden') {
-      void desk?.read(chat.id).catch(() => {})
+  const scrollToLatest = () => {
+    if (newer || target) {
+      goLatest()
+      return
     }
-  }}><div className="reading-column">
+    const node = scroller.current
+    if (!node) return
+    follow.current = true
+    setShowScrollBottom(false)
+    node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' })
+  }
+
+  return <div className="chat-scroll-wrap"><div ref={scroller} className="chat-scroll"
+    onTouchStart={(event) => {
+      if (!desk?.isMobileWeb || event.touches.length !== 1) return
+      touchStartY.current = event.touches[0].clientY
+    }}
+    onTouchMove={(event) => {
+      if (!desk?.isMobileWeb || touchStartY.current === null || event.touches.length !== 1) return
+      if (Math.abs(event.touches[0].clientY - touchStartY.current) > 12) {
+        touchStartY.current = null
+        const active = document.activeElement
+        if (active instanceof HTMLTextAreaElement) active.blur()
+      }
+    }}
+    onTouchEnd={() => { touchStartY.current = null }}
+    onScroll={(event) => {
+      const node = event.currentTarget
+      const gap = node.scrollHeight - node.scrollTop - node.clientHeight
+      follow.current = gap < 60
+      setShowScrollBottom(gap > 140 || newer)
+      if (follow.current && !newer && chat.unread && !loading && !error && document.visibilityState !== 'hidden') {
+        void desk?.read(chat.id).catch(() => {})
+      }
+    }}><div className="reading-column">
     {older && <Button className="history-more" variant="secondary" disabled={loading} onClick={() => void loadMore('before')}>加载更早消息</Button>}
     {error && <p role="alert">{error} <Button size="sm" variant="ghost" onClick={() => { setError(''); setLoading(true); setReload((value) => value + 1) }}>重试</Button></p>}
     {loading && !visibleMessages.length && <p role="status">正在加载消息…</p>}
@@ -900,4 +930,9 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
       加载更新消息</Button>}
     {target && <Button className="history-more" variant="ghost" disabled={loading} onClick={goLatest}>回到最新</Button>}
   </div></div>
+  {(showScrollBottom || newer) && <button type="button" className="scroll-bottom-btn" aria-label="回到底部" title="回到底部" onClick={scrollToLatest}>
+    <ArrowDown size={16} />
+    {(chat.unread || newer) && <span className="scroll-bottom-dot" aria-hidden="true" />}
+  </button>}
+  </div>
 }

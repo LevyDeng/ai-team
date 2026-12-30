@@ -30,10 +30,11 @@ function selectionPosition(node: HTMLTextAreaElement) {
   }
 }
 
-export function SelectionTools({ input, value, enabled, format }: {
-  input: RefObject<HTMLTextAreaElement | null>; value: string; enabled: boolean; format: (key: string) => void
+export function SelectionTools({ input, value, enabled, inline, format }: {
+  input: RefObject<HTMLTextAreaElement | null>; value: string; enabled: boolean; inline?: boolean; format: (key: string) => void
 }) {
   const [position, setPosition] = useState<ReturnType<typeof selectionPosition>>()
+  const [hasSelection, setHasSelection] = useState(false)
   useLayoutEffect(() => {
     const node = input.current
     if (!node) return
@@ -41,7 +42,9 @@ export function SelectionTools({ input, value, enabled, format }: {
       if (!node) return
       node.style.setProperty('--fade-top', node.scrollTop > 1 ? '15px' : '0px')
       node.style.setProperty('--fade-bottom', node.scrollHeight - node.clientHeight - node.scrollTop > 1 ? '15px' : '0px')
-      setPosition(enabled ? selectionPosition(node) : undefined)
+      const selected = enabled && document.activeElement === node && node.selectionStart !== node.selectionEnd
+      setHasSelection(selected)
+      setPosition(!inline && selected ? selectionPosition(node) : undefined)
     }
     const observer = new ResizeObserver(update)
     observer.observe(node)
@@ -54,8 +57,19 @@ export function SelectionTools({ input, value, enabled, format }: {
     window.addEventListener('resize', update, { signal })
     update()
     return () => { abort.abort(); observer.disconnect() }
-  }, [input, value, enabled])
-  if (!position || !enabled) return null
+  }, [input, value, enabled, inline])
+  if (!enabled) return null
+  if (inline) {
+    if (!hasSelection) return null
+    return <div className="format-actions format-actions-inline" role="group" aria-label="Markdown 格式">
+      {formats.map(([key, label]) => {
+        const Icon = icons[key]
+        return <button key={key} type="button" title={label} aria-label={label}
+          onPointerDown={event => event.preventDefault()} onClick={() => format(key)}><Icon size={15} /></button>
+      })}
+    </div>
+  }
+  if (!position) return null
   return createPortal(<div className="format-actions" style={position} role="group" aria-label="Markdown 格式">
     {formats.map(([key, label]) => {
       const Icon = icons[key]
