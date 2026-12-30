@@ -125,6 +125,35 @@ test('requestUserInput exposes interactive questions, validates answers, and han
   assert.deepEqual(approvals.list('chat'),[]);
 });
 
+test('non-blocking requestUserInput preserves blocking priority and allows turn streaming to continue',()=>{
+  const {send,approvals,sent,events,controller}=fixture();
+  send(20,'item/tool/requestUserInput',{
+    itemId:'call_async',
+    isBlocking:false,
+    questions:[{id:'pref',header:'偏好',question:'顺便选一下默认主题？',options:[{label:'深色',description:''},{label:'浅色',description:''}]}],
+  });
+  const [asyncCard]=approvals.list('chat');
+  assert.equal(asyncCard.blocking,false);
+  assert.equal(asyncCard.title,'快捷提问');
+  // Streaming output continues arriving while non-blocking question stays open.
+  send(undefined,'item/agentMessage/delta',{itemId:'m1',delta:'后台仍在继续执行'});
+  assert.equal(events.at(-1).delta,'后台仍在继续执行');
+  // A subsequent blocking approval takes priority ahead of the non-blocking question.
+  send(21,'item/commandExecution/requestApproval',{command:'npm test'});
+  const ordered=approvals.list('chat');
+  assert.equal(ordered.length,2);
+  assert.equal(ordered[0].kind,'approval');
+  assert.equal(ordered[0].blocking,true);
+  assert.equal(ordered[1].id,asyncCard.id);
+  // Answering blocking approval leaves non-blocking question visible until answered or resolved.
+  assert.equal(approvals.decide('chat',ordered[0].id,true),true);
+  assert.equal(sent.at(-1).id,21);
+  assert.equal(approvals.list('chat')[0].id,asyncCard.id);
+  assert.equal(approvals.decide('chat',asyncCard.id,{answers:{pref:['深色']}}),true);
+  assert.deepEqual(sent.at(-1),{id:20,result:{answers:{pref:{answers:['深色']}}}});
+  controller.abort();
+});
+
 test('installed CLI starts and resumes against loopback Responses fixture',{skip:!process.env.TEST_APP_SERVER},async t=>{
   const fs=require('node:fs'), path=require('node:path');
   const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'app-test-'));

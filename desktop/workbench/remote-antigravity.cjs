@@ -72,7 +72,7 @@ function keyringError(output) {
   return /keyring (?:is )?locked|failed to (?:unlock|open) (?:the |correct )?(?:keyring|collection)|(?:cannot|could not) (?:connect to|autolaunch) (?:the )?d-bus|org\.freedesktop\.secrets[^\n]*(?:not provided|not found|unavailable)/i.test(output);
 }
 
-async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal, stderr }) {
+async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal, stderr, approvals, chatId, redact }) {
   const stream = await openRemoteCommand(remote.client, 'python3 ' + shellQuote(remote.file), signal);
   const stop = new AbortController();
   let confirmed = false, forced = false, failure;
@@ -84,7 +84,7 @@ async function openAcp(remote, role, cwd, jobId, { state, update, proxy, signal,
       client.close(error);
     }
   );
-  const client = new AcpClient({ stdin: stream, stdout: stream, once: stream.once.bind(stream) }, state, update, role);
+  const client = new AcpClient({ stdin: stream, stdout: stream, once: stream.once.bind(stream) }, state, update, role, { approvals, chatId, redact });
   stream.stderr.on('data', stderr || (() => {}));
   function cancel(force = false) {
     if (forced || (stop.signal.aborted && !force)) return;

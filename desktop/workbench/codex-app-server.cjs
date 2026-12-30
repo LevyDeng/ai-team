@@ -14,7 +14,10 @@ function appArgs(args) {
 class Approvals {
   pending = new Map();
   list(chatId) {
-    return [...this.pending.values()].filter(x => x.chatId === chatId).map(x => x.card);
+    return [...this.pending.values()]
+      .filter(x => x.chatId === chatId)
+      .map(x => x.card)
+      .sort((a, b) => Number(b.blocking !== false) - Number(a.blocking !== false));
   }
   decide(chatId, id, decision) {
     const entry = this.pending.get(id);
@@ -47,13 +50,14 @@ class Approvals {
   }
   ask(chatId, card, reply) {
     const id = randomUUID();
+    const blocking = card.blocking !== false;
     const finish = decision => {
       if (!this.pending.delete(id)) return;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       reply(decision);
     };
-    const timer = setTimeout(() => finish(false), 300000);
-    this.pending.set(id, {chatId,card:{kind:'approval',...card,id},finish});
+    const timer = blocking ? setTimeout(() => finish(false), 300000) : null;
+    this.pending.set(id, {chatId,card:{kind:'approval',blocking,...card,id},finish});
     return () => finish(false);
   }
 }
@@ -173,11 +177,12 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
     if (id!=null) {
       if (method==='item/tool/requestUserInput') {
         const questions = normalizeQuestions(p.questions, redact);
+        const blocking = p.isBlocking !== false;
         if (!turnId || p.threadId!==threadId || (p.turnId!=null && p.turnId!==turnId) || !questions.length || requests.has(id)) {
           send({id,result:{answers:{}}});
           return;
         }
-        requests.set(id,approvals.ask(chatId,{kind:'question',role:role.name,title:'需要你的选择',detail:'',questions},decision=>{
+        requests.set(id,approvals.ask(chatId,{kind:'question',blocking,role:role.name,title:blocking?'需要你的选择':'快捷提问',detail:'',questions},decision=>{
           requests.delete(id);
           send({id,result:formatUserInputResult(questions,decision)});
         }));

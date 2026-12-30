@@ -47,9 +47,97 @@ function applyAntigravityUsage(state, turns) {
   };
 }
 
+function schemaOptions(prop, redact) {
+  if (Array.isArray(prop?.oneOf) || Array.isArray(prop?.anyOf)) {
+    const list = (prop.oneOf || prop.anyOf).slice(0, 20);
+    return list.flatMap(entry => {
+      if (entry && typeof entry === 'object' && 'const' in entry) {
+        const value = entry.const;
+        const label = redact(String(entry.title ?? value)).trim().slice(0, 240);
+        if (!label) return [];
+        const description = typeof entry.description === 'string' ? redact(entry.description.trim()).slice(0, 500) : '';
+        return [{ label, value, description }];
+      }
+      return [];
+    });
+  }
+  if (Array.isArray(prop?.enum)) {
+    return prop.enum.slice(0, 20).flatMap((value, index) => {
+      const rawLabel = Array.isArray(prop.enumNames) && prop.enumNames[index] != null ? prop.enumNames[index] : value;
+      const label = redact(String(rawLabel)).trim().slice(0, 240);
+      return label ? [{ label, value, description: '' }] : [];
+    });
+  }
+  return [];
+}
+
+function parseAcpElicitation(params, redact = x => String(x || '')) {
+  const message = typeof params?.message === 'string' ? redact(params.message.trim()).slice(0, 1000) : '';
+  const schema = params?.requestedSchema;
+  const props = schema && typeof schema === 'object' && schema.type === 'object' && schema.properties && typeof schema.properties === 'object'
+    ? Object.entries(schema.properties).slice(0, 12)
+    : [];
+  if (!props.length) return { kind: 'confirm', message };
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const questions = [];
+  const specs = new Map();
+  for (const [key, prop] of props) {
+    if (!prop || typeof prop !== 'object') continue;
+    const isArray = prop.type === 'array';
+    const optionSource = isArray ? prop.items : prop;
+    let mapped = schemaOptions(optionSource, redact);
+    if (!mapped.length && prop.type === 'boolean') {
+      mapped = [{ label: '是', value: true, description: '' }, { label: '否', value: false, description: '' }];
+    }
+    const title = typeof prop.title === 'string' ? redact(prop.title.trim()).slice(0, 120) : '';
+    const desc = typeof prop.description === 'string' ? redact(prop.description.trim()).slice(0, 1000) : '';
+    const promptText = desc || (props.length === 1 && message ? message : title || key);
+    const header = title && title !== promptText ? title : (props.length > 1 ? key : '');
+    const options = mapped.length ? mapped.map(({ label, description }) => ({ label, description })) : null;
+    const isOther = Boolean(prop.isOther || prop['x-allow-other']);
+    const isSecret = Boolean(prop.isSecret || prop.format === 'password');
+    questions.push({
+      id: key,
+      header,
+      question: promptText,
+      isOther,
+      isSecret,
+      multiSelect: isArray && Boolean(options?.length),
+      optional: !required.has(key),
+      options,
+    });
+    specs.set(key, { type: prop.type, isArray, mapped });
+  }
+  if (!questions.length) return { kind: 'confirm', message };
+  return {
+    kind: 'questions',
+    message,
+    questions,
+    toContent(answers) {
+      const content = {};
+      for (const q of questions) {
+        const values = answers?.[q.id];
+        if (!Array.isArray(values) || !values.length) continue;
+        const spec = specs.get(q.id);
+        const resolveOne = raw => {
+          const hit = spec.mapped.find(item => item.label === raw);
+          if (hit) return hit.value;
+          if (spec.type === 'boolean') return /^(true|1|yes|是)$/i.test(raw);
+          if (spec.type === 'integer') { const n = Number.parseInt(raw, 10); return Number.isFinite(n) ? n : raw; }
+          if (spec.type === 'number') { const n = Number(raw); return Number.isFinite(n) ? n : raw; }
+          return raw;
+        };
+        content[q.id] = spec.isArray ? values.map(resolveOne) : resolveOne(values[0]);
+      }
+      return content;
+    },
+  };
+}
+
 class AcpClient {
-  constructor(child, state, update, role) {
-    Object.assign(this,{child,state,update,role});this.pending=new Map();this.nextId=1;this.buffer='';this.decoder=new StringDecoder('utf8');
+  constructor(child, state, update, role, options = {}) {
+    Object.assign(this,{child,state,update,role,approvals:options.approvals,chatId:options.chatId,redact:options.redact || (x => String(x || ''))});
+    this.pending=new Map();this.interactionCancels=new Map();this.nextId=1;this.buffer='';this.decoder=new StringDecoder('utf8');
     child.stdout.on('data',chunk=>this.consume(chunk));
     child.once('error',()=>this.close(new Error(role.engine==='custom-acp'?'无法启动 ACP Agent。请检查启动命令、参数和环境变量。':'Could not start the official agent runtime.')));
     child.once('exit',code=>this.close(new Error(role.engine==='custom-acp'
@@ -108,8 +196,98 @@ class AcpClient {
   notification(message) {
     if (this.role.modelFingerprint && this.closed) return;
     if(['cursor/ask_question','cursor/create_plan'].includes(message.method)&&message.id!==undefined){this.send({id:message.id,result:{outcome:{outcome:'cancelled'}}});this.state.note='The agent requested an interactive question or plan approval. Reply in chat with your decision; this request was not auto-approved.';this.update();return;}
+    if (message.method === 'elicitation/create' && message.id !== undefined) {
+      const reqId = message.id;
+      const params = message.params || {};
+      if (!this.approvals || !this.chatId || this.role.modelFingerprint) {
+        this.send({ id: reqId, result: { action: 'cancel' } });
+        return;
+      }
+      if (params.mode !== 'form') {
+        this.send({ id: reqId, result: { action: 'decline' } });
+        return;
+      }
+      const parsed = parseAcpElicitation(params, this.redact);
+      const roleName = this.role.name || 'Agent';
+      let answered = false;
+      const respond = result => {
+        if (answered) return;
+        answered = true;
+        this.interactionCancels.delete(reqId);
+        if (!this.closed) this.send({ id: reqId, result });
+      };
+      const cancel = parsed.kind === 'questions'
+        ? this.approvals.ask(this.chatId, {
+          kind: 'question',
+          blocking: true,
+          role: roleName,
+          title: '需要你的选择',
+          detail: parsed.message,
+          questions: parsed.questions,
+        }, decision => {
+          if (this.closed) return respond({ action: 'cancel' });
+          if (decision && typeof decision === 'object' && decision.answers) {
+            return respond({ action: 'accept', content: parsed.toContent(decision.answers) });
+          }
+          return respond({ action: 'decline' });
+        })
+        : this.approvals.ask(this.chatId, {
+          kind: 'approval',
+          blocking: true,
+          role: roleName,
+          title: '确认操作',
+          detail: parsed.message || 'Agent 请求你的确认。',
+        }, allow => {
+          if (this.closed) return respond({ action: 'cancel' });
+          return respond(allow ? { action: 'accept', content: {} } : { action: 'decline' });
+        });
+      this.interactionCancels.set(reqId, cancel);
+      return;
+    }
     if(message.method==='session/request_permission' && message.id!==undefined){
-      const selected=!this.role.modelFingerprint&&this.role.permission==='danger-full-access'?(message.params?.options || []).find(option=>option.kind==='allow_once'):null;
+      const options = Array.isArray(message.params?.options) ? message.params.options : [];
+      const selected=!this.role.modelFingerprint&&this.role.permission==='danger-full-access'?options.find(option=>option.kind==='allow_once'):null;
+      if (!selected && this.approvals && this.chatId && !this.role.modelFingerprint && options.length) {
+        const reqId = message.id;
+        const promptTitle = this.redact(String(message.params?.toolCall?.title || '请求操作授权')).slice(0, 240);
+        const mappedOptions = options.slice(0, 12).map((opt, idx) => ({
+          optionId: opt.optionId,
+          label: this.redact(String(opt.name || opt.label || opt.optionId || `选项 ${idx + 1}`)).trim().slice(0, 200),
+          description: typeof opt.description === 'string' ? this.redact(opt.description.trim()).slice(0, 400) : '',
+        })).filter(opt => opt.optionId && opt.label);
+        if (mappedOptions.length) {
+          let answered = false;
+          const respond = outcome => {
+            if (answered) return;
+            answered = true;
+            this.interactionCancels.delete(reqId);
+            if (!this.closed) this.send({ id: reqId, result: { outcome } });
+          };
+          const cancel = this.approvals.ask(this.chatId, {
+            kind: 'question',
+            blocking: true,
+            role: this.role.name || 'Agent',
+            title: '请求操作确认',
+            detail: '',
+            questions: [{
+              id: 'permission',
+              header: '权限选择',
+              question: promptTitle,
+              isOther: false,
+              isSecret: false,
+              multiSelect: false,
+              options: mappedOptions.map(({ label, description }) => ({ label, description })),
+            }],
+          }, decision => {
+            if (this.closed || !decision || typeof decision !== 'object') return respond({ outcome: 'cancelled' });
+            const chosenLabel = decision.answers?.permission?.[0];
+            const hit = mappedOptions.find(opt => opt.label === chosenLabel);
+            return respond(hit ? { outcome: 'selected', optionId: hit.optionId } : { outcome: 'cancelled' });
+          });
+          this.interactionCancels.set(reqId, cancel);
+          return;
+        }
+      }
       this.send({id:message.id,result:{outcome:selected?{outcome:'selected',optionId:selected.optionId}:{outcome:'cancelled'}}});
       if (this.role.modelFingerprint) { this.stopFingerprint(); return; }
       if (!selected) {
@@ -151,6 +329,9 @@ class AcpClient {
   }
   async initialize() {
     const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false };
+    if (this.approvals && this.chatId && !this.role.modelFingerprint) {
+      clientCapabilities.elicitation = { form: {} };
+    }
     if (this.role.engine === 'cursor') clientCapabilities._meta = { parameterizedModelPicker: true };
     const result=await this.call('initialize',{protocolVersion:1,clientInfo:{name:'ai-team',title:'ai-team',version:'0.1.0'},clientCapabilities});
     if(result?.protocolVersion!==1)throw new Error(this.role.engine==='custom-acp'?'此 Agent 的 ACP 版本不兼容，请使用支持 ACP v1 的版本。':'The agent uses an unsupported ACP protocol version.');
@@ -487,7 +668,7 @@ class AcpClient {
       : 'Agent stopped before completing its turn: ')+(result?.stopReason || 'unknown'));
     return result;
   }
-  close(error=new Error('Agent protocol closed.')){if(this.closed)return;this.closed=true;this.closeError=error;this.backgroundWaiter?.reject(error);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();}
+  close(error=new Error('Agent protocol closed.')){if(this.closed)return;this.closed=true;this.closeError=error;for(const cancel of this.interactionCancels?.values()||[]){try{cancel();}catch{}}this.interactionCancels?.clear();this.backgroundWaiter?.reject(error);for(const request of this.pending.values()){clearTimeout(request.timer);request.reject(error);}this.pending.clear();}
 }
 // Fingerprint probes use their own empty workspace plus Antigravity's terminal sandbox.
 const fingerprintAcpFlags = role => role.modelFingerprint && role.engine === 'antigravity'

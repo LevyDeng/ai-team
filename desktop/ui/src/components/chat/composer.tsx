@@ -1689,7 +1689,7 @@ function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
 
 function CodexApproval({ chatId }: { chatId: string }) {
   const [card, setCard] = useState<Awaited<ReturnType<ChatDesk['codex-approvals']>>[number]>()
-  const [selected, setSelected] = useState<Record<string, string>>({})
+  const [selected, setSelected] = useState<Record<string, string[]>>({})
   const [customText, setCustomText] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1718,6 +1718,8 @@ function CodexApproval({ chatId }: { chatId: string }) {
   }, [chatId, busy])
   if (!card) return null
 
+  const nonBlocking = card.blocking === false
+
   async function decide(decision: boolean | { answers: Record<string, string[]> }) {
     if (!card || busy) return
     setBusy(true)
@@ -1733,51 +1735,71 @@ function CodexApproval({ chatId }: { chatId: string }) {
 
   if (card.kind === 'question' && card.questions?.length) {
     const questions = card.questions
-    const resolvedAnswer = (q: NonNullable<typeof card.questions>[number]) => {
-      const choice = selected[q.id]
+    const resolvedAnswers = (q: NonNullable<typeof card.questions>[number]) => {
+      const picks = (selected[q.id] || []).filter(item => item !== '__other__')
       const typed = (customText[q.id] || '').trim()
-      if (!q.options?.length) return typed
-      if (choice === '__other__') return typed
-      return choice || (q.isOther ? typed : '')
+      if (!q.options?.length) return typed ? [typed] : []
+      if (q.multiSelect) return [...picks, ...(typed ? [typed] : [])]
+      if ((selected[q.id] || []).includes('__other__')) return typed ? [typed] : []
+      if (picks.length) return [picks[0]]
+      return q.isOther && typed ? [typed] : []
     }
-    const answeredCount = questions.filter(q => Boolean(resolvedAnswer(q))).length
-    const ready = answeredCount === questions.length
+    const requiredQuestions = questions.filter(q => !q.optional)
+    const answeredCount = questions.filter(q => resolvedAnswers(q).length > 0).length
+    const ready = requiredQuestions.length > 0
+      ? requiredQuestions.every(q => resolvedAnswers(q).length > 0)
+      : answeredCount > 0
 
     const submitQuestions = () => {
       const answers: Record<string, string[]> = {}
       for (const q of questions) {
-        const value = resolvedAnswer(q)
-        if (value) answers[q.id] = [value]
+        const values = resolvedAnswers(q)
+        if (values.length) answers[q.id] = values
       }
       void decide({ answers })
     }
 
-    return <section className="codex-approval codex-question" aria-label="交互提问卡片">
+    return <section className={'codex-approval codex-question' + (nonBlocking ? ' is-non-blocking' : '')} aria-label="交互提问卡片">
       <header className="codex-card-header">
         <Sparkles size={14} aria-hidden="true" />
-        <strong role="status">{card.role} · {card.title || '需要你的选择'}</strong>
-        <span className="codex-card-badge">待回答{questions.length > 1 ? ` ${answeredCount}/${questions.length}` : ''}</span>
+        <strong role="status">{card.role} · {card.title || (nonBlocking ? '快捷提问' : '需要你的选择')}</strong>
+        <span className={'codex-card-badge' + (nonBlocking ? ' is-async' : '')}>
+          {nonBlocking ? '后台继续运行中' : '等待回答'}{questions.length > 1 ? ` · ${answeredCount}/${questions.length}` : ''}
+        </span>
       </header>
+      {nonBlocking && <p className="codex-card-subnote">当前提问不阻塞任务，角色仍在继续执行；你可以随时回答或直接忽略。</p>}
       <div className="codex-question-list">
         {questions.map((q) => {
-          const choice = selected[q.id] || ''
+          const picks = selected[q.id] || []
           const typed = customText[q.id] || ''
           const showInput = q.isOther || !q.options?.length
           return <div key={q.id} className="codex-question-item">
             <div className="codex-question-prompt">
               {q.header && <span className="codex-question-tag">{q.header}</span>}
+              {q.multiSelect && <span className="codex-question-tag">可多选</span>}
               <p>{q.question}</p>
             </div>
-            {q.options && q.options.length > 0 && <div className="codex-question-options" role="radiogroup" aria-label={q.header || q.question}>
+            {q.options && q.options.length > 0 && <div className="codex-question-options"
+              role={q.multiSelect ? 'group' : 'radiogroup'} aria-label={q.header || q.question}>
               {q.options.map((opt) => {
-                const active = choice === opt.label
-                return <button key={opt.label} type="button" role="radio" aria-checked={active} disabled={busy}
-                  className={'codex-option-btn' + (active ? ' is-selected' : '')}
+                const active = picks.includes(opt.label)
+                return <button key={opt.label} type="button"
+                  role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={active} disabled={busy}
+                  className={'codex-option-btn' + (active ? ' is-selected' : '') + (q.multiSelect ? ' is-multi' : '')}
                   onClick={() => {
-                    setSelected(prev => ({ ...prev, [q.id]: opt.label }))
+                    setSelected(prev => {
+                      const current = prev[q.id] || []
+                      if (q.multiSelect) {
+                        const next = current.includes(opt.label)
+                          ? current.filter(item => item !== opt.label)
+                          : [...current, opt.label]
+                        return { ...prev, [q.id]: next }
+                      }
+                      return { ...prev, [q.id]: [opt.label] }
+                    })
                     setError('')
                   }}>
-                  <span className="codex-option-radio" aria-hidden="true">{active && <Check size={11} />}</span>
+                  <span className={'codex-option-radio' + (q.multiSelect ? ' is-checkbox' : '')} aria-hidden="true">{active && <Check size={11} />}</span>
                   <span className="codex-option-copy">
                     <strong>{opt.label}</strong>
                     {opt.description && <small>{opt.description}</small>}
@@ -1789,11 +1811,13 @@ function CodexApproval({ chatId }: { chatId: string }) {
               disabled={busy} value={typed}
               aria-label={(q.header || q.question) + (q.options?.length ? ' · 其他输入' : '')}
               placeholder={q.options?.length ? '或输入其他回答…' : '请输入回答…'}
-              onFocus={() => { if (q.options?.length) setSelected(prev => ({ ...prev, [q.id]: '__other__' })) }}
+              onFocus={() => {
+                if (q.options?.length && !q.multiSelect) setSelected(prev => ({ ...prev, [q.id]: ['__other__'] }))
+              }}
               onChange={(event) => {
                 const value = event.target.value
                 setCustomText(prev => ({ ...prev, [q.id]: value }))
-                if (q.options?.length && value.trim()) setSelected(prev => ({ ...prev, [q.id]: '__other__' }))
+                if (q.options?.length && !q.multiSelect && value.trim()) setSelected(prev => ({ ...prev, [q.id]: ['__other__'] }))
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing && ready) {
@@ -1806,8 +1830,8 @@ function CodexApproval({ chatId }: { chatId: string }) {
       </div>
       {error && <p className="codex-card-error" role="alert">{error}</p>}
       <footer className="codex-card-actions">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>跳过</Button>
-        <Button type="button" size="sm" disabled={busy || !ready} onClick={submitQuestions}>提交回答</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>{nonBlocking ? '忽略' : '跳过'}</Button>
+        <Button type="button" size="sm" disabled={busy || !ready} onClick={submitQuestions}>{nonBlocking ? '发送回答' : '提交回答'}</Button>
       </footer>
     </section>
   }

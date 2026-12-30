@@ -592,7 +592,7 @@ class Agents {
         } };
         this.jobs.set(jobId, transport);child.stderr.on('data',consumeError);
         if(vendors.usesAcp(role.engine)){
-          const client=new AcpClient(child,state,update,role);
+          const client=new AcpClient(child,state,update,role,{approvals:this.approvals,chatId,redact});
           if (['custom-acp', 'dsh'].includes(role.engine)) activeCustomClient = client;
           try{await runAcp(client,directory.path,prepared.mcp);}
           finally{
@@ -723,7 +723,7 @@ class Agents {
             ['relay_remote_' + index, { url, headers: token ? { Authorization: 'Bearer ' + token } : {} }]));
           for (const target of mcpTargets) if (target.token) secrets.push(target.token);
           const acp = await remoteAntigravity.openAcp({ ...remote, executable: runtime.executable }, role, remote.cwd, jobId,
-            { state, update, proxy: this.network?.policy(role), signal, stderr: consumeError });
+            { state, update, proxy: this.network?.policy(role), signal, stderr: consumeError, approvals: this.approvals, chatId, redact });
           shutdownConfirmed = false;
           this.jobs.set(jobId, { chatId, cancel: acp.cancel });
           try { await runAcp(acp.client, remote.cwd, mcp); }

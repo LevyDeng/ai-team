@@ -92,10 +92,11 @@ export interface QuotaGroup { name: string; description: string; buckets: QuotaB
 export interface CodexQuestionOption { label: string; description: string }
 export interface CodexQuestion {
   id: string; header: string; question: string; isOther: boolean; isSecret: boolean
+  multiSelect?: boolean; optional?: boolean
   options: CodexQuestionOption[] | null
 }
 export interface CodexInteractionCard {
-  id: string; kind?: 'approval' | 'question'; role: string; title: string; detail: string
+  id: string; kind?: 'approval' | 'question'; blocking?: boolean; role: string; title: string; detail: string
   questions?: CodexQuestion[]
 }
 export type CodexDecision = boolean | { answers: Record<string, string[]> }
