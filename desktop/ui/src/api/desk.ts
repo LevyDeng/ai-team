@@ -56,9 +56,12 @@ export interface HandoffProposal {
   targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
 }
 export interface PlanStep { title: string; status: 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed' }
+export interface MessageInteractionItem { header?: string; question: string; answers: string[]; secret?: boolean }
+export interface MessageInteraction { title: string; status: 'answered' | 'skipped'; items: MessageInteractionItem[] }
 export interface Message extends MessageCache {
   blocks?: ({ kind: 'tool'; title: string; status: string } | { kind: 'thinking' | 'text'; start: number; end: number })[]
   plan?: PlanStep[]
+  interactions?: MessageInteraction[]
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]

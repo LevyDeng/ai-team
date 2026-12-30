@@ -4,6 +4,7 @@ const {EventEmitter,once} = require('node:events');
 const {PassThrough} = require('node:stream');
 const {spawn} = require('node:child_process');
 const {appArgs,connect,Approvals} = require('../workbench/codex-app-server.cjs');
+const {parseActivity} = require('../workbench/activity.cjs');
 
 function fixture() {
   const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){}});
@@ -114,7 +115,7 @@ test('requestUserInput exposes interactive questions, validates answers, and han
   });
   assert.deepEqual(sent.at(-1),{id:9,result:{answers:{}}});
   assert.deepEqual(approvals.list('chat'),[]);
-  // Abort clears pending question cards cleanly.
+  // Abort clears pending question cards cleanly without emitting resolved interaction.
   send(10,'item/tool/requestUserInput',{
     itemId:'call_q4',
     isBlocking:true,
@@ -123,6 +124,58 @@ test('requestUserInput exposes interactive questions, validates answers, and han
   assert.equal(approvals.list('chat').length,1);
   controller.abort();
   assert.deepEqual(approvals.list('chat'),[]);
+});
+
+test('resolved requestUserInput emits interaction events and masks secret answers in activity state',()=>{
+  const {send,approvals,events,controller}=fixture();
+  send(30,'item/tool/requestUserInput',{
+    itemId:'call_secret',
+    isBlocking:true,
+    questions:[
+      {id:'mode',header:'部署模式',question:'选择发布方式',options:[{label:'灰度',description:''},{label:'全量',description:''}]},
+      {id:'token',header:'凭证',question:'输入部署密钥',isSecret:true,options:null},
+    ],
+  });
+  const [card]=approvals.list('chat');
+  assert.equal(approvals.decide('chat',card.id,{answers:{mode:['灰度'],token:['super-secret-value']}}),true);
+
+  send(31,'item/tool/requestUserInput',{
+    itemId:'call_skip',
+    isBlocking:false,
+    questions:[{id:'opt',header:'附加',question:'需要顺带清理缓存吗？',options:[{label:'需要',description:''}]}],
+  });
+  const [card2]=approvals.list('chat');
+  assert.equal(approvals.decide('chat',card2.id,false),true);
+
+  send(32,'item/tool/requestUserInput',{
+    itemId:'call_abort',
+    isBlocking:true,
+    questions:[{id:'aborted',header:'取消',question:'不会记录',options:null}],
+  });
+  controller.abort();
+
+  const state={};
+  const resolved=events.filter(ev=>ev.type==='user.input.resolved');
+  assert.equal(resolved.length,2);
+  for (const ev of resolved) assert.equal(parseActivity('codex',ev,state),true);
+  assert.deepEqual(state.interactions,[
+    {
+      title:'交互提问',
+      status:'answered',
+      items:[
+        {header:'部署模式',question:'选择发布方式',answers:['灰度']},
+        {header:'凭证',question:'输入部署密钥',answers:['••••••'],secret:true},
+      ],
+    },
+    {
+      title:'快捷提问',
+      status:'skipped',
+      items:[
+        {header:'附加',question:'需要顺带清理缓存吗？',answers:[]},
+      ],
+    },
+  ]);
+  assert.ok(!JSON.stringify(state.interactions).includes('super-secret-value'));
 });
 
 test('non-blocking requestUserInput preserves blocking priority and allows turn streaming to continue',()=>{

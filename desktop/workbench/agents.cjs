@@ -401,6 +401,18 @@ class Agents {
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
       message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));
       if (state.plan?.length) message.plan = state.plan.map(step => ({ title: redact(step.title), status: step.status }));
+      if (state.interactions?.length) {
+        message.interactions = state.interactions.map(entry => ({
+          title: redact(entry.title),
+          status: entry.status,
+          items: entry.items.map(item => ({
+            ...(item.header ? { header: redact(item.header) } : {}),
+            question: redact(item.question),
+            answers: item.secret ? item.answers : item.answers.map(redact),
+            ...(item.secret ? { secret: true } : {}),
+          })),
+        }));
+      }
       if (!moderation && !summary && !context.workflowAttemptId) message.blocks=timeline.blocks(state,message);
       if (state.actualModel) message.model = state.actualModel;
       if (message.status !== 'running') {

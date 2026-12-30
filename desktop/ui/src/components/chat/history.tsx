@@ -6,7 +6,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
 import { Activity, ArrowDown, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Image, LoaderCircle, Sparkles, Terminal, Undo2, X } from 'lucide-react'
-import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
+import { actionError, desk, type Attachment, type Chat, type Message, type MessageInteraction, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
 
@@ -699,7 +699,10 @@ export function MessageRow({
         ...(message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : ''))].join(' / ')}</small>}
       {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id}
         onBindChat={canOpenRole && role?.engine === 'gemini-web' ? () => onOpenRoleSettings!(message.roleId!) : undefined} />}
-      {assistant ? (timeline ? <Timeline message={message} markdown={markdown} /> : markdown(displayText || fallbackText)) : (message.text ? <p className="plain-message">{message.text}</p> : null)}
+      {assistant ? (timeline ? <Timeline message={message} markdown={markdown} /> : <>
+        {!!message.interactions?.length && <MessageInteractions interactions={message.interactions} />}
+        {markdown(displayText || fallbackText)}
+      </>) : (message.text ? <p className="plain-message">{message.text}</p> : null)}
       {!!otherFiles?.length && <ul className="message-attachments">{otherFiles.map((file) => {
         const label = file.name || file.path
         return <li key={file.id || file.path} title={file.path}>
@@ -1006,6 +1009,47 @@ function Timeline({ message, markdown }: { message: Message; markdown: (text: st
         })}
       </div>
     </details>}
+    {!!message.interactions?.length && <MessageInteractions interactions={message.interactions} />}
     {final && <div className="timeline-final">{markdown(message.text!.slice(final.start, final.end))}</div>}
+  </div>
+}
+
+function MessageInteractions({ interactions }: { interactions: MessageInteraction[] }) {
+  return <div className="message-interactions">
+    {interactions.map((entry, entryIndex) => {
+      const answered = entry.status === 'answered'
+      return <section key={entryIndex} className="message-interaction" data-status={entry.status} aria-label={entry.title}>
+        <header className="message-interaction-head">
+          <span className="message-interaction-icon" data-status={entry.status} aria-hidden="true">
+            {answered ? <Check size={11} /> : <X size={11} />}
+          </span>
+          <strong>{entry.title}</strong>
+          <span className="message-interaction-status" data-status={entry.status}>
+            {answered ? '已回答' : '已跳过'}
+          </span>
+        </header>
+        <div className="message-interaction-items">
+          {entry.items.map((item, itemIndex) => (
+            <div key={itemIndex} className="message-interaction-item">
+              <div className="message-interaction-q">
+                {item.header && <span className="message-interaction-tag">{item.header}</span>}
+                <p>{item.question}</p>
+              </div>
+              <div className="message-interaction-a">
+                {item.answers.length > 0 ? (
+                  item.secret
+                    ? <span className="message-interaction-answer is-secret">••••••（已隐藏）</span>
+                    : item.answers.map((answer, answerIndex) => (
+                      <span key={answerIndex} className="message-interaction-answer">{answer}</span>
+                    ))
+                ) : (
+                  <span className="message-interaction-empty">{answered ? '未填写' : '未回答'}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    })}
   </div>
 }

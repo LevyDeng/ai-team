@@ -1,6 +1,6 @@
 const { StringDecoder } = require('node:string_decoder');
 const { addAbortListener } = require('node:events');
-const { terminal, normalizePlanSteps } = require('./activity.cjs');
+const { terminal, normalizePlanSteps, recordInteraction } = require('./activity.cjs');
 const { parseCursorModel, formatCursorModel } = require('./chat-settings.js');
 function reasoningOption(options) {
   const selects = (Array.isArray(options) ? options : []).filter(option => Array.isArray(option?.options));
@@ -95,7 +95,7 @@ function parseAcpElicitation(params, redact = x => String(x || '')) {
     const header = title && title !== promptText ? title : (props.length > 1 ? key : '');
     const options = mapped.length ? mapped.map(({ label, description }) => ({ label, description })) : null;
     const isOther = Boolean(prop.isOther || prop['x-allow-other']);
-    const isSecret = Boolean(prop.isSecret || prop.format === 'password');
+    const isSecret = Boolean(prop.isSecret || prop.writeOnly || prop.format === 'password');
     questions.push({
       id: key,
       header,
@@ -227,8 +227,30 @@ class AcpClient {
         }, decision => {
           if (this.closed) return respond({ action: 'cancel' });
           if (decision && typeof decision === 'object' && decision.answers) {
+            recordInteraction(this.state, {
+              title: '交互提问',
+              status: 'answered',
+              items: parsed.questions.map(q => ({
+                header: q.header,
+                question: q.question,
+                secret: q.isSecret,
+                answers: decision.answers[q.id] || [],
+              })),
+            });
+            this.update();
             return respond({ action: 'accept', content: parsed.toContent(decision.answers) });
           }
+          recordInteraction(this.state, {
+            title: '交互提问',
+            status: 'skipped',
+            items: parsed.questions.map(q => ({
+              header: q.header,
+              question: q.question,
+              secret: q.isSecret,
+              answers: [],
+            })),
+          });
+          this.update();
           return respond({ action: 'decline' });
         })
         : this.approvals.ask(this.chatId, {
@@ -239,6 +261,12 @@ class AcpClient {
           detail: parsed.message || 'Agent 请求你的确认。',
         }, allow => {
           if (this.closed) return respond({ action: 'cancel' });
+          recordInteraction(this.state, {
+            title: '确认操作',
+            status: allow ? 'answered' : 'skipped',
+            items: [{ question: parsed.message || 'Agent 请求你的确认。', answers: allow ? ['已允许'] : [] }],
+          });
+          this.update();
           return respond(allow ? { action: 'accept', content: {} } : { action: 'decline' });
         });
       this.interactionCancels.set(reqId, cancel);
@@ -279,9 +307,25 @@ class AcpClient {
               options: mappedOptions.map(({ label, description }) => ({ label, description })),
             }],
           }, decision => {
-            if (this.closed || !decision || typeof decision !== 'object') return respond({ outcome: 'cancelled' });
+            if (this.closed || !decision || typeof decision !== 'object') {
+              if (!this.closed) {
+                recordInteraction(this.state, {
+                  title: '操作确认',
+                  status: 'skipped',
+                  items: [{ header: '权限选择', question: promptTitle, answers: [] }],
+                });
+                this.update();
+              }
+              return respond({ outcome: 'cancelled' });
+            }
             const chosenLabel = decision.answers?.permission?.[0];
             const hit = mappedOptions.find(opt => opt.label === chosenLabel);
+            recordInteraction(this.state, {
+              title: '操作确认',
+              status: hit ? 'answered' : 'skipped',
+              items: [{ header: '权限选择', question: promptTitle, answers: hit ? [hit.label] : [] }],
+            });
+            this.update();
             return respond(hit ? { outcome: 'selected', optionId: hit.optionId } : { outcome: 'cancelled' });
           });
           this.interactionCancels.set(reqId, cancel);

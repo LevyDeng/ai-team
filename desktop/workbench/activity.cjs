@@ -50,8 +50,30 @@ function normalizePlanSteps(raw, redact = x => String(x || '')) {
   return steps;
 }
 
+function recordInteraction(state, entry) {
+  if (!entry || !Array.isArray(entry.items) || !entry.items.length) return;
+  state.interactions ||= [];
+  state.interactions.push({
+    title: String(entry.title || '交互提问').slice(0, 120),
+    status: entry.status === 'answered' ? 'answered' : 'skipped',
+    items: entry.items.slice(0, 12).map(item => ({
+      ...(item.header ? { header: String(item.header).slice(0, 120) } : {}),
+      question: String(item.question || '').slice(0, 1000),
+      answers: item.secret
+        ? (item.answers?.length ? ['••••••'] : [])
+        : (Array.isArray(item.answers) ? item.answers.map(v => String(v).slice(0, 1000)).filter(Boolean).slice(0, 20) : []),
+      ...(item.secret ? { secret: true } : {}),
+    })),
+  });
+  state.interactions = state.interactions.slice(-20);
+}
+
 function parseActivity(engine, event, state) {
   let changed = false;
+  if (engine === 'codex' && event.type === 'user.input.resolved') {
+    recordInteraction(state, event.interaction);
+    changed = true;
+  }
   if (engine === 'codex' && event.type === 'turn.plan.updated') {
     const steps = normalizePlanSteps(event.plan);
     if (steps.length) { state.plan = steps; changed = true; }
@@ -112,4 +134,4 @@ function parseActivity(engine, event, state) {
   if (engine === 'opencode' && event.part?.type === 'reasoning' && event.part.text) { thinking(state, event.part.id || 'reasoning', event.part.text); changed = true; }
   return changed;
 }
-module.exports = { parseActivity, terminal, normalizePlanSteps };
+module.exports = { parseActivity, terminal, normalizePlanSteps, recordInteraction };

@@ -26,7 +26,7 @@ test('ACP initialize advertises form elicitation when interactive approvals are 
 });
 
 test('ACP elicitation/create renders single-select, multi-select, and boolean questions and returns typed content', () => {
-  const { sent, approvals, client, emitFromServer } = createAcpFixture();
+  const { sent, approvals, state, client, emitFromServer } = createAcpFixture();
   emitFromServer({
     id: 42,
     method: 'elicitation/create',
@@ -57,6 +57,12 @@ test('ACP elicitation/create renders single-select, multi-select, and boolean qu
             description: '发布后发送通知？',
             type: 'boolean',
           },
+          secretKey: {
+            title: '密钥',
+            description: '输入发布口令',
+            type: 'string',
+            format: 'password',
+          },
         },
       },
     },
@@ -66,20 +72,21 @@ test('ACP elicitation/create renders single-select, multi-select, and boolean qu
   assert.equal(card.kind, 'question');
   assert.equal(card.blocking, true);
   assert.equal(card.role, 'Gemini');
-  assert.equal(card.questions.length, 3);
+  assert.equal(card.questions.length, 4);
   assert.equal(card.questions[1].multiSelect, true);
   assert.equal(card.questions[2].optional, true);
+  assert.equal(card.questions[3].isSecret, true);
 
   assert.equal(approvals.decide('chat-1', card.id, {
-    answers: { env: ['预发环境'], checks: ['build', 'test'], notify: ['是'] },
+    answers: { env: ['预发环境'], checks: ['build', 'test'], notify: ['是'], secretKey: ['top-secret-pass'] },
   }), true);
   assert.deepEqual(sent.at(-1), {
     jsonrpc: '2.0',
     id: 42,
-    result: { action: 'accept', content: { env: 'staging', checks: ['build', 'test'], notify: true } },
+    result: { action: 'accept', content: { env: 'staging', checks: ['build', 'test'], notify: true, secretKey: 'top-secret-pass' } },
   });
 
-  // Decline returns action: decline
+  // Decline returns action: decline and records skipped interaction
   emitFromServer({
     id: 43,
     method: 'elicitation/create',
@@ -90,7 +97,7 @@ test('ACP elicitation/create renders single-select, multi-select, and boolean qu
   assert.equal(approvals.decide('chat-1', confirmCard.id, false), true);
   assert.deepEqual(sent.at(-1), { jsonrpc: '2.0', id: 43, result: { action: 'decline' } });
 
-  // Closing client clears pending elicitation cleanly
+  // Closing client clears pending elicitation cleanly without recording an interaction
   emitFromServer({
     id: 44,
     method: 'elicitation/create',
@@ -99,10 +106,31 @@ test('ACP elicitation/create renders single-select, multi-select, and boolean qu
   assert.equal(approvals.list('chat-1').length, 1);
   client.close();
   assert.deepEqual(approvals.list('chat-1'), []);
+
+  assert.deepEqual(state.interactions, [
+    {
+      title: '交互提问',
+      status: 'answered',
+      items: [
+        { header: '环境', question: '选择部署目标环境', answers: ['预发环境'] },
+        { header: '检查项', question: '勾选需要执行的检查', answers: ['build', 'test'] },
+        { header: '通知', question: '发布后发送通知？', answers: ['是'] },
+        { header: '密钥', question: '输入发布口令', answers: ['••••••'], secret: true },
+      ],
+    },
+    {
+      title: '确认操作',
+      status: 'skipped',
+      items: [
+        { question: '确认删除缓存？', answers: [] },
+      ],
+    },
+  ]);
+  assert.ok(!JSON.stringify(state.interactions).includes('top-secret-pass'));
 });
 
 test('ACP session/request_permission presents interactive options when not danger-full-access', () => {
-  const { sent, approvals, client, emitFromServer } = createAcpFixture({ name: 'Gemini', engine: 'antigravity', permission: 'workspace-write' });
+  const { sent, approvals, state, client, emitFromServer } = createAcpFixture({ name: 'Gemini', engine: 'antigravity', permission: 'workspace-write' });
   emitFromServer({
     id: 50,
     method: 'session/request_permission',
@@ -119,6 +147,13 @@ test('ACP session/request_permission presents interactive options when not dange
   assert.equal(card.questions[0].question, '运行部署脚本 deploy.sh');
   assert.equal(approvals.decide('chat-1', card.id, { answers: { permission: ['允许本次'] } }), true);
   assert.deepEqual(sent.at(-1), { jsonrpc: '2.0', id: 50, result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } });
+  assert.deepEqual(state.interactions, [
+    {
+      title: '操作确认',
+      status: 'answered',
+      items: [{ header: '权限选择', question: '运行部署脚本 deploy.sh', answers: ['允许本次'] }],
+    },
+  ]);
   client.close();
 });
 

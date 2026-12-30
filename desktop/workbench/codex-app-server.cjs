@@ -184,7 +184,24 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
         }
         requests.set(id,approvals.ask(chatId,{kind:'question',blocking,role:role.name,title:blocking?'需要你的选择':'快捷提问',detail:'',questions},decision=>{
           requests.delete(id);
-          send({id,result:formatUserInputResult(questions,decision)});
+          const result = formatUserInputResult(questions,decision);
+          if (!done && !signal.aborted) {
+            const answered = Boolean(decision && typeof decision === 'object' && Object.keys(result.answers).length);
+            event({
+              type: 'user.input.resolved',
+              interaction: {
+                title: blocking ? '交互提问' : '快捷提问',
+                status: answered ? 'answered' : 'skipped',
+                items: questions.map(q => ({
+                  header: q.header,
+                  question: q.question,
+                  secret: q.isSecret,
+                  answers: result.answers[q.id]?.answers || [],
+                })),
+              },
+            });
+          }
+          send({id,result});
         }));
         return;
       }
