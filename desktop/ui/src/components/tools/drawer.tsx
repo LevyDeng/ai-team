@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { previewEvent, targetFor, type FileTarget } from './file-target'
+import { reviewEvent, type ReviewTarget, openReview, previewEvent, targetFor, type FileTarget } from './file-target'
 import './review.css'
 import { GitBranch, Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
@@ -297,6 +297,8 @@ function FilesPane({ project, directory, target }: { project: Project; directory
     <div className="tool-controls">
       <Button variant="ghost" size="sm" disabled={!parts.length} onClick={() => load(parts.slice(0, -1))}><FolderUp data-icon="inline-start" aria-hidden="true" />上一级</Button>
       <Button variant="ghost" size="sm" onClick={() => load(parts, operation)}><RefreshCw data-icon="inline-start" aria-hidden="true" />刷新</Button>
+      {result && operation==='read' && <Button size="sm" variant="ghost" onClick={()=>openReview({projectId:project.id,
+        locationId:project.directories[directory].locationId,root:project.directories[directory].path,path:parts.join('/')})}>查看差异</Button>}
       {result && local && operation === 'read' && <Button variant="ghost" size="sm" onClick={async () => {
         try { await desk!.open(result.path, project.id) }
         catch (reason) { setError(actionError(reason, '无法使用系统默认方式打开文件。')) }
@@ -378,6 +380,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   }, [workflowRequest])
 
   function setMode(next?: Mode) {
+    if (next!=='git') setReview(undefined)
     setPanel(next ? 'tool' : 'closed')
     if (next) setLast(next)
     saveStoredTools({ mode: next || last, expanded: !!next })
@@ -397,6 +400,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
 
   const [directory, setDirectory] = useState(0)
   const [link,setTarget] = useState<FileTarget & {key:number;projectId:string}>()
+  const [review,setReview]=useState<ReviewTarget & {key:number}>()
   const target = link?.projectId===project?.id ? link : undefined
   useEffect(()=>{
     function openFile(event: Event) {
@@ -409,8 +413,25 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
       setTarget(old=>({...match,projectId,key:(old?.key||0)+1}))
       setMode('files')
     }
+    function navigate(event:Event) {
+      const detail=(event as CustomEvent<ReviewTarget>).detail
+      if (!project || detail.projectId!==project.id) return
+      const index=project.directories.findIndex(d=>d.path===detail.root && (!detail.locationId || detail.locationId===d.locationId))
+      if (index<0) return
+      event.preventDefault()
+      setDirectory(index)
+      if (detail.preview && detail.path) {
+        setTarget(old=>({projectId:project.id,directory:index,parts:detail.path!.split('/'),key:(old?.key||0)+1}))
+        setMode('files')
+      } else {
+        setTarget(undefined)
+        setReview(old=>({...detail,key:(old?.key||0)+1}))
+        setMode('git')
+      }
+    }
+    window.addEventListener(reviewEvent,navigate)
     window.addEventListener(previewEvent,openFile)
-    return ()=>window.removeEventListener(previewEvent,openFile)
+    return ()=>{window.removeEventListener(previewEvent,openFile);window.removeEventListener(reviewEvent,navigate)}
   },[project])
   const drag = useRef<{ x: number; width: number; latest: number; moved: boolean } | null>(null)
   const selection = Math.min(directory, Math.max(0, (project?.directories?.length || 0) - 1))
@@ -478,7 +499,7 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>}
       </header>
       {(mode === 'files' || mode === 'git' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
-        disabled={!project.directories?.length} onChange={(event) => { setTarget(undefined); setDirectory(Number(event.target.value)) }}>
+        disabled={!project.directories?.length} onChange={(event) => { setReview(undefined); setTarget(undefined); setDirectory(Number(event.target.value)) }}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
         {project.directories?.map((item, index) => {
           const locationName = locations?.find((location) => location.id === item.locationId)?.name
@@ -487,7 +508,9 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
       </select>}
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
       {mode === 'git' && (project.directories?.length ? <Suspense fallback={<p>正在加载变更…</p>}>
-        <GitPane key={JSON.stringify([project.id,selection,project.directories[selection]])} projectId={project.id} directory={selection}/>
+        <GitPane key={JSON.stringify([project.id,selection,project.directories[selection],review?.key])}
+          target={review?.projectId===project.id && review.root===project.directories[selection].path ? review : undefined}
+          root={project.directories[selection]} projectId={project.id} directory={selection}/>
       </Suspense> : <p className="tool-empty">请先配置项目目录。</p>)}
       {mode === 'files' && <FilesPane target={target} key={JSON.stringify([project.id, selection, project.directories?.[selection],target?.key])} project={project} directory={selection} />}
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles}

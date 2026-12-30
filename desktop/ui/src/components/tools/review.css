@@ -49,3 +49,29 @@
   .git-pane textarea { font-size:16px; }
   .tools-drawer .mobile-tools button { font-size:12px; }
 }
+.task-review,.git-confirm {
+  background:var(--bg-elevated); color:var(--text-primary); border:1px solid var(--border-default);
+  border-radius:12px; padding:12px; font-size:13px; overflow-wrap:anywhere;
+}
+.task-review { margin:12px 0; width:min(100%,640px); min-width:0; }
+.task-review header,.task-review button,.task-review-actions,.git-confirm footer,.git-select { display:flex; align-items:center; gap:8px; }
+.task-review header,.task-review-actions { flex-wrap:wrap; }
+.task-review small,.git-confirm p { display:block; color:var(--text-secondary); margin:8px 0; }
+.task-review > button { width:100%; min-height:32px; padding:4px; border-radius:6px; }
+.task-review button:hover { background:var(--bg-hover); }
+.task-review button code { flex:none; font-size:11px; color:var(--text-secondary); }
+.task-review button [dir] { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; text-align:left; }
+.task-review-actions,.git-confirm footer { justify-content:flex-end; border-top:1px solid var(--border-subtle); margin-top:8px; padding-top:8px; }
+.task-review-actions button { color:var(--text-primary); font-size:12px; padding:4px; }
+.review-counts { font:12px ui-monospace,monospace; flex:none; white-space:nowrap; margin-left:auto; }
+.review-counts b { color:light-dark(#14723e,#6ed297); }
+.review-counts i { color:light-dark(#b03040,#ff959d); font-style:normal; }
+.git-confirm { margin:auto; width:min(420px,92vw); max-height:80dvh; overflow:auto; padding:18px; box-shadow:var(--shadow-modal); }
+.git-confirm::backdrop { background:rgb(0 0 0 / 46%); }
+.git-confirm h3 { margin-bottom:12px; font-size:16px; font-weight:600; }
+.git-confirm strong,.git-confirm li { white-space:pre-wrap; }
+.git-confirm ul { max-height:32dvh; overflow:auto; font:12px/1.8 monospace; }
+.git-select { margin:12px 0 4px; }
+.git-select h3 { margin:0 auto 0 0; }
+.git-row button span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:760px) { .task-review button,.git-confirm button { min-height:42px; } }

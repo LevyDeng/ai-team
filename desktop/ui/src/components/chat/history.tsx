@@ -1,3 +1,4 @@
+import { TaskReview } from '../tools/task-review'
 import { previewLink } from '../tools/file-target'
 import { ImageViewer } from './image-viewer'
 import type { MessageJump } from './message-search'
@@ -799,6 +800,7 @@ export function MessageRow({
           }}><Copy aria-hidden="true" /></Button>
         </li>
       })}</ul>}
+      {message.gitChanges?.map((group,i)=><TaskReview key={i} group={group} projectId={projectId} locationId={message.locationId}/>)}
       {hasMessageImages && <MessageImages
         chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} kind={message.kind}
         captions={imageCaptions} openRequest={imageOpenRequest} onQuotePath={onQuotePath} />}

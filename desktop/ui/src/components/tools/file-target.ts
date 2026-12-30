@@ -28,3 +28,9 @@ export function targetFor(project: Project, href: string, locationId?: string): 
   if (!parts.length || parts.includes('..')) return
   return { directory: best.directory, parts, line, end: Number(mark?.[2]) || line }
 }
+
+export type ReviewTarget = { projectId:string; root:string; locationId?:string; path?:string; head?:string; base?:string; preview?:boolean }
+export const reviewEvent = 'ai-team:review'
+export function openReview(detail:ReviewTarget) {
+  return !window.dispatchEvent(new CustomEvent(reviewEvent,{cancelable:true,detail}))
+}

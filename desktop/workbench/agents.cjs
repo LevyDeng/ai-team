@@ -531,6 +531,8 @@ class Agents {
       if(state.completed) reportGoalProgress('finishing');
     };
     const input = role.engine === 'claude' ? JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } }) + '\n' : prompt;
+    const reviews = !signal.aborted && !summary && !moderation && location.type==='local'
+      ? await Promise.all(project.directories.filter(d=>d.locationId===location.id).map(require('./git-review.cjs').beginReview)) : [];
     try {
       if (signal.aborted) throw new Error('Cancelled before the agent started.');
       if (location.type === 'local') {
@@ -773,7 +775,12 @@ class Agents {
       if(state.permissionDenied)message.warningCode='CLAUDE_PERMISSION_DENIED';
       if (message.status !== 'running') for (const item of state.activities || []) if (item.status === 'running') item.status = message.status === 'complete' ? 'complete' : 'interrupted';
       terminal(state, '\r\n[' + message.status + ']' + (message.note ? ' ' + message.note : '') + '\r\n');
-      signal.removeEventListener('abort', cancel); clearTimeout(cancelTimer); clearTimeout(flushTimer); this.jobs.delete(jobId); bridge?.close(); tools?.close();skillBridge?.close(); publish(true);
+      signal.removeEventListener('abort', cancel); clearTimeout(cancelTimer); clearTimeout(flushTimer); this.jobs.delete(jobId); bridge?.close(); tools?.close();skillBridge?.close();
+      if (reviews.length && !signal.aborted) {
+        const changes = (await Promise.all(reviews.map(finish=>finish()))).flat().filter(Boolean);
+        if (changes.length) message.gitChanges = changes;
+      }
+      publish(true);
       if(nativeSession){nativeSession.finish(message,{contextCompacted:state.contextCompacted,contextMetrics});this.emit({chatId,message});}
       try { fs.rmSync(runHome, { recursive: true, force: true }); } catch {}
     }

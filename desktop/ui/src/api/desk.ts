@@ -61,6 +61,8 @@ export interface MessageInteraction { title: string; status: 'answered' | 'skipp
 export interface Message extends MessageCache {
   blocks?: ({ kind: 'tool'; title: string; status: string } | { kind: 'thinking' | 'text'; start: number; end: number })[]
   plan?: PlanStep[]
+  gitChanges?: {root:string; branch:string; head?:string; base?:string; count?:number; prior:boolean; total:number;
+    files:{path:string;status?:string;added?:number;deleted?:number;binary?:boolean}[]}[]
   interactions?: MessageInteraction[]
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activityCount?: number
