@@ -55,8 +55,10 @@ export interface MessageCache { cacheUsage?: CacheUsage; cacheRequests?: CacheUs
 export interface HandoffProposal {
   targetChatId: string; targetName: string; projectName: string; recipientIds: string[]; recipientNames: string[]
 }
+export interface PlanStep { title: string; status: 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed' }
 export interface Message extends MessageCache {
   blocks?: ({ kind: 'tool'; title: string; status: string } | { kind: 'thinking' | 'text'; start: number; end: number })[]
+  plan?: PlanStep[]
   id: string; kind: 'assistant' | 'user' | 'system' | 'skill'; text?: string; at: number; status?: string
   roleId?: string; roleName?: string; model?: string; note?: string; errorCode?: string; warningCode?: string; activityCount?: number
   workflowProposal?: WorkflowProposal; taskOutputOnly?: boolean; workflowInstruction?: boolean; attachments?: Attachment[]; imagePaths?: string[]
@@ -126,7 +128,7 @@ export interface WorkspaceSnapshot {
   mcpTunnels?: { localMcp?: { state?: string; port?: number; error?: string }; tunnels: Record<string, TunnelStatus> }
   cliUpdates?: { rows: CliRow[]; autoCheck?: boolean; reminders?: boolean; batch?: string; batchResult?: string; canCheckAll: boolean; count: number; localCount?: number }
   phoneBridge?: PhoneState | null
-  running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string }>
+  running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string; plan?: PlanStep[] }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean; stopping?: boolean; terminal?: boolean }>
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }

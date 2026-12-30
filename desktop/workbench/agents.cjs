@@ -400,6 +400,7 @@ class Agents {
       const terminalView = discussion.project(state.terminal || '', context.discussion).text;
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
       message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));
+      if (state.plan?.length) message.plan = state.plan.map(step => ({ title: redact(step.title), status: step.status }));
       if (!moderation && !summary && !context.workflowAttemptId) message.blocks=timeline.blocks(state,message);
       if (state.actualModel) message.model = state.actualModel;
       if (message.status !== 'running') {

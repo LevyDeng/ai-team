@@ -1,6 +1,6 @@
 const { StringDecoder } = require('node:string_decoder');
 const { addAbortListener } = require('node:events');
-const { terminal } = require('./activity.cjs');
+const { terminal, normalizePlanSteps } = require('./activity.cjs');
 const { parseCursorModel, formatCursorModel } = require('./chat-settings.js');
 function reasoningOption(options) {
   const selects = (Array.isArray(options) ? options : []).filter(option => Array.isArray(option?.options));
@@ -312,8 +312,20 @@ class AcpClient {
       }
       if(kind==='agent_message_chunk' && item.content?.type==='text'){this.state.text+=item.content.text || '';terminal(this.state,item.content.text || '');}
       else if(kind==='agent_thought_chunk' && item.content?.type==='text'){this.state.thinking=((this.state.thinking || '')+(item.content.text || '')).slice(-65536);}
+      else if(kind==='plan' && Array.isArray(item.entries)){
+        const steps = normalizePlanSteps(item.entries, this.redact);
+        if (steps.length) {
+          this.state.plan = steps;
+          terminal(this.state, '\r\n[Plan]\r\n' + steps.map(step => `- [${step.status}] ${step.title}`).join('\n') + '\r\n');
+        }
+      }
       else if(kind==='tool_call' || kind==='tool_call_update'){
         if (this.role.modelFingerprint) { this.stopFingerprint(); return; }
+        const rawSteps = item.rawInput?.steps || item.rawInput?.plan || item.rawInput?.todos;
+        if (Array.isArray(rawSteps) && /update_steps|update_plan|todowrite/i.test(String(item.title || item.name || ''))) {
+          const steps = normalizePlanSteps(rawSteps, this.redact);
+          if (steps.length) this.state.plan = steps;
+        }
         if(!message.params.sessionId || message.params.sessionId===this.sessionId)this.trackBackgroundCommand(item);
         this.state.activities ||= [];let tool=this.state.activities.find(tool=>tool.id===item.toolCallId);
         if(!tool){tool={id:item.toolCallId,title:item.title || item.kind || 'Tool',status:'running'};this.state.activities.push(tool);}

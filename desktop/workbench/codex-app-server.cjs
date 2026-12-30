@@ -212,6 +212,9 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
       const t=p.tokenUsage.last;
       usage={input_tokens:t.inputTokens,cached_input_tokens:t.cachedInputTokens,output_tokens:t.outputTokens};
     }
+    if (method==='turn/plan/updated' && Array.isArray(p.plan)) {
+      event({type:'turn.plan.updated',plan:p.plan,explanation:p.explanation || ''});
+    }
     if (method==='item/started' || method==='item/completed') {
       const i=p.item, type=types[i.type];
       if (!type) return;

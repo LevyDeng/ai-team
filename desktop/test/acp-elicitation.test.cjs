@@ -122,6 +122,51 @@ test('ACP session/request_permission presents interactive options when not dange
   client.close();
 });
 
+test('ACP captures live plan updates from both plan sessionUpdate and update_steps tool_call rawInput', () => {
+  const { state, client, emitFromServer } = createAcpFixture();
+  emitFromServer({
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'plan',
+        entries: [
+          { content: '检查现有代码', status: 'completed' },
+          { content: '接入任务步骤条', status: 'in_progress' },
+          { content: '运行回归测试', status: 'pending' },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(state.plan, [
+    { title: '检查现有代码', status: 'done' },
+    { title: '接入任务步骤条', status: 'in_progress' },
+    { title: '运行回归测试', status: 'pending' },
+  ]);
+
+  emitFromServer({
+    method: 'session/update',
+    params: {
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc_steps',
+        title: 'Run update_steps',
+        status: 'in_progress',
+        rawInput: {
+          steps: [
+            { title: '构建前端', status: 'done' },
+            { title: '截图验证', status: 'in_progress' },
+          ],
+        },
+      },
+    },
+  });
+  assert.deepEqual(state.plan, [
+    { title: '构建前端', status: 'done' },
+    { title: '截图验证', status: 'in_progress' },
+  ]);
+  client.close();
+});
+
 test('installed agy acp accepts initialize with clientCapabilities.elicitation.form', { skip: !process.env.TEST_AGY_ACP }, async t => {
   const child = spawn('agy', ['acp'], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => { try { child.kill(); } catch {} });

@@ -276,7 +276,11 @@ function snapshot() {
     if (!virtual) executables.set(r.id, localExecutable(r));
     return { ...r, avatarId: r.avatarId || avatars.defaultId(r.engine), avatarUrl: avatars.get(r.avatarId || avatars.defaultId(r.engine)), hasKey: vault.has('api:' + r.id), hasSlackKey: vault.has(slackTokenKey(r.id)), available: virtual || Boolean(executables.get(r.id)) };
   });
-  value.connectionStatus = locations.status(); value.running = Object.fromEntries([...running].map(([id, job]) => [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId, stopAfterNode:Boolean(job.flow?.stopAfterNode) }]));
+  value.connectionStatus = locations.status(); value.running = Object.fromEntries([...running].map(([id, job]) => {
+    const activeChat = chatById(id);
+    const activeMessage = activeChat?.messages?.findLast?.(m => m.kind === 'assistant' && m.status === 'running' && m.plan?.length);
+    return [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId, stopAfterNode:Boolean(job.flow?.stopAfterNode), ...(activeMessage?.plan ? { plan: activeMessage.plan } : {}) }];
+  }));
   value.inputBusy=Object.fromEntries(value.chats.map(chat=>[chat.id,inputBusy(chat.id)]));
   const terminals=interactiveAgents.list();
   value.forceStops=Object.fromEntries(value.chats.map(chat=>[chat.id,forceStopTarget(chat,terminals)]));

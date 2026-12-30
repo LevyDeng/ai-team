@@ -3,8 +3,8 @@ import { createPortal, flushSync } from 'react-dom'
 import { SelectionTools } from './selection-tools'
 import { formats, markdownEdit, wrapMarkdown } from './markdown-edit'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Bold, Check, Code, CodeXml, FileCode2, Italic, Link, Minus, MoreHorizontal, Pause, Play, Plus, SlidersHorizontal, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
-import { actionError, desk, type Attachment, type Chat, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
+import { ArrowDown, ArrowUp, Bold, Check, CircleAlert, Code, CodeXml, FileCode2, Italic, Link, ListChecks, LoaderCircle, Minus, MoreHorizontal, Pause, Play, Plus, SlidersHorizontal, AtSign, Camera, Clock, ChevronDown, File, Maximize2, Mic, Minimize2, Paperclip, Send, Sparkles, Square, X } from 'lucide-react'
+import { actionError, desk, type Attachment, type Chat, type PlanStep, type Project, type Role, type TerminalInfo, type WorkspaceSnapshot } from '@/api/desk'
 import type { ModelOffering, Skill } from '@/api/management'
 import { DropdownMenu } from 'radix-ui'
 import { Button } from '@/components/ui/button'
@@ -1127,6 +1127,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
   return <section className="composer" aria-label="消息输入区">
     {schedules}
     {running && !desk?.isMobileWeb && <CodexApproval key={chat.id} chatId={chat.id} />}
+    <TaskStepsBar key={'steps-' + chat.id} chatId={chat.id} running={Boolean(running)} initialPlan={running?.plan} mobileKeyboard={mobileKeyboard} />
     {showDiscussionResult && lastDiscussion && <p className="discussion-result-banner" title="结束判定由 AI 给出，可能有误；你仍可发送消息继续讨论。">
       {(discussionLabels[lastDiscussion.state || ''] || '本次讨论已结束') +
         (lastDiscussion.rounds !== undefined && lastDiscussion.maxRounds !== undefined
@@ -1847,5 +1848,119 @@ function CodexApproval({ chatId }: { chatId: string }) {
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>拒绝</Button>
       <Button type="button" size="sm" disabled={busy} onClick={() => void decide(true)}>{card.title === '授予本轮权限' ? '本轮允许' : '允许一次'}</Button>
     </footer>
+  </section>
+}
+
+function TaskStepsBar({ chatId, running, initialPlan, mobileKeyboard }: {
+  chatId: string; running: boolean; initialPlan?: PlanStep[]; mobileKeyboard: boolean
+}) {
+  const [steps, setSteps] = useState<PlanStep[]>(() => initialPlan || [])
+  const [open, setOpen] = useState(Boolean(running && initialPlan?.length))
+  const [dismissed, setDismissed] = useState(false)
+  const userToggled = useRef(false)
+  const activeMessageId = useRef<string>('')
+
+  useEffect(() => {
+    if (initialPlan?.length) {
+      setSteps(initialPlan)
+      setDismissed(false)
+      if (running && !userToggled.current) setOpen(true)
+    }
+  }, [initialPlan, running])
+
+  useEffect(() => {
+    if (!running) {
+      setOpen(false)
+      userToggled.current = false
+    }
+  }, [running])
+
+  useEffect(() => {
+    if (mobileKeyboard) setOpen(false)
+  }, [mobileKeyboard])
+
+  useEffect(() => {
+    if (!desk) return
+    return desk.on('message', (event) => {
+      if (event.chatId !== chatId || !event.message) return
+      const msg = event.message
+      if (msg.kind === 'user') {
+        setSteps([])
+        setDismissed(false)
+        userToggled.current = false
+        activeMessageId.current = ''
+        return
+      }
+      if (msg.kind !== 'assistant' || !msg.plan?.length) return
+      const isNewMessage = activeMessageId.current !== msg.id
+      activeMessageId.current = msg.id
+      setSteps(msg.plan)
+      setDismissed(false)
+      if (msg.status === 'running') {
+        if (isNewMessage) {
+          userToggled.current = false
+          setOpen(!mobileKeyboard)
+        } else if (!userToggled.current) {
+          setOpen(!mobileKeyboard)
+        }
+      } else {
+        setOpen(false)
+        userToggled.current = false
+      }
+    })
+  }, [chatId, mobileKeyboard])
+
+  if (!steps.length || dismissed) return null
+
+  const doneCount = steps.filter(step => step.status === 'done' || step.status === 'skipped').length
+  const failedCount = steps.filter(step => step.status === 'failed').length
+  const activeStep = steps.find(step => step.status === 'in_progress')
+  const percent = Math.round((doneCount / steps.length) * 100)
+  const headline = activeStep
+    ? activeStep.title
+    : failedCount > 0
+      ? `步骤执行有 ${failedCount} 项失败`
+      : doneCount === steps.length
+        ? '全部步骤已完成'
+        : '任务步骤'
+
+  return <section className={'task-steps-bar' + (open ? ' is-open' : '') + (running ? ' is-running' : '')} aria-label="任务步骤进度">
+    <div className="task-steps-head">
+      <button type="button" className="task-steps-toggle" aria-expanded={open}
+        onClick={() => { userToggled.current = true; setOpen(current => !current) }}>
+        <span className="task-steps-lead" data-state={running ? 'running' : failedCount ? 'failed' : doneCount === steps.length ? 'done' : 'idle'} aria-hidden="true">
+          {running
+            ? <LoaderCircle size={13} className="working" />
+            : failedCount > 0
+              ? <CircleAlert size={13} />
+              : doneCount === steps.length
+                ? <Check size={12} />
+                : <ListChecks size={13} />}
+        </span>
+        <span className="task-steps-label">步骤</span>
+        <span className="task-steps-summary">{headline}</span>
+        <span className="task-steps-count">{doneCount}/{steps.length}</span>
+        <span className="task-steps-meter" aria-hidden="true"><i style={{ width: percent + '%' }} /></span>
+        <ChevronDown size={13} className="task-steps-chevron" aria-hidden="true" />
+      </button>
+      {!running && <button type="button" className="task-steps-dismiss" aria-label="关闭步骤栏" title="关闭步骤栏"
+        onClick={() => setDismissed(true)}><X size={13} /></button>}
+    </div>
+    {open && <ol className="task-steps-list">
+      {steps.map((step, index) => <li key={index} className="task-step-item" data-status={step.status}>
+        <span className="task-step-icon" aria-hidden="true">
+          {step.status === 'done'
+            ? <Check size={11} />
+            : step.status === 'in_progress'
+              ? <LoaderCircle size={12} className="working" />
+              : step.status === 'failed'
+                ? <CircleAlert size={12} />
+                : step.status === 'skipped'
+                  ? <Minus size={11} />
+                  : <span className="task-step-dot" />}
+        </span>
+        <span className="task-step-title">{step.title}</span>
+      </li>)}
+    </ol>}
   </section>
 }

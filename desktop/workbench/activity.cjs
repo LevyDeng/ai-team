@@ -22,11 +22,46 @@ function textContent(content) {
   if (typeof content === 'string') return limit(content, 32000);
   return (Array.isArray(content) ? content : []).filter(item => item.type === 'text').map(item => item.text || '').join('\n').slice(-32000);
 }
+function normalizePlanStatus(raw) {
+  const value = String(raw || '').toLowerCase().replace(/[\s-]+/g, '_');
+  if (['done', 'completed', 'complete'].includes(value)) return 'done';
+  if (['in_progress', 'inprogress', 'running', 'active'].includes(value)) return 'in_progress';
+  if (['failed', 'error'].includes(value)) return 'failed';
+  if (['skipped', 'cancelled', 'canceled'].includes(value)) return 'skipped';
+  return 'pending';
+}
+
+function normalizePlanSteps(raw, redact = x => String(x || '')) {
+  if (!Array.isArray(raw)) return [];
+  const steps = [];
+  for (const item of raw.slice(0, 20)) {
+    const title = typeof item?.title === 'string' ? item.title
+      : typeof item?.step === 'string' ? item.step
+      : typeof item?.content === 'string' ? item.content
+      : typeof item?.text === 'string' ? item.text
+      : '';
+    const cleaned = redact(title.replace(/\s+/g, ' ').trim()).slice(0, 200);
+    if (!cleaned) continue;
+    const status = typeof item?.completed === 'boolean'
+      ? (item.completed ? 'done' : 'pending')
+      : normalizePlanStatus(item?.status);
+    steps.push({ title: cleaned, status });
+  }
+  return steps;
+}
+
 function parseActivity(engine, event, state) {
   let changed = false;
+  if (engine === 'codex' && event.type === 'turn.plan.updated') {
+    const steps = normalizePlanSteps(event.plan);
+    if (steps.length) { state.plan = steps; changed = true; }
+  }
   if (engine === 'codex' && ['item.started', 'item.updated', 'item.completed'].includes(event.type)) {
     const item = event.item || {}, id = item.id || item.type || 'item';
-    if (item.type === 'reasoning') {
+    if (item.type === 'todo_list' && Array.isArray(item.items)) {
+      const steps = normalizePlanSteps(item.items);
+      if (steps.length) { state.plan = steps; changed = true; }
+    } else if (item.type === 'reasoning') {
       const text = item.text || item.summary?.map(part => part.text || '').join('\n');
       if (text) { thinking(state, id, text, false, event.type === 'item.completed'); changed = true; }
     } else if (item.type === 'command_execution') {
@@ -58,6 +93,10 @@ function parseActivity(engine, event, state) {
       for (const [index, block] of (event.message?.content || []).entries()) {
         if (block.type === 'thinking' && block.thinking) { thinking(state, (event.message.id || 'stream') + ':' + index, block.thinking, false, true); changed = true; }
         if (block.type === 'tool_use') {
+          if (block.name === 'TodoWrite' && Array.isArray(block.input?.todos)) {
+            const steps = normalizePlanSteps(block.input.todos);
+            if (steps.length) state.plan = steps;
+          }
           const detail = block.input?.command || block.input?.file_path || block.input?.path || '';
           activity(state, block.id, block.name, 'running', [block.input?.file_path, block.input?.path]); terminal(state, '\r\n[' + block.name + '] ' + limit(detail, 4000) + '\r\n'); changed = true;
         }
@@ -73,4 +112,4 @@ function parseActivity(engine, event, state) {
   if (engine === 'opencode' && event.part?.type === 'reasoning' && event.part.text) { thinking(state, event.part.id || 'reasoning', event.part.text); changed = true; }
   return changed;
 }
-module.exports = { parseActivity, terminal };
+module.exports = { parseActivity, terminal, normalizePlanSteps };

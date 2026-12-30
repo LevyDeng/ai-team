@@ -151,6 +151,9 @@ test('non-blocking requestUserInput preserves blocking priority and allows turn 
   assert.equal(approvals.list('chat')[0].id,asyncCard.id);
   assert.equal(approvals.decide('chat',asyncCard.id,{answers:{pref:['深色']}}),true);
   assert.deepEqual(sent.at(-1),{id:20,result:{answers:{pref:{answers:['深色']}}}});
+  send(undefined,'turn/plan/updated',{plan:[{step:'检查协议',status:'completed'},{step:'实现步骤栏',status:'inProgress'}]});
+  assert.equal(events.at(-1).type,'turn.plan.updated');
+  assert.equal(events.at(-1).plan.length,2);
   controller.abort();
 });
 
