@@ -303,6 +303,21 @@ class PhoneBridge {
     return this.expiryPreferences();
   }
 
+  dismissExpiryReminders(reminders, deviceId) {
+    if (!Array.isArray(reminders)) throw new Error('手机连接到期提醒无效。');
+    const expiries = new Map(reminders.map(reminder => [reminder?.id, reminder?.expiresAt]));
+    const now = Date.now();
+    let changed = false;
+    const devices = this.config.devices.map(device => {
+      if ((deviceId && device.id !== deviceId) || expiries.get(device.id) !== device.expiresAt) return device;
+      const { expiring, reminderDismissed } = this._deviceExpiry(device, now);
+      if (!expiring || reminderDismissed) return device;
+      changed = true;
+      return { ...device, dismissedReminderExpiresAt: device.expiresAt };
+    });
+    if (changed) this._commitDeviceSettings({ devices });
+  }
+
   _reminderAt(device) {
     if (!this.config.expiryReminderEnabled) return Infinity;
     return Math.max(device.validFrom, device.expiresAt - this.config.expiryReminderDays * DAY_MS);
@@ -310,8 +325,10 @@ class PhoneBridge {
 
   _deviceExpiry(device, now = Date.now()) {
     return {
+      id: device.id,
       expiresAt: device.expiresAt,
       expiring: this._reminderAt(device) <= now && now < device.expiresAt,
+      reminderDismissed: device.dismissedReminderExpiresAt === device.expiresAt,
     };
   }
 
@@ -422,7 +439,6 @@ class PhoneBridge {
       defaultDeviceDays: DEFAULT_DEVICE_DAYS,
       expiryPreferences: this.expiryPreferences(),
       devices: this.config.devices.map(d => ({
-        id: d.id,
         name: d.name,
         createdAt: d.createdAt,
         lastSeenAt: d.lastSeenAt,
@@ -768,7 +784,7 @@ class PhoneBridge {
       if (msg?.type === 'ping') {
         conn.sendJson({ type: 'pong', t: msg.t || Date.now() });
       } else if (msg?.type === 'rpc' && typeof msg.method === 'string') {
-        void this._invokeMethod(msg.method, decodeRpcArgs(msg.args, msg.undefinedIndexes), client.sender)
+        void this._invokeMethod(msg.method, decodeRpcArgs(msg.args, msg.undefinedIndexes), client.sender, client.deviceId)
           .then(result => conn.sendJson(result === undefined ? { type: 'rpc-res', id: msg.id, ok: true } : { type: 'rpc-res', id: msg.id, ok: true, result }))
           .catch(error => conn.sendJson({ type: 'rpc-res', id: msg.id, ok: false, error: error?.message || '操作失败。' }));
       }
@@ -781,7 +797,7 @@ class PhoneBridge {
     });
   }
 
-  async _invokeMethod(name, args, sender) {
+  async _invokeMethod(name, args, sender, deviceId) {
     if (BLOCKED_REMOTE_METHODS.has(name)) {
       throw new Error('该管理操作仅限在电脑端执行。');
     }
@@ -789,6 +805,10 @@ class PhoneBridge {
       throw new Error('当前未开启“允许手机端重启/退出工作台”，请在电脑端「手机连接」设置中开启。');
     }
     if (name === 'snapshot') return this._safeSnapshot();
+    if (name === 'phone-expiry-dismiss') {
+      if (!deviceId) throw new Error(INVALID_DEVICE_MESSAGE);
+      return this.dismissExpiryReminders(args[0], deviceId);
+    }
     if (name === 'file-explorer') {
       throw new Error('资源管理器只能在电脑本机打开，请在手机端直接点击文件查看内容。');
     }
@@ -924,7 +944,7 @@ class PhoneBridge {
       const sender = client && client.deviceId === device.id ? client.sender : null;
       try {
         const args = decodeRpcArgs(body.args, body.undefinedIndexes);
-        const result = await this._invokeMethod(body.method, args, sender);
+        const result = await this._invokeMethod(body.method, args, sender, device.id);
         return jsonRes(res, 200, result === undefined ? { ok: true } : { ok: true, result });
       } catch (error) {
         return jsonRes(res, 400, { ok: false, error: error?.message || '执行失败。' });

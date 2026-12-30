@@ -460,7 +460,7 @@ test('PhoneBridge keys survive a restart, warn before expiry, and renew without 
   const response = await login(key);
   assert.equal(response.status, 200);
   const session = await response.json();
-  assert.deepEqual(session.keyState, { expiring: false, expiresAt });
+  assert.deepEqual(session.keyState, { id, expiring: false, expiresAt, reminderDismissed: false });
   const cookie = response.headers.get('set-cookie').split(';')[0];
   const remoteRenew = await fetch(`${base}/api/rpc`, {
     method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
@@ -494,6 +494,47 @@ test('PhoneBridge keys survive a restart, warn before expiry, and renew without 
   assert.equal((await drain(await login(key))).status, 200);
   restarted.revokeDevice(id);
   assert.equal((await drain(await login(key))).status, 403);
+});
+
+test('PhoneBridge dismisses only the displayed expiry and limits phones to their own authorization', async t => {
+  const { bridge, dir } = createTestBridge(t);
+  const { key, ...phone } = bridge.createDeviceKey({ name: 'Fixture Phone', days: 1 });
+  const { id, expiresAt } = bridge.createDeviceKey({ name: 'Other Phone', days: 1 });
+  const other = { id, expiresAt };
+  const notice = (instance, id) => instance.status().devices.find(device => device.id === id);
+  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  const port = bridge.listeningPort;
+  const base = `${HTTP}${LOCAL_HOST}:${port}`;
+  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  const ws = await openRawWebSocket(port, '/api/ws', headers);
+  t.after(() => ws.close());
+  assert.equal(JSON.parse(await ws.nextMessage()).keyState.expiring, true);
+
+  const response = await fetch(`${base}/api/rpc`, {
+    method: 'POST', headers,
+    body: JSON.stringify({ method: 'phone-expiry-dismiss', args: [[phone, other]] }),
+  });
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(JSON.parse(await ws.nextMessage()).value.reminderDismissed, true);
+  assert.equal(notice(bridge, phone.id).reminderDismissed, true);
+  assert.equal(notice(bridge, other.id).reminderDismissed, false);
+
+  ws.close();
+  await bridge.close();
+  const { bridge: restarted } = createTestBridge(t, { data: dir });
+  assert.equal(notice(restarted, phone.id).reminderDismissed, true);
+  assert.equal(restarted.expiryPreferences().enabled, true);
+  restarted.dismissExpiryReminders([other]);
+  assert.equal(notice(restarted, other.id).reminderDismissed, true);
+
+  restarted.renewDeviceKey(phone.id, 10);
+  const renewed = notice(restarted, phone.id);
+  assert.equal(renewed.expiring, false);
+  assert.equal(renewed.reminderDismissed, false);
+  t.mock.method(Date, 'now', () => renewed.expiresAt - 86400000);
+  restarted.dismissExpiryReminders([phone]);
+  assert.equal(notice(restarted, phone.id).expiring, true);
+  assert.equal(notice(restarted, phone.id).reminderDismissed, false);
 });
 
 test('PhoneBridge migrates existing device credentials to a fixed expiry', async t => {

@@ -3231,12 +3231,17 @@ function renderMessageSettings() {
 
 let mobilePhoneKey = null;
 const phoneExpiryDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+function phoneExpiryReminders() {
+  const devices = api.isMobileWeb ? [mobilePhoneKey] : state?.phoneBridge?.devices || [];
+  return devices.filter(device => device?.expiring && !device.reminderDismissed);
+}
+
 function renderPhoneExpiryNotice() {
   const notice = $('phone-expiry-notice');
-  const devices = state?.phoneBridge?.devices?.filter(device => device.expiring) || [];
+  const devices = phoneExpiryReminders();
   let message = '';
-  if (api.isMobileWeb && mobilePhoneKey?.expiring) {
-    message = `连接密钥将于 ${phoneExpiryDate.format(mobilePhoneKey.expiresAt)} 到期，请在电脑端续期。`;
+  if (api.isMobileWeb && devices.length) {
+    message = `连接密钥将于 ${phoneExpiryDate.format(devices[0].expiresAt)} 到期，请在电脑端续期。`;
   } else if (devices.length === 1) {
     message = `「${devices[0].name}」的连接授权将于 ${phoneExpiryDate.format(devices[0].expiresAt)} 到期。`;
   } else if (devices.length > 1) {
@@ -4955,6 +4960,11 @@ if (api.isMobileWeb) {
 } else {
   $('phone-expiry-manage').onclick = () => $('phone-connect-open').click();
 }
+$('phone-expiry-dismiss').onclick = async () => {
+  const reminders = phoneExpiryReminders().map(({ id, expiresAt }) => ({ id, expiresAt }));
+  try { await api['phone-expiry-dismiss'](reminders); }
+  catch (error) { toast('无法关闭到期提醒。' + (error?.message || '')); }
+};
 api.on('state', value => {
   if (!state) return;
   const previousFolders = state.roleFolders;

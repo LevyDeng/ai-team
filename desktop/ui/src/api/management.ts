@@ -40,6 +40,10 @@ export interface CliRow {
   pending?: string; status?: string; blockers?: string[]; roleCount?: number; external?: number; error?: string
   disabled?: boolean; autoInstall?: boolean; canAutoInstall?: boolean; backgroundDownload?: boolean
 }
+export interface PhoneKeyState {
+  id: string; expiresAt: number; expiring: boolean; reminderDismissed: boolean
+}
+
 export interface PhoneState {
   running: boolean; port: number; preferredPort: number; displayAddress: string; lanUrl: string; publicUrl?: string; connectedCount?: number
   addresses: { address: string; name: string }[]; remoteTunnelSupported: boolean; remoteEnabled: boolean
@@ -48,7 +52,7 @@ export interface PhoneState {
   pairing?: { qr: string; url: string; token?: string; expiresAt: number } | null
   defaultDeviceDays: number
   expiryPreferences?: { enabled: boolean; days: number }
-  devices: { id: string; name: string; online: boolean; expiresAt: number; expiring?: boolean; expired?: boolean; lastSeenAt?: number; lastIp?: string }[]
+  devices: (PhoneKeyState & { name: string; online: boolean; expired?: boolean; lastSeenAt?: number; lastIp?: string })[]
 }
 
 export interface ModelOffering {
@@ -111,5 +115,6 @@ export interface ManagementDesk {
   'phone-key-create'(options: { name: string; days: number }): Promise<{ id: string; key: string; expiresAt: number }>
   'phone-key-renew'(id: string, days: number): Promise<PhoneState>
   'phone-expiry-preferences'(value: { enabled: boolean; days: number }): Promise<{ enabled: boolean; days: number }>
+  'phone-expiry-dismiss'(reminders: Pick<PhoneKeyState, 'id' | 'expiresAt'>[]): Promise<void>
   'phone-revoke'(id: string): Promise<PhoneState>
 }

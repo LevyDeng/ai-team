@@ -1352,6 +1352,7 @@ body.mobile-compact #tools-panel {
   box-shadow: 0 4px 16px #0002;
   font-size: 13px;
 }
+#phone-expiry-notice > button { flex: none; }
 body:has(#mobile-net-banner:not([hidden])) #phone-expiry-notice {
   top: calc(max(8px, env(safe-area-inset-top)) + 36px);
 }

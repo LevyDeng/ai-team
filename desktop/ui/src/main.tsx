@@ -8,7 +8,7 @@ import '../../workbench/resource-ui.js'
 import { BookOpen, Folder, List, MapPin, Menu, MessageCircle, Plus, Search, Settings, Settings2, Smartphone, Sparkles, Users, X } from 'lucide-react'
 import { actionError, desk, type Message } from '@/api/desk'
 import { readSendShortcut, sendShortcutKey, type SendShortcut } from '@/lib/send-shortcut'
-import type { LoginResult } from '@/api/management'
+import type { LoginResult, PhoneKeyState } from '@/api/management'
 import { LocationsPage } from '@/components/manage/locations'
 import { RolesPage } from '@/components/manage/roles'
 import { SettingsPage, type SettingsSection } from '@/components/manage/settings'
@@ -76,7 +76,7 @@ function App() {
   const [page, setPage] = useState<Page>('projects')
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [login, setLogin] = useState<LoginResult>()
-  const [mobilePhoneKey, setMobilePhoneKey] = useState<{ expiring?: boolean; expiresAt?: number } | null>(null)
+  const [mobilePhoneKey, setMobilePhoneKey] = useState<PhoneKeyState | null>(null)
   const showingChat = page === 'projects'
   const mobileLayout = useMobileLayout()
   const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null)
@@ -308,15 +308,23 @@ function App() {
     const item = snapshot?.chats.find(candidate => candidate.id === chatId)
     if (item) runningByProject.set(item.projectId, (runningByProject.get(item.projectId) || 0) + 1)
   }
-  const expiringDevices = snapshot?.phoneBridge?.devices?.filter(device => device.expiring) || []
+  const expiringDevices = snapshot?.phoneBridge?.devices?.filter(device => device.expiring && !device.reminderDismissed) || []
+  const mobileReminder = mobilePhoneKey?.expiring && !mobilePhoneKey.reminderDismissed ? mobilePhoneKey : null
   const phoneExpiryFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-  const phoneExpiryMessage = desk?.isMobileWeb && mobilePhoneKey?.expiring && mobilePhoneKey.expiresAt
-    ? `连接密钥将于 ${phoneExpiryFormat.format(mobilePhoneKey.expiresAt)} 到期，请在电脑端续期。`
+  const phoneExpiryMessage = desk?.isMobileWeb && mobileReminder
+    ? `连接密钥将于 ${phoneExpiryFormat.format(mobileReminder.expiresAt)} 到期，请在电脑端续期。`
     : !desk?.isMobileWeb && expiringDevices.length === 1
       ? `「${expiringDevices[0].name}」的连接授权将于 ${phoneExpiryFormat.format(expiringDevices[0].expiresAt)} 到期。`
       : !desk?.isMobileWeb && expiringDevices.length > 1
         ? `${expiringDevices.length} 个手机连接授权即将到期。`
         : ''
+
+  async function dismissPhoneExpiry() {
+    if (!desk) return
+    const devices = desk.isMobileWeb ? (mobileReminder ? [mobileReminder] : []) : expiringDevices
+    try { await desk['phone-expiry-dismiss'](devices.map(({ id, expiresAt }) => ({ id, expiresAt }))) }
+    catch (reason) { setError(actionError(reason, '无法关闭到期提醒。')) }
+  }
 
   const projectPicker = <div className="project-picker">
     <div className="project-select-wrap" data-unread={!!projectUnreadLabel}>
@@ -435,9 +443,12 @@ function App() {
       {snapshot && <footer>版本 {snapshot.appVersion}</footer>}
     </aside>
     <main className="chat-main">
-      {phoneExpiryMessage && <div className="phone-expiry-banner" role="status">
-        <span>{phoneExpiryMessage}</span>
-        {!desk?.isMobileWeb && <Button size="sm" variant="outline" onClick={() => navigate('settings', 'phone')}>管理授权</Button>}
+      {phoneExpiryMessage && <div className="phone-expiry-banner">
+        <span role="status">{phoneExpiryMessage}</span>
+        <div className="phone-expiry-actions">
+          {!desk?.isMobileWeb && <Button size="sm" variant="outline" onClick={() => navigate('settings', 'phone')}>管理授权</Button>}
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="关闭本次到期提醒" title="关闭本次到期提醒" onClick={() => void dismissPhoneExpiry()}><X size={16} /></Button>
+        </div>
       </div>}
       {mobileReading.reading && <header className="mobile-reading-bar">
         <span>{currentRun ? currentRun.title || '运行记录' : chat?.name}</span>

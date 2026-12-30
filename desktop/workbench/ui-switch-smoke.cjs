@@ -1270,6 +1270,44 @@ async function verifyMobileSwipeEscape(page, legacy) {
   assert.deepEqual(await page('[location.href, history.length]'), before, 'an app swipe must not navigate browser history');
 }
 
+async function verifyPhoneExpiry(bridge, mode, desktop) {
+  const { BrowserWindow } = require('electron');
+  const { port } = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
+  const { id, key } = bridge.createDeviceKey({ name: 'Fixture Phone', days: 1 });
+  const phone = new BrowserWindow({ show: false, width: 390, height: 844, useContentSize: true, webPreferences: {
+    sandbox: true, contextIsolation: true, backgroundThrottling: false, partition: 'phone-expiry-smoke',
+  } });
+  const page = expression => phone.webContents.executeJavaScript(expression);
+  const url = `http://127.0.0.1:${port}/workbench/?ui=${mode}`;
+  const close = 'document.querySelector(\'[aria-label="关闭本次到期提醒"]\')';
+  const shown = `Boolean(${close}?.getClientRects().length)`;
+  try {
+    await untilPage(desktop, shown);
+    await phone.loadURL(url);
+    await untilPage(page, 'Boolean(document.querySelector("#mobile-pair-input"))');
+    await page(`document.querySelector('#mobile-pair-input').value = ${JSON.stringify(key)};
+      document.querySelector('#mobile-pair-form').requestSubmit()`);
+    await untilPage(page, shown);
+    await page(`${close}.click()`);
+    await untilPage(page, `!${shown}`);
+    await untilPage(desktop, `!${shown}`);
+    await phone.loadURL(url);
+    await untilPage(page, mode === 'v2' ? 'Boolean(document.querySelector(".reading-column"))'
+      : 'Boolean(document.querySelector("#sidebar-list")?.children.length)');
+    assert.equal(await page(shown), false);
+
+    bridge.renewDeviceKey(id, 1);
+    await untilPage(desktop, shown);
+    await untilPage(page, shown);
+    await desktop(`${close}.click()`);
+    await untilPage(desktop, `!${shown}`);
+    await untilPage(page, `!${shown}`);
+  } finally {
+    phone.destroy();
+    await bridge.stop({ persist: false });
+  }
+}
+
 async function verifyPhone(bridge, store, emit, chat, crossChat) {
   const { BrowserWindow } = require('electron');
   const status = await bridge.start({ port: 0, bindHost: '127.0.0.1', persist: false });
@@ -1538,6 +1576,13 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--phone-expiry-only')) {
+    require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    emit();
+    await verifyPhoneExpiry(phoneBridge, mode, evaluate);
+    console.log('Phone expiry dismissal smoke passed (' + mode + ')');
+    return;
+  }
   if (process.argv.includes('--resources-only')) {
     return require('./resource-smoke.cjs').run({window,mode,store,emit,agents,phoneBridge,evaluate,until});
   }

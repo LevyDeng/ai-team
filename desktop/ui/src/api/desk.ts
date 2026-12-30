@@ -1,4 +1,4 @@
-import type { CliRow, Location, ManagementDesk, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
+import type { CliRow, Location, ManagementDesk, PhoneKeyState, PhoneState, RoleSettings, Skill, SkillSource, TunnelStatus } from './management'
 import type { GitBinding, GitChange, GitChoice, GitDirectory } from './git'
 
 import type { WorkflowDefinition, WorkflowDesk, WorkflowPriority, WorkflowProposal, WorkflowRun } from './workflow'
@@ -237,7 +237,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   on(name: 'message', callback: (event: MessageEvent) => void): () => void
   on(name: 'quota', callback: (event: unknown) => void): () => void
   on(name: 'voice-dictation', callback: (state: { open?: boolean }) => void): () => void
-  on(name: 'phone-key-state', callback: (state: { expiring?: boolean; expiresAt?: number; daysLeft?: number; name?: string } | null) => void): () => void
+  on(name: 'phone-key-state', callback: (state: PhoneKeyState | null) => void): () => void
 }
 export function actionError(error: unknown, fallback: string) {
   const detail = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : ''

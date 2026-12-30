@@ -276,6 +276,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .message-recovery-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .discussion-result-banner { margin: 0 0 6px; padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-secondary); }
 .phone-expiry-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--border-subtle); font-size: 12.5px; color: var(--text-primary); }
+.phone-expiry-actions { display: flex; flex: none; align-items: center; gap: 4px; }
 .sidebar-running-bar { padding: 6px 10px; font-size: 11.5px; color: var(--text-secondary); border-top: 1px solid var(--border-subtle); }
 .management-list-badge { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); margin-inline-start: 6px; vertical-align: middle; }
 .management-list-search { padding: 0 8px 8px; }

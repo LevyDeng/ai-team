@@ -2649,6 +2649,7 @@ async function requestQuit(restart = false, applyUpdate = false, beforeQuit, sou
   handle('phone-key-create', options => phoneBridge.createDeviceKey(options));
   handle('phone-key-renew', (id, days) => phoneBridge.renewDeviceKey(id, days));
   handle('phone-expiry-preferences', value => phoneBridge.updateExpiryPreferences(value));
+  handle('phone-expiry-dismiss', reminders => phoneBridge.dismissExpiryReminders(reminders));
   app.on('second-instance', () => { if (quitting || updateBoot.job && !updateAccepted) return; const w = workbenchWindow || createWindow(); w.show(); w.focus(); });
   app.whenReady().then(async () => {
     // Keep Electron's application identity stable for macOS safeStorage.

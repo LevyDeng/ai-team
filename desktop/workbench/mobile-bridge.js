@@ -461,7 +461,7 @@
     'workflow-group-save', 'workflow-group-start', 'workflow-group-stop', 'workflow-group-resume',
     'workflow-group-finish', 'workflow-group-confirm-stop', 'workflow-group-goal-start', 'workflow-group-goal-edit', 'workflow-group-goal-accept', 'workflow-group-records', 'workflow-group-session-reset',
     'chat-branch', 'chat-handoff', 'workbench-restart', 'workbench-quit', 'workbench-support',
-    'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings', 'phone-expiry-preferences',
+    'phone-status', 'phone-start', 'phone-stop', 'phone-pair', 'phone-revoke', 'phone-settings', 'phone-expiry-preferences', 'phone-expiry-dismiss',
   ];
 
   const api = {};

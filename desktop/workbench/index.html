@@ -85,7 +85,11 @@
     </footer>
   </dialog>
   <dialog id="dialog" aria-labelledby="dialog-title"><header class="dialog-header"><h2 id="dialog-title"></h2><button type="submit" id="dialog-submit" form="dialog-form" class="primary">保存</button><button type="button" id="dialog-close" class="icon-button" title="关闭" aria-label="关闭"><span aria-hidden="true">×</span></button></header><form id="dialog-form"><div id="dialog-body"></div><div class="dialog-actions"><button type="button" id="dialog-cancel">取消</button></div></form></dialog><div id="toast" role="status" hidden></div>
-  <aside id="phone-expiry-notice" hidden><span id="phone-expiry-text" role="status"></span><button type="button" class="quiet" id="phone-expiry-manage">管理连接</button></aside>
+  <aside id="phone-expiry-notice" hidden>
+    <span id="phone-expiry-text" role="status"></span>
+    <button type="button" class="quiet" id="phone-expiry-manage">管理连接</button>
+    <button type="button" class="quiet" id="phone-expiry-dismiss" aria-label="关闭本次到期提醒" title="关闭本次到期提醒">×</button>
+  </aside>
   <link rel="stylesheet" href="resource-ui.css"><script src="resource-ui.js"></script>
   <link rel="stylesheet" href="git-ui.css"><script src="git-ui.js"></script>
   <link rel="stylesheet" href="memory-ui.css">
