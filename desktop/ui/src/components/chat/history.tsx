@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
-import { Activity, ArrowDown, Check, ChevronDown, CircleAlert, Copy, Image, LoaderCircle, Terminal, Undo2, X } from 'lucide-react'
+import { Activity, ArrowDown, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Image, LoaderCircle, Sparkles, Terminal, Undo2, X } from 'lucide-react'
 import { actionError, desk, type Attachment, type Chat, type Message, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
@@ -223,18 +223,36 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 
 const markdownPlugins = [remarkGfm]
+function previewToolTitle(raw: string) {
+  const match = /^(?:\/bin\/(?:z|ba)?sh|zsh|bash)\s+-[a-z]*c\s+(['"])([\s\S]*)\1$/.exec(raw.trim())
+  return match ? { shell: true, text: match[2] } : { shell: false, text: raw }
+}
+
 function ToolCall({ title, status }: { title: string; status: string }) {
   const [expanded, setExpanded] = useState(false)
   const [feedback, setFeedback] = useState('')
-  return <div className="tool-call">
+  const statusLabel = ({ running: '运行中', complete: '已完成', failed: '失败', interrupted: '已中断' })[status] || '工具活动'
+  const preview = previewToolTitle(title)
+  return <div className="tool-call" data-status={status} data-expanded={expanded}>
     <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      <span data-status={status}>{({ running: '运行中', complete: '完成', failed: '失败', interrupted: '已中断' })[status] || '工具活动'}</span>
-      <code>{title}</code><ChevronDown size={13} />
+      <span className="tool-status-icon" data-status={status} aria-label={statusLabel} title={statusLabel}>
+        {status === 'running'
+          ? <LoaderCircle size={12} className="working" aria-hidden="true" />
+          : status === 'failed'
+            ? <CircleAlert size={12} aria-hidden="true" />
+            : status === 'complete'
+              ? <Check size={12} aria-hidden="true" />
+              : <Terminal size={12} aria-hidden="true" />}
+      </span>
+      <code className={preview.shell && !expanded ? 'tool-shell-preview' : undefined}>{expanded ? title : preview.text}</code>
+      <ChevronDown size={13} className="tool-chevron" aria-hidden="true" />
     </button>
-    {expanded && <Button size="xs" variant="ghost" onClick={async () => {
-      try { await desk!.copy(title); setFeedback('已复制') }
-      catch { setFeedback('复制失败') }
-    }}><Copy />{feedback || '复制命令'}</Button>}
+    {expanded && <div className="tool-call-actions">
+      <Button size="xs" variant="ghost" onClick={async () => {
+        try { await desk!.copy(title); setFeedback('已复制') }
+        catch { setFeedback('复制失败') }
+      }}><Copy aria-hidden="true" />{feedback || '复制命令'}</Button>
+    </div>}
   </div>
 }
 
@@ -282,7 +300,12 @@ function Thinking({ text, running }: { text: string; running: boolean }) {
     if (running && follow.current && body.current) body.current.scrollTop = body.current.scrollHeight
   }, [running, text])
   return <details className="activity message-reasoning" data-running={running} open={running}>
-    <summary>思考摘要 · {parts.length} 段</summary>
+    <summary>
+      {running ? <LoaderCircle size={13} className="working" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
+      <span>思考摘要</span>
+      <span className="step-meta">{parts.length} 段</span>
+      <ChevronRight size={13} className="step-chevron" aria-hidden="true" />
+    </summary>
     <div className="thinking-body" ref={body} onScroll={({ currentTarget: node }) => {
       follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24
     }}>
@@ -949,21 +972,37 @@ function Timeline({ message, markdown }: { message: Message; markdown: (text: st
   const tools = steps.filter(b => b.kind === 'tool').length
   const failures = steps.filter(b => b.kind === 'tool' && b.status === 'failed').length
   const [expanded, setExpanded] = useState(false)
-  return <>
-    <details className="activity execution-steps" open={!final || expanded}
+  const summaryParts = [
+    thoughts > 0 ? `${thoughts} 段思考` : '',
+    tools > 0 ? `${tools} 项工具` : '',
+  ].filter(Boolean).join(' · ')
+
+  return <div className="message-timeline">
+    {steps.length > 0 && <details className="activity execution-steps" data-running={running} open={!final || expanded}
       onToggle={e => { if (final) setExpanded(e.currentTarget.open) }}>
-      <summary>执行过程{thoughts > 0 && ' · ' + thoughts + ' 段思考'}{tools > 0 && ' · ' + tools + ' 项工具'}
-        {failures > 0 && <span> · {failures} 项失败</span>}</summary>
+      <summary>
+        <span className="step-lead-icon" data-status={running ? 'running' : failures > 0 ? 'failed' : 'complete'} aria-hidden="true">
+          {running
+            ? <LoaderCircle size={13} className="working" />
+            : failures > 0
+              ? <CircleAlert size={13} />
+              : <Check size={12} />}
+        </span>
+        <span className="step-title">{running ? '正在执行' : '执行过程'}</span>
+        {summaryParts && <span className="step-meta">{summaryParts}</span>}
+        {failures > 0 && <span className="step-fail-badge">{failures} 项失败</span>}
+        <ChevronRight size={13} className="step-chevron" aria-hidden="true" />
+      </summary>
       <div className="activity-content">
         {steps.map((block, index) => {
           if (block.kind === 'tool') return <ToolCall key={index} title={block.title} status={block.status} />
           const text = message[block.kind]?.slice(block.start, block.end) || ''
           return block.kind === 'thinking'
-            ? <Thinking key={index} text={text} running={running && block === last} />
-            : <div key={index}>{markdown(text)}</div>
+            ? <div key={index} className="timeline-item timeline-thinking"><Thinking text={text} running={running && block === last} /></div>
+            : <div key={index} className="timeline-item step-note">{markdown(text)}</div>
         })}
       </div>
-    </details>
-    {final && markdown(message.text!.slice(final.start, final.end))}
-  </>
+    </details>}
+    {final && <div className="timeline-final">{markdown(message.text!.slice(final.start, final.end))}</div>}
+  </div>
 }
