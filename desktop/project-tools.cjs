@@ -49,6 +49,7 @@ function remoteFolder(backend, folder) {
 const remoteFileScript = `
 import itertools, json, os, stat, sys
 operation, filename, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+line = int(sys.argv[4])
 if operation == 'list':
     with os.scandir(filename) as directory:
         entries = list(itertools.islice(directory, limit + 1))
@@ -58,18 +59,33 @@ else:
     with os.fdopen(fd, 'rb') as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError('Not a regular file.')
-        data = source.read(limit + 1)
-    result = {'binary': b'\\0' in data, 'truncated': len(data) > limit, 'text': '' if b'\\0' in data else data[:limit].decode('utf-8', 'replace')}
+        data = source.read((8388608 if line else limit) + 1)
+    start = 0
+    if line and len(data) > limit and b'\\0' not in data[:limit]:
+        for i in range(line - 1):
+            pos = data.find(b'\\n', start)
+            if pos < 0:
+                start = 0
+                break
+            start = pos + 1
+        if start < limit // 2:
+            start = 0
+        else:
+            start = data.find(b'\\n', start - limit // 2, start) + 1
+    first = data.count(b'\\n', 0, start) + 1
+    data = data[start:]
+    result = {'firstLine': first, 'binary': b'\\0' in data, 'truncated': bool(start) or len(data) > limit, 'text': '' if b'\\0' in data else data[:limit].decode('utf-8', 'replace')}
 print(json.dumps(result, ensure_ascii=False).encode('utf-8', 'backslashreplace').decode('utf-8'))
 `;
 
-async function projectFiles(backend, project, location, parts, operation) {
+async function projectFiles(backend, project, location, parts, operation, targetLine) {
+  const line = operation === 'read' && Number.isSafeInteger(targetLine) && targetLine > 0 && targetLine <= 1000000 ? targetLine : 0;
   const entry = getLocation(project, location);
   if (!Array.isArray(parts) || parts.length > 100 || parts.some((part) => typeof part !== 'string' || !part || part.length > 255 || part === '.' || part === '..' || /[\0/]/.test(part) || (entry.kind === 'local' && /[\\:]/.test(part)))) throw new Error('Invalid file path.');
   if (entry.kind === 'remote') {
     const filename = path.posix.join(remoteFolder(backend, entry.path), ...parts);
     const limit = operation === 'list' ? listingLimit : previewLimit;
-    const result = await backend.exec(`python3 -c ${shellQuote(remoteFileScript)} ${operation} ${shellQuote(filename)} ${limit}`);
+    const result = await backend.exec(`python3 -c ${shellQuote(remoteFileScript)} ${operation} ${shellQuote(filename)} ${limit} ${line}`);
     return { ...JSON.parse(result), path: filename };
   }
   const filename = path.join(await localRoot(entry.path), ...parts);
@@ -87,11 +103,22 @@ async function projectFiles(backend, project, location, parts, operation) {
   if (!(await fs.stat(filename)).isFile()) throw new Error('Not a regular file.');
   const file = await fs.open(filename, 'r');
   try {
-    const buffer = Buffer.alloc(previewLimit + 1);
+    const limit = line ? Math.min(8 * 1024 * 1024, (await file.stat()).size) : previewLimit;
+    const buffer = Buffer.alloc(limit + 1);
     const { bytesRead } = await file.read(buffer);
-    const data = buffer.subarray(0, bytesRead);
+    let start = 0;
+    if (line && bytesRead > previewLimit && !buffer.subarray(0, previewLimit).includes(0)) {
+      for (let i = 1; i < line; i++) {
+        start = buffer.indexOf(10, start) + 1;
+        if (!start) break;
+      }
+      start = start < previewLimit / 2 ? 0 : buffer.indexOf(10, start - previewLimit / 2) + 1;
+    }
+    let firstLine = 1;
+    for (let i = 0; i < start; i++) if (buffer[i] === 10) firstLine++;
+    const data = buffer.subarray(start, Math.min(bytesRead, start + previewLimit + 1));
     const binary = data.includes(0);
-    return { binary, truncated: bytesRead > previewLimit, text: binary ? '' : data.subarray(0, previewLimit).toString('utf8'), path: filename };
+    return { firstLine, binary, truncated: bytesRead > previewLimit, text: binary ? '' : data.subarray(0, previewLimit).toString('utf8'), path: filename };
   } finally { await file.close(); }
 }
 

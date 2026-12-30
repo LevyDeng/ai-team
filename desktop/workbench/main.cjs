@@ -1989,10 +1989,14 @@ async function tools(projectId, directoryIndex) {
   const loc = { kind: location.type === 'local' ? 'local' : 'remote', path: projectPath };
   return { manager, facade, project: { ...project, locations: [loc] }, loc };
 }
-handle('files', async (projectId, directory, parts, operation) => {
+handle('project-git', async (projectId,directory,request) => {
+  if (!Number.isInteger(directory) || directory<0) throw new Error('请选择有效的项目目录。');
+  return require('./project-git.cjs').projectGit(await tools(projectId,directory),request);
+});
+handle('files', async (projectId, directory, parts, operation, line) => {
   if (!['list', 'read', 'open'].includes(operation)) throw new Error('请选择有效的文件操作。');
   const t = await tools(projectId, directory);
-  return projectFiles(t.facade, t.project, t.loc, parts, operation);
+  return projectFiles(t.facade, t.project, t.loc, parts, operation, line);
 });
 handle('file-explorer', async (projectId, directoryIndex, parts) => {
   const project = store.get('projects', projectId);

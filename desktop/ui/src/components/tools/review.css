@@ -1,0 +1,51 @@
+.review-scroll {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  color: var(--text-primary); font-size: 13px; scrollbar-width: thin;
+}
+.review-actions { font-size: 12px; color: var(--text-secondary); }
+.review-actions strong { display:flex; align-items:center; gap:6px; flex:1; min-width:0; overflow-wrap:anywhere; }
+.review-actions small { margin-left:auto; }
+.review-actions [aria-pressed=true] { background:var(--bg-active); }
+.review-markdown { padding: 10px; overflow-wrap:anywhere; }
+.review-markdown :is(table,pre) { display:block; overflow:auto; }
+.source-view {
+  padding-block:8px; background:var(--bg-canvas); border:1px solid var(--border-subtle); border-radius:9px;
+  font:12px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 2;
+}
+.source-view > div { display:flex; min-width:100%; width:max-content; min-height:1.7em; }
+.source-view > div > span {
+  width:4.4em; padding-right:1em; flex:none; user-select:none;
+  font-size:11px; color:var(--text-muted); text-align:right;
+}
+.source-view > div > code { font:inherit; white-space:pre; padding-right:8px; }
+.source-view[data-wrap=true] > div { width:100%; }
+.source-view[data-wrap=true] > div > code { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.source-view [data-mark=true] { background:color-mix(in srgb,var(--brand) 14%, transparent); box-shadow:inset 2px 0 var(--brand); }
+.source-view :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal) { color:light-dark(#7932a8,#c8a2ff); }
+.source-view :is(.hljs-string,.hljs-attr,.hljs-addition) { color:light-dark(#13714a,#89d9af); }
+.source-view :is(.hljs-title,.hljs-tag,.hljs-built_in,.hljs-type) { color:light-dark(#085cad,#88caff); }
+.source-view .hljs-number { color:light-dark(#a55204,#ffbb75); }
+.source-view .hljs-comment { color:var(--text-muted); font-style:italic; }
+.patch > div > span { width:3.6em; padding-right:.6em; }
+.patch [data-kind="+"] { background:rgb(33 179 96 / 15%); }
+.patch [data-kind="-"] { background:rgb(222 54 80 / 14%); }
+.patch [data-kind=""] { color:var(--text-muted); background:var(--bg-hover); }
+.git-pane { padding:0 2px 20px; overflow-wrap:anywhere; }
+.git-pane h3 { font-size:12px; font-weight:600; margin:18px 0 6px; color:var(--text-secondary); }
+.git-pane small { display:block; color:var(--text-muted); font-size:11px; margin-top:3px; }
+.git-target,.git-row,.git-row button { display:flex; align-items:center; gap:8px; }
+.git-target { justify-content:space-between; background:var(--bg-hover); padding:10px; border-radius:10px; }
+.git-row label { display:grid; place-items:center; width:26px; flex:none; align-self:stretch; }
+.git-row input { accent-color:var(--brand); }
+.git-row button,.git-revision { text-align:left; min-width:0; flex:1; min-height:34px; padding:6px; overflow-wrap:anywhere; }
+.git-row,.git-revision { width:100%; border-radius:7px; }
+.git-row:hover,.git-revision:hover { background:var(--bg-hover); }
+.git-code { font:12px monospace; color:var(--brand); }
+.git-pane textarea { display:block; font:inherit; padding:9px; border:1px solid var(--border-default); width:100%; min-height:64px; margin:12px 0 8px; border-radius:8px; background:var(--bg-canvas); resize:vertical; }
+.review-error { max-height:25%; overflow:auto; overflow-wrap:anywhere; font-size:12px; color:var(--danger); }
+@media (max-width: 760px), (pointer:coarse) {
+  .git-row button,.git-row label,.git-pane button,.review-actions button { min-height:42px; }
+  .git-row label { width:38px; }
+  .git-pane textarea { font-size:16px; }
+  .tools-drawer .mobile-tools button { font-size:12px; }
+}

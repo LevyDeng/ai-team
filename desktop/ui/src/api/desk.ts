@@ -98,7 +98,7 @@ export interface UsageEntry {
   balances: { remaining: number | string; currency: string }[]
 }
 export interface FileResult {
-  path: string; entries?: { name: string; directory: boolean }[]; text?: string; binary?: boolean; truncated?: boolean
+  path: string; firstLine?:number; entries?: { name: string; directory: boolean }[]; text?: string; binary?: boolean; truncated?: boolean
 }
 export interface LocatedCli { engine: string; file?: string; installed?: string; latest?: string; supported: boolean; available?: boolean; unconfigured?: boolean; disabled?: boolean; roles: string[] }
 export interface AppUpdate { status?: string; version?: string; direct?: boolean; error?: string }
@@ -179,7 +179,8 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'agent-terminal-screen'(id: string, text: string): Promise<void>
   'agent-terminal-close'(id: string): Promise<void>
   'clipboard-text'(): Promise<string>
-  files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read'): Promise<FileResult>
+  'project-git'(projectId: string, directory: number, request: Record<string,unknown>): Promise<unknown>
+  files(projectId: string, directory: number, parts: string[], operation: 'list' | 'read', line?:number): Promise<FileResult>
   'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
   'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>

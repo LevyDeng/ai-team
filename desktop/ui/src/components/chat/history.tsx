@@ -1,3 +1,4 @@
+import { previewLink } from '../tools/file-target'
 import { ImageViewer } from './image-viewer'
 import type { MessageJump } from './message-search'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -668,6 +669,7 @@ export function MessageRow({
           a: ({ href, children }) => href && isSafeLink(href)
             ? <span className="markdown-link-group">
                 <button className="markdown-link" type="button" title={href} onClick={async () => {
+                  if (!isWebLink(href) && previewLink(projectId,href,message.locationId)) { setLinkError(''); return }
                   try { await desk?.open(href, projectId, { chatId, messageId: message.id }); setLinkError('') }
                   catch { setLinkError('无法打开链接。') }
                 }}>{children}</button>
@@ -702,6 +704,7 @@ export function MessageRow({
         const label = file.name || file.path
         return <li key={file.id || file.path} title={file.path}>
           <button type="button" className="attachment-open" title={'打开 ' + label} onClick={async () => {
+            if (previewLink(projectId,file.path,message.locationId)) { setLinkError(''); return }
             try { await desk?.open(file.path, projectId, { chatId, messageId: message.id }); setLinkError('') }
             catch { setLinkError('无法打开附件：' + label) }
           }}>{label}</button>

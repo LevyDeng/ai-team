@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
+import { previewEvent, targetFor, type FileTarget } from './file-target'
+import './review.css'
+import { GitBranch, Activity, ChevronRight, ChevronsLeft, ChevronsRight, Copy, ExternalLink, File, Folder, FolderOpen, FolderUp, Maximize2, Minimize2, RefreshCw, TerminalSquare, Workflow } from 'lucide-react'
 import { actionError, desk, type Chat, type FileResult, type Message, type Project, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { useSessions, type TerminalChannel } from './terminal'
@@ -8,6 +10,8 @@ import type { MessageCache, TerminalInfo } from '@/api/desk'
 import { CacheUsageDetails } from '@/components/chat/cache-usage'
 import stripAnsi from 'strip-ansi'
 
+const FilePreview = lazy(() => import('./file-preview'))
+const GitPane = lazy(() => import('./git-pane'))
 const TerminalView = lazy(() => import('./terminal-view'))
 
 function SessionView({ session, channel }: { session: TerminalInfo; channel: TerminalChannel }) {
@@ -20,6 +24,7 @@ const modes = [
   { id: 'terminal', label: '项目终端', Icon: TerminalSquare },
   { id: 'activity', label: '任务输出', Icon: Activity },
   { id: 'files', label: '项目文件', Icon: Folder },
+  { id: 'git', label: 'Git 变更', Icon: GitBranch },
   { id: 'workflow', label: '工作流', Icon: Workflow },
 ] as const
 type Mode = typeof modes[number]['id']
@@ -263,9 +268,9 @@ function ActivityPane({ chat, roles, initialRoleId, initialMessageId, runningRol
   </>
 }
 
-function FilesPane({ project, directory }: { project: Project; directory: number }) {
-  const [parts, setParts] = useState<string[]>([])
-  const [operation, setOperation] = useState<'list' | 'read'>('list')
+function FilesPane({ project, directory, target }: { project: Project; directory: number; target?:FileTarget }) {
+  const [parts, setParts] = useState<string[]>(target?.parts || [])
+  const [operation, setOperation] = useState<'list' | 'read'>(target?'read':'list')
   const [result, setResult] = useState<FileResult>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -275,7 +280,7 @@ function FilesPane({ project, directory }: { project: Project; directory: number
   useEffect(() => {
     if (!desk || !project.directories?.length) return
     let active = true
-    void desk.files(project.id, directory, parts, operation).then((value) => {
+    void desk.files(project.id, directory, parts, operation, target?.parts===parts ? target.line : undefined).then((value) => {
       if (active) setResult(value)
     }).catch((reason) => {
       if (active) setError(actionError(reason, '无法读取此目录或文件。'))
@@ -308,7 +313,9 @@ function FilesPane({ project, directory }: { project: Project; directory: number
     {loading && <p role="status">正在读取…</p>}
     {error && <p role="alert">{error}</p>}
     {result?.truncated && <p className="tool-empty">仅显示部分内容。</p>}
-    {operation === 'read' && result && <pre className="tool-output">{result.binary ? '此文件为二进制格式。' : result.text}</pre>}
+    {operation === 'read' && result && <Suspense fallback={<p>正在加载预览…</p>}>
+      <FilePreview result={result} projectId={project.id} {...(target?.parts===parts ? target : {})} />
+    </Suspense>}
     {operation === 'list' && result?.entries && <ul className="project-files">
       {[...result.entries].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((entry) =>
         <li key={entry.name}>
@@ -389,6 +396,22 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
   }, [activityRequest?.sequence])
 
   const [directory, setDirectory] = useState(0)
+  const [link,setTarget] = useState<FileTarget & {key:number;projectId:string}>()
+  const target = link?.projectId===project?.id ? link : undefined
+  useEffect(()=>{
+    function openFile(event: Event) {
+      const {projectId,href,locationId}=(event as CustomEvent).detail
+      if (!project || project.id!==projectId) return
+      const match=targetFor(project,href,locationId)
+      if (!match) return
+      event.preventDefault()
+      setDirectory(match.directory)
+      setTarget(old=>({...match,projectId,key:(old?.key||0)+1}))
+      setMode('files')
+    }
+    window.addEventListener(previewEvent,openFile)
+    return ()=>window.removeEventListener(previewEvent,openFile)
+  },[project])
   const drag = useRef<{ x: number; width: number; latest: number; moved: boolean } | null>(null)
   const selection = Math.min(directory, Math.max(0, (project?.directories?.length || 0) - 1))
   const resize = (target: number, persist = false) => {
@@ -454,8 +477,8 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
           aria-label={isWide ? '还原' : '展开'} title={isWide ? '还原' : '展开'}
           onClick={() => setWideAndSave(!wide)}>{isWide ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</Button>}
       </header>
-      {(mode === 'files' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
-        disabled={!project.directories?.length} onChange={(event) => setDirectory(Number(event.target.value))}>
+      {(mode === 'files' || mode === 'git' || mode === 'terminal') && <select aria-label="工具项目目录" value={selection}
+        disabled={!project.directories?.length} onChange={(event) => { setTarget(undefined); setDirectory(Number(event.target.value)) }}>
         {!project.directories?.length && <option value={0}>没有项目目录</option>}
         {project.directories?.map((item, index) => {
           const locationName = locations?.find((location) => location.id === item.locationId)?.name
@@ -463,7 +486,10 @@ export function ToolsDrawer({ project, chat, roles, locations, runningRoleId, lo
         })}
       </select>}
       {mode === 'terminal' && <ProjectTerminals project={project} directory={selection} initialTerminalId={loginTerminalId} />}
-      {mode === 'files' && <FilesPane key={JSON.stringify([project.id, selection, project.directories?.[selection]])} project={project} directory={selection} />}
+      {mode === 'git' && (project.directories?.length ? <Suspense fallback={<p>正在加载变更…</p>}>
+        <GitPane key={JSON.stringify([project.id,selection,project.directories[selection]])} projectId={project.id} directory={selection}/>
+      </Suspense> : <p className="tool-empty">请先配置项目目录。</p>)}
+      {mode === 'files' && <FilesPane target={target} key={JSON.stringify([project.id, selection, project.directories?.[selection],target?.key])} project={project} directory={selection} />}
       {mode === 'activity' && (chat ? <ActivityPane key={chat.id + ':' + (activityRequest?.sequence || 0)} chat={chat} roles={roles}
         runningRoleId={runningRoleId} initialRoleId={activityRequest?.roleId} initialMessageId={activityRequest?.messageId} /> : <p className="tool-empty">请选择要查看的对话。</p>)}
       {mode === 'workflow' && <div className="workflow-drawer-body">{workflow}</div>}

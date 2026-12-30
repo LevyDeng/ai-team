@@ -4,7 +4,7 @@ const api = Object.fromEntries(calls.map(name => [name, (...args) => ipcRenderer
 for (const name of ['app-update-check', 'app-update-release-page', 'app-update-download', 'app-update-status', 'app-update-prepare', 'app-update-install', 'app-update-ready']) {
   api[name] = () => ipcRenderer.invoke('desk:' + name);
 }
-for (const name of ['codex-approvals', 'codex-decide', 'project-select', 'project-order', 'project-search', 'chat-messages', 'chat-search', 'other-chats-search', 'message-details', 'chat-runs']) {
+for (const name of ['project-git', 'codex-approvals', 'codex-decide', 'project-select', 'project-order', 'project-search', 'chat-messages', 'chat-search', 'other-chats-search', 'message-details', 'chat-runs']) {
   api[name] = (...args) => ipcRenderer.invoke('desk:' + name, ...args);
 }
 for(const name of ['queue-resume','queue-pause','queue-remove','queue-move','queue-now','queue-restore'])api[name]=(...args)=>ipcRenderer.invoke('desk:'+name,...args);
