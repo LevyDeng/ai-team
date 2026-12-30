@@ -1126,6 +1126,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
 
   return <section className="composer" aria-label="消息输入区">
     {schedules}
+    {running && !desk?.isMobileWeb && <CodexApproval key={chat.id} chatId={chat.id} />}
     {showDiscussionResult && lastDiscussion && <p className="discussion-result-banner" title="结束判定由 AI 给出，可能有误；你仍可发送消息继续讨论。">
       {(discussionLabels[lastDiscussion.state || ''] || '本次讨论已结束') +
         (lastDiscussion.rounds !== undefined && lastDiscussion.maxRounds !== undefined
@@ -1684,4 +1685,43 @@ function DraftAttachment({ chatId, projectId, file, disabled, remove }: {
     {viewing && <ImageViewer name={label} src={original || preview} close={() => setViewing(false)} />}
     <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label="移除附件" onClick={remove}><X /></Button>
   </li>
+}
+
+function CodexApproval({ chatId }: { chatId: string }) {
+  const [card, setCard] = useState<Awaited<ReturnType<ChatDesk['codex-approvals']>>[number]>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!desk?.['codex-approvals'] || busy) return
+    const api = desk
+    let active = true
+    let timer: number
+    async function refresh() {
+      try {
+        const [next] = await api['codex-approvals'](chatId)
+        if (active) setCard(old => old?.id === next?.id ? old : next)
+      } catch { if (active) setCard(undefined) }
+      if (active) timer = window.setTimeout(refresh, 900)
+    }
+    void refresh()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [chatId, busy])
+  if (!card) return null
+  async function decide(allow: boolean) {
+    if (!card || busy) return
+    setBusy(true)
+    try {
+      await desk!['codex-decide'](chatId, card.id, allow)
+      setCard(undefined)
+      setError('')
+    } catch { setError('无法提交审批，请重试。') }
+    finally { setBusy(false) }
+  }
+  return <section className="codex-approval" aria-label="操作审批">
+    <strong role="status">{card.role} 请求{card.title}</strong>
+    <pre dir="ltr">{card.detail}</pre>
+    {error && <span role="alert">{error}</span>}
+    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decide(false)}>拒绝</Button>
+    <Button type="button" size="sm" disabled={busy} onClick={() => void decide(true)}>{card.title === '授予本轮权限' ? '本轮允许' : '允许一次'}</Button>
+  </section>
 }

@@ -325,6 +325,8 @@ class Store {
     const desktopTools=value.codexDesktopTools??previous.codexDesktopTools??true;
     if(typeof desktopTools!=='boolean')throw new Error('Choose whether to inherit desktop MCP servers and plugins.');
     next.codexDesktopTools=desktopTools;
+    if (supportsDesktopLogin && (value.codexAppServer ?? previous.codexAppServer) === true) next.codexAppServer=true;
+    else delete next.codexAppServer;
     const codexSpeed = value.codexSpeed ?? previous.codexSpeed;
     if (value.codexSpeed !== undefined && (!['', 'default', 'fast'].includes(value.codexSpeed) ||
         value.codexSpeed && !supportsCodexSpeed(next))) throw new Error('请选择有效的 Codex 速度。');

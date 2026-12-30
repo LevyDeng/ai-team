@@ -182,6 +182,8 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'file-explorer'(projectId: string, directory: number, parts: string[]): Promise<void>
   'chat-add'(input: { projectId: string; name: string; roleIds: string[]; defaultReplyRoleIds?: string[]; moderatorRoleId?: string; moderatorCompression?: boolean; aiInvites?: InvitePolicy }): Promise<Chat>
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
+  'codex-approvals'(chatId: string): Promise<{ id: string; role: string; title: string; detail: string }[]>
+  'codex-decide'(chatId: string, id: string, allow: boolean): Promise<boolean>
   'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
   'message-details'(chatId: string, id: string, field: 'task-log'): Promise<MessageCache & { terminal: string }>

@@ -197,6 +197,7 @@ const agents = new Agents(store, vault, locations, publishMessage, { fetch: prov
 if (process.platform === 'win32') agents.mcpTunnels = mcpTunnels;
 const projectImporter = new (require('./import-projects.cjs').ProjectImporter)({ store, locations, agents, emit });
 const geminiWeb = new GeminiWeb({store, emit:agents.emit, open:url=>shell.openExternal(url), copy:writeClipboardText,readClipboard:readClipboardText});
+if (uiV2) agents.approvals = new (require('./codex-app-server.cjs').Approvals)();
 const slackChat = new SlackChat({store, vault, emit:publishMessage, fetchFor:role=>network.fetchFor(role)});
 const attachments=new Attachments(store);
 const images = new ClipboardImages(path.join(data, 'images')); images.prepare(attachments.protectedPaths());
@@ -370,6 +371,8 @@ handle('chat-messages', (id, cursor) => {
 });
 handle('chat-search', (id, query, offset) => store.searchMessages(id, query, offset));
 handle('other-chats-search', (id, query, offset) => store.searchOtherChats(id, query, offset));
+handle('codex-approvals', chatId => agents.approvals?.list(chatId) || []);
+handle('codex-decide', (chatId,id,allow) => agents.approvals?.decide(chatId,id,allow) || false);
 handle('message-details', (id, messageId, field) => {
   const message = store.get('chats', id).messages.find(item => item.id === messageId);
   if (!message) throw new Error('找不到这条消息。');
@@ -1799,6 +1802,8 @@ async function startSend(value,inputQueueId) {
   return { accepted: true, messageId: userMessage.id };
 }
 function canUseLocalExecutor(role, project) {
+  // Approval callbacks must live in the process serving the trusted renderer.
+  if (agents.approvals && role.engine === 'codex' && role.codexAppServer) return false;
   if (!['codex', 'claude'].includes(role.engine) || role.provider !== 'native' || store.get('locations', role.locationId).type !== 'local') return false;
   if (role.allowLocationTools === false) return true;
   return project.directories.every(({locationId}) => {

@@ -1,0 +1,114 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {EventEmitter,once} = require('node:events');
+const {PassThrough} = require('node:stream');
+const {spawn} = require('node:child_process');
+const {appArgs,connect,Approvals} = require('../workbench/codex-app-server.cjs');
+
+function fixture() {
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){}});
+  const sent=[], events=[], approvals=new Approvals(), controller=new AbortController();
+  child.stdin.on('data',chunk=>sent.push(JSON.parse(chunk)));
+  const recv=data=>child.stdout.write(JSON.stringify(data)+'\n');
+  connect(child,{role:{name:'Test'},session:{resumed:true,id:'t'},cwd:'/cwd',prompt:'hello',event:x=>events.push(x),
+    approvals,chatId:'chat',redact:x=>x,signal:controller.signal,submitted(){}});
+  recv({id:1,result:{}});
+  assert.equal(sent.at(-1).method,'thread/resume');
+  assert.equal(sent.at(-1).params.approvalPolicy,'on-request');
+  recv({id:2,result:{thread:{id:'t'}}});
+  recv({id:3,result:{turn:{id:'r'}}});
+  const send=(id,method,params)=>recv({id,method,params:{threadId:'t',turnId:'r',...params}});
+  return {send,events,sent,approvals,controller};
+}
+
+test('isolates approvals and rejects stale or duplicate decisions',()=>{
+  const {send,approvals,sent,controller}=fixture();
+  send(4,'item/commandExecution/requestApproval',{command:'echo test'});
+  const [card]=approvals.list('chat');
+  assert.equal(approvals.decide('other',card.id,true),false);
+  assert.equal(approvals.decide('chat',card.id,true),true);
+  assert.deepEqual(sent.at(-1),{id:4,result:{decision:'accept'}});
+  assert.equal(approvals.decide('chat',card.id,true),false);
+  send(5,'item/commandExecution/requestApproval',{command:'echo test',turnId:'wrong'});
+  assert.equal(sent.at(-1).result.decision,'decline');
+  send(6,'item/permissions/requestApproval',{permissions:{network:{enabled:true}}});
+  controller.abort();
+  assert.deepEqual(approvals.list('chat'),[]);
+});
+
+test('MCP confirmation resumes the original turn, forms fail closed',()=>{
+  const {send,approvals,sent,events}=fixture();
+  const params={serverName:'fixture',message:'Continue?',mode:'form',requestedSchema:{type:'object',properties:{}}};
+  send(4,'mcpServer/elicitation/request',params);
+  approvals.decide('chat',approvals.list('chat')[0].id,true);
+  assert.equal(sent.at(-1).result.action,'accept');
+  send(5,'mcpServer/elicitation/request',{...params,mode:'url'});
+  assert.equal(sent.at(-1).result.action,'decline');
+  send(undefined,'item/completed',{item:{id:'i',type:'agentMessage',text:'done'}});
+  send(undefined,'turn/completed',{turn:{id:'r',status:'completed'}});
+  assert.equal(events.at(-2).item.text,'done');
+  assert.equal(events.at(-1).type,'turn.completed');
+});
+
+test('installed CLI starts and resumes against loopback Responses fixture',{skip:!process.env.TEST_APP_SERVER},async t=>{
+  const fs=require('node:fs'), path=require('node:path');
+  const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'app-test-'));
+  let calls=0, reviewed=false;
+  const approvals=new Approvals();
+  const poll=setInterval(()=>{
+    const card=approvals.list('chat')[0];
+    if(card) {
+      reviewed=card.detail.includes('test-approval');
+      approvals.decide('chat',card.id,false);
+    }
+  },20);
+  t.after(()=>clearInterval(poll));
+  const server=require('node:http').createServer((req,res)=>{
+    req.resume();
+    const item=++calls===1 ? {id:'fc_1',type:'function_call',call_id:'call_1',name:'exec_command',
+      arguments:JSON.stringify({cmd:'echo test-approval',sandbox_permissions:'require_escalated',justification:'Run test-approval?'})}
+      : {id:'msg_1',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'Fixture response',annotations:[]}]};
+    const response={id:'resp_1',object:'response',status:'completed',output:[item],usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    res.end([{type:'response.output_item.done',output_index:0,item},{type:'response.completed',response}].map(x=>'data: '+JSON.stringify(x)+'\n\n').join(''));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.close();fs.rmSync(cwd,{recursive:true,force:true});});
+  let id;
+  for(const resumed of [false,true]){
+    const args=appArgs(['-a','never','exec','--json','-c','model_provider="fixture"','-c','model_providers.fixture.name="Test"',
+      '-c','model_providers.fixture.base_url="http://127.0.0.1:'+server.address().port+'/v1"','-c','model_providers.fixture.wire_api="responses"','-']);
+    const child=spawn('codex',args,{cwd,env:{PATH:process.env.PATH,HOME:cwd,CODEX_HOME:cwd},timeout:20000});
+    let log='';
+    child.stderr.on('data',x=>log+=x);
+    const events=[];
+    connect(child,{role:{name:'Test',model:'gpt-5.4',permission:'read-only'},session:{id,resumed},cwd,prompt:'hello',event:x=>events.push(x),
+      approvals,chatId:'chat',redact:x=>x,signal:new AbortController().signal,submitted(){}});
+    await once(child,'close');
+    assert.equal(events.at(-1)?.type,'turn.completed',JSON.stringify(events)+log.slice(-500));
+    assert.ok(events.some(x=>x.item?.text==='Fixture response'));
+    if(resumed)assert.equal(events[0].thread_id,id);
+    id=events[0].thread_id;
+    assert.ok(reviewed,JSON.stringify(events));
+  }
+});
+
+test('desktop approval methods cannot be invoked through phone RPC', async()=>{
+  const {PhoneBridge}=require('../workbench/phone-bridge.cjs');
+  for(const method of ['codex-approvals','codex-decide']) {
+    await assert.rejects(PhoneBridge.prototype._invokeMethod.call({},method,[]),/电脑端/);
+  }
+});
+
+test('role setting persists and can be disabled without changing login source',t=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const {Store}=require('../workbench/store.cjs');
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'app-role-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const store=new Store(dir,dir);
+  const role=store.saveRole({...store.state.roles[0],engine:'codex',provider:'native',codexLoginSource:'desktop',codexAppServer:true});
+  assert.equal(role.codexAppServer,true);
+  const saved=store.saveRole({...role,codexAppServer:false});
+  assert.ok(!saved.codexAppServer);
+  assert.equal(saved.codexLoginSource,'desktop');
+});

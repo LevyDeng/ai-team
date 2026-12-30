@@ -5,7 +5,7 @@ export interface RoleSettings extends Role {
   description?: string; persona?: string; examples?: string; defaultDuty?: string
   provider?: string; locationId?: string; permission?: string; proxyMode?: string
   executable?: string; baseUrl?: string; hasKey?: boolean; hasSlackKey?: boolean; avatarId?: string; avatar?: number
-  codexLoginSource?: string; codexDesktopTools?: boolean; allowLocationTools?: boolean
+  codexLoginSource?: string; codexDesktopTools?: boolean; codexAppServer?: boolean; allowLocationTools?: boolean
   nativeCompactTokens?: number; promptCacheTtl?: string; codexSpeed?: string
   slackChannel?: string; acpArgs?: string[]; acpEnv?: Record<string, string>
 }

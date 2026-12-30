@@ -184,6 +184,7 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
         slackChannel: field('slackChannel'), slackToken: field('slackToken'),
         promptCacheTtl: field('promptCacheTtl'), codexSpeed: field('codexSpeed'),
         ...(range && { nativeCompactTokens: compact ? Math.round(Number(compact) * 1000) : 0 }),
+        codexAppServer: codexDesktop && !desk?.isMobileWeb ? data.has('codexAppServer') : role?.codexAppServer,
         codexDesktopTools: codexDesktop && codexLoginSource === 'desktop' ? data.has('codexDesktopTools') : role?.codexDesktopTools,
         allowLocationTools: !virtual && engine !== 'zcode' ? data.has('allowLocationTools') : role?.allowLocationTools,
       }, { syncModel })
@@ -344,6 +345,10 @@ function RoleEditor({ role, chats, locations, select, saved: selectSaved, openLo
             }}>
               <option value="isolated">角色独立登录</option><option value="desktop">复用桌面版 Codex 登录</option>
             </select><small className="tool-empty">{codexLoginSource === 'desktop' ? '共用桌面版账号；切换或退出登录会影响共用角色。' : '此角色单独登录账号。'}</small></label>
+            {!desk?.isMobileWeb && <>
+              <label className="management-check"><input name="codexAppServer" type="checkbox" defaultChecked={role?.codexAppServer} />使用 App Server 在聊天中审批</label>
+              <small className="tool-empty">仅限桌面新版普通对话。审批需在电脑上确认，5 分钟未处理将拒绝。退出应用会中断任务。</small>
+            </>}
             {codexLoginSource === 'desktop' && <label className="management-check"><input name="codexDesktopTools" type="checkbox" defaultChecked={role?.codexDesktopTools !== false} />继承桌面版 MCP 和插件</label>}
           </>}
           {!virtual && engine !== 'zcode' && <label className="management-check"><input name="allowLocationTools" type="checkbox" defaultChecked={role?.allowLocationTools !== false} />允许使用项目位置工具</label>}

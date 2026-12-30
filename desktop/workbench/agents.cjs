@@ -387,9 +387,10 @@ class Agents {
     const nativeRequests = [];
     let contextMetrics;
     let codexContext;
+    let partialReply = '';
     const publish = (force = false) => {
       const complete = message.status === 'complete';
-      const view = discussion.project(state.text, context.discussion, complete);
+      const view = discussion.project(partialReply && message.status==='running' ? [state.text,partialReply].filter(Boolean).join('\n\n') : state.text, context.discussion, complete);
       const invitation = invitations.project(view.text, context.invitationOffer, complete);
       invitationRequests = invitation.invites?.map(request => ({...request, task: redact(request.task)}));
       message.text = redact(invitation.text);
@@ -562,7 +563,10 @@ class Agents {
               launchSession?.resumed ? launchSession.id : '',nativeSession.record.createdAt);
           } catch { /* Optional telemetry must not interrupt a turn. */ }
         }
-        const child = spawn(launch.command, launch.args, { cwd: directory.path, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        const appServer = this.approvals && role.engine === 'codex' && role.provider === 'native' &&
+          role.codexAppServer && !moderation && !summary && !context.workflowContextRunId && !context.workflowAttemptId
+          ? require('./codex-app-server.cjs') : null;
+        const child = spawn(launch.command, appServer ? appServer.appArgs(launch.args) : launch.args, { cwd: directory.path, env: launch.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         reportGoalProgress('starting');
         if(context.workflowAttemptId&&role.engine==='opencode'&&child.pid)message.workflowSubmitted=true;
         let treeStop;
@@ -597,13 +601,21 @@ class Agents {
             if(signal.aborted || context.workflowAttemptId)await treeStop;
           }
         } else {
-          child.stdout.on('data', consume);child.stdin.on('error', () => {});submitted();
+          if (!appServer) { child.stdout.on('data', consume);child.stdin.on('error', () => {});submitted(); }
           const completion=waitForCliExit(child, code => {const detail=state.error || state.warning || errors;
             const needsZCodeLogin=role.engine==='zcode' && /select a model|not logged in|authentication required/i.test(detail);
-            const error=new Error(needsZCodeLogin ? '请先登录 ZCode 并设置默认模型。可在角色连接配置中登录智谱账号。' : role.engine==='zcode' ? 'ZCode 运行未完成（退出码 '+code+'）。请查看任务输出。' : 'Agent exited with code ' + code + '. ' + detail);
+            const error=new Error(appServer ? 'Codex App Server 已退出，请检查登录状态和 CLI 版本。'+detail : needsZCodeLogin ? '请先登录 ZCode 并设置默认模型。可在角色连接配置中登录智谱账号。' : role.engine==='zcode' ? 'ZCode 运行未完成（退出码 '+code+'）。请查看任务输出。' : 'Agent exited with code ' + code + '. ' + detail);
             if (needsZCodeLogin) error.code='VENDOR_LOGIN_REQUIRED';
             error.exitCode=code;return error;},750,{signal,...(role.engine==='codex'?{terminal:()=>state.turnEnded,onStalled:(_terminal,details)=>{state.activity='Closing the finished agent process';terminal(state,'\r\n[Agent shutdown] Native turn ended; the CLI cleanup deadline of '+Math.ceil(details.graceMs/1000)+' seconds elapsed. Closing only this CLI process.\r\n');update();}}:{})});
-          try{try{child.stdin.end(['opencode','zcode'].includes(role.engine) ? '' : recoveryInput===undefined?input:recoveryInput);}catch(error){completion.catch(()=>{});transport.cancel();throw error;}const result=await completion;observedExitCode=result.exitCode;if(role.engine==='codex'){message.cliShutdown=result.shutdown;diagnostics?.shutdown(result.shutdown);}if(result.protocolComplete&&result.shutdown.reason!=='normal'){message.warningCode='CODEX_SHUTDOWN_WARNING';state.note=result.forced?'Codex completed the turn. The CLI cleanup deadline elapsed and its process was reclaimed; the reply is preserved and no task was replayed.':'Codex completed the turn, then the CLI exited abnormally; the reply is preserved and no task was replayed.';}}
+          try{try{
+            if (appServer) appServer.connect(child, {role, session:launchSession, cwd:directory.path,
+              prompt:recoveryInput ?? input, approvals:this.approvals, chatId, redact, signal, submitted,
+              event: value => {
+                if (value.type==='assistant.delta') { partialReply+=value.delta; update(); return; }
+                if (value.item?.type==='agent_message' || value.type.startsWith('turn.')) partialReply='';
+                consume(Buffer.from(JSON.stringify(value)+'\n'));
+              }});
+            else child.stdin.end(['opencode','zcode'].includes(role.engine) ? '' : recoveryInput===undefined?input:recoveryInput);}catch(error){completion.catch(()=>{});transport.cancel();throw error;}const result=await completion;observedExitCode=result.exitCode;if(role.engine==='codex'){message.cliShutdown=result.shutdown;diagnostics?.shutdown(result.shutdown);}if(result.protocolComplete&&result.shutdown.reason!=='normal'){message.warningCode='CODEX_SHUTDOWN_WARNING';state.note=result.forced?'Codex completed the turn. The CLI cleanup deadline elapsed and its process was reclaimed; the reply is preserved and no task was replayed.':'Codex completed the turn, then the CLI exited abnormally; the reply is preserved and no task was replayed.';}}
           catch(error){attemptError=error;if(role.engine==='codex'&&error.cliShutdown){message.cliShutdown=error.cliShutdown;diagnostics?.shutdown(error.cliShutdown);}throw error;}
           finally{
             await treeStop;diagnostics?.end(attemptError,state,observedExitCode);child.stdout.removeListener('data',consume);child.stderr.removeListener('data',consumeError);transport=undefined;this.jobs.delete(jobId);

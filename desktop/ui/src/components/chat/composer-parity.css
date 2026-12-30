@@ -20,3 +20,18 @@
 .message-attachments li button[data-size=icon-sm] { width: 20px; height: 20px; color: var(--text-muted); }
 .message-recovery { color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
 .markdown-link-group { display: inline; }
+
+.codex-approval {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.codex-approval pre {
+  max-height: min(22vh, 220px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  unicode-bidi: plaintext;
+}
