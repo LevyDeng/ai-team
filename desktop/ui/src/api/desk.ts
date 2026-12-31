@@ -63,6 +63,7 @@ export interface ToolActivity {
   output?: string; outputTruncated?: boolean; outputVersion?: number; outputLines?: number
 }
 export interface Message extends MessageCache {
+  contextCompacted?: boolean
   blocks?: (({ kind: 'tool' } & Omit<ToolActivity, 'output' | 'outputTruncated'>) | { kind: 'thinking' | 'text'; start: number; end: number })[]
   plan?: PlanStep[]
   gitChanges?: {root:string; branch:string; head?:string; base?:string; count?:number; prior:boolean; total:number;
@@ -137,7 +138,7 @@ export interface WorkspaceSnapshot {
   mcpTunnels?: { localMcp?: { state?: string; port?: number; error?: string }; tunnels: Record<string, TunnelStatus> }
   cliUpdates?: { rows: CliRow[]; autoCheck?: boolean; reminders?: boolean; batch?: string; batchResult?: string; canCheckAll: boolean; count: number; localCount?: number }
   phoneBridge?: PhoneState | null
-  running: Record<string, { roleId: string; round: number; rounds: number; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string; plan?: PlanStep[] }>
+  running: Record<string, { roleId: string; round: number; rounds: number; compacting?: boolean; stopping?: boolean; phase?: string; workflow?: boolean; workflowRunId?: string; plan?: PlanStep[] }>
   inputBusy: Record<string, boolean>
   forceStops: Record<string, { id: string; unconfirmed?: boolean; stopping?: boolean; terminal?: boolean }>
   settings: { theme: ThemePreference; lastProjectId?: string; maxJobs: number; keepAwake?: boolean; replySound?: boolean; aiInvites?: InvitePolicy; projectOrder?: string }

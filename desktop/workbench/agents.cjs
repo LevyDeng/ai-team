@@ -153,7 +153,15 @@ function parseEvent(engine, event, state, emit, role = {engine}) {
   if(engine==='opencode'&&typeof(event.sessionID||event.sessionId||event.part?.sessionID)==='string')state.nativeSessionId=event.sessionID||event.sessionId||event.part.sessionID;
   if (parseActivity(engine, event, state)) emit(state.text);
   if (engine === 'codex') {
-    if (event.type==='item.completed' && event.item?.type==='context_compaction') state.contextCompacted=true;
+    if (event.item?.type === 'context_compaction' && ['item.started', 'item.completed', 'item.failed'].includes(event.type)) {
+      state.compacting = event.type === 'item.started';
+      if (event.type === 'item.completed' && event.item.status !== 'failed') state.contextCompacted = true;
+      emit(state.text);
+    }
+    if (state.compacting && ['turn.failed', 'turn.completed', 'turn.started'].includes(event.type)) {
+      state.compacting = false;
+      emit(state.text);
+    }
     if(event.type==='turn.started'){state.turnStarted=true;state.turnEnded='';state.completed=false;state.error='';}
     if(event.type==='item.started'&&event.item?.id&&!['agent_message','reasoning'].includes(event.item.type)){state.pendingTools||=new Set();state.pendingTools.add(event.item.id);}
     if(['item.completed','item.failed'].includes(event.type)&&event.item?.id)state.pendingTools?.delete(event.item.id);
@@ -164,7 +172,17 @@ function parseEvent(engine, event, state, emit, role = {engine}) {
     if (event.type === 'turn.completed') { state.cacheUsage=promptCache.usage(engine,event.usage);state.turnEnded='complete';state.completed = true; state.error = '';state.activity='Finishing agent';emit(state.text); }
     if (event.type === 'item.started' && event.item?.type === 'command_execution') state.activity = 'Executing a command';
   } else if (engine === 'claude') {
-    if (event.type==='system' && event.subtype==='compact_boundary') state.contextCompacted=true;
+    if (event.type === 'system' && event.subtype === 'compact_boundary') {
+      state.contextCompacted = true;
+      state.compacting = false;
+      emit(state.text);
+    } else if (event.type === 'system' && event.subtype === 'status' && (state.compacting || event.status === 'compacting')) {
+      state.compacting = event.status === 'compacting';
+      emit(state.text);
+    } else if (event.type === 'result' && state.compacting) {
+      state.compacting = false;
+      emit(state.text);
+    }
     const start = event.type === 'stream_event' && event.event?.type === 'message_start';
     const modelMessage = start ? event.event.message : event.type === 'assistant' ? event.message : undefined;
     if (modelMessage?.id && modelMessage.usage) {
@@ -464,7 +482,11 @@ class Agents {
           }
         }
       }
-      if (!detached) { force ? this.store.save() : this.store.scheduleSave(); this.emit({ chatId, message }); }
+      if (state.contextCompacted) message.contextCompacted = true;
+      if (!detached) {
+        force ? this.store.save() : this.store.scheduleSave();
+        this.emit({ chatId, message, compacting: message.status === 'running' && !!state.compacting });
+      }
     };
     let lastRecovery='';const recoveryUpdate=()=>{const value=message.recovery,key=value?.attempt+':'+value?.state;if(key!==lastRecovery){lastRecovery=key;terminal(state,'\r\n[Auto recovery '+value.attempt+'/'+value.maxRetries+'] '+value.state+(value.transport==='uncompressed'?'; request compression disabled':'')+'; restore the exact native session without resending the original task.\r\n');}publish(true);};
     const update = () => { if (!flushTimer) flushTimer = setTimeout(() => { flushTimer = null; publish(); }, 120); };

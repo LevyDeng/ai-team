@@ -1136,7 +1136,7 @@ export function Composer({ chat, snapshot, shortcut, changeShortcut, restoreRequ
         (lastDiscussion.reason ? ' · ' + lastDiscussion.reason : '')}
     </p>}
     {(running || inputBusy || forceStop) && <div className="run-status"><span className="run-dot" />
-      <span role="status">{running ? `${roster.find((role) => role.id === running.roleId)?.name || '角色'} ${running.stopping ? '正在停止' : '正在发言'} · ${running.round}/${running.rounds} 轮` : forceStop?.unconfirmed ? '后台任务尚未确认结束，可重试强制结束。' : '任务处理中'}</span>
+      <span role="status">{running ? `${roster.find((role) => role.id === running.roleId)?.name || '角色'} ${running.stopping ? '正在停止' : running.compacting ? '正在压缩上下文' : '正在发言'} · ${running.round}/${running.rounds} 轮` : forceStop?.unconfirmed ? '后台任务尚未确认结束，可重试强制结束。' : '任务处理中'}</span>
       {(running || (inputBusy && !forceStop?.unconfirmed)) && <Button type="button" size="xs" variant="ghost" disabled={freeze || running?.stopping}
         onClick={() => void act(() => desk!.pause(chat.id), '无法停止当前任务。')}><Square aria-hidden="true" fill="currentColor" strokeWidth={0} />停止</Button>}
       {showForceStop}

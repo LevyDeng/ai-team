@@ -896,6 +896,7 @@ export function MessageRow({
         <CacheUsageDetails usage={message} />
       </div> : null}
       <footer><time dateTime={new Date(message.at).toISOString()}>{new Date(message.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
+        {assistant && message.contextCompacted && <small title="本轮对话中，模型已将较早的上下文整理为摘要。">上下文已压缩</small>}
         {assistant && !branchContext && !message.workflowResult && onTaskOutput && <Button variant="ghost" size="sm" onClick={() => onTaskOutput(message)}><Terminal />任务输出</Button>}
         {message.kind === 'user' && onRestore && <Button variant="ghost" size="sm" onClick={() => onRestore(message)}><Undo2 />恢复输入</Button>}
         {message.workflowResult && message.workflowRunId && onWorkflowRun && <Button variant="ghost" size="sm"

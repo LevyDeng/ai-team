@@ -290,3 +290,32 @@ test('interleaved output deltas stay with their commands without replaying the a
   assert.doesNotMatch(state.terminal,/ignore|late/);
   controller.abort();
 });
+
+test('compaction is live only during a matching item and is cleared on failure',()=>{
+  const {parseEvent}=require('../workbench/agents.cjs');
+  const {send,events,controller}=fixture();
+  const item={id:'compact',type:'contextCompaction'};
+  send(undefined,'item/started',{item,turnId:'stale'});
+  send(undefined,'item/started',{item});
+  send(undefined,'item/completed',{item});
+  const state={text:''}, updates=[];
+  const accept=e=>parseEvent('codex',e,state,()=>updates.push([state.compacting,state.contextCompacted]));
+  events.filter(e=>e.item).forEach(accept);
+  assert.deepEqual(updates,[[true,undefined],[false,true]]);
+  const interrupted={text:''};
+  parseEvent('codex',{type:'item.started',item:{type:'context_compaction'}},interrupted,()=>{});
+  parseEvent('codex',{type:'turn.failed'},interrupted,()=>{});
+  assert.equal(interrupted.compacting,false);
+  assert(!interrupted.contextCompacted);
+  controller.abort();
+});
+
+test('Claude compacting status and summary boundary are distinct',()=>{
+  const {parseEvent}=require('../workbench/agents.cjs');
+  const state={text:''};
+  const send=event=>parseEvent('claude',{type:'system',...event},state,()=>{});
+  send({subtype:'status',status:'compacting'});
+  assert(state.compacting && !state.contextCompacted);
+  send({subtype:'compact_boundary'});
+  assert(!state.compacting && state.contextCompacted);
+});

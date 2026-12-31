@@ -158,6 +158,16 @@ const sendMessage = ({ chatId, message }) => {
 const publishMessage = event => {
   if (!event) { emit(); return; }
   sendMessage(event);
+  const job = running.get(event.chatId);
+  if (!job || event.compacting === undefined || job.roleId !== event.message.roleId) return;
+  const id = event.message.id;
+  if (event.compacting && job.compactingMessageId !== id) {
+    job.compactingMessageId = id;
+    emit();
+  } else if (!event.compacting && job.compactingMessageId === id) {
+    delete job.compactingMessageId;
+    emit();
+  }
 };
 const locations = new Locations(store, vault, backend, async (location, fingerprint) => {
   const result = await dialog.showMessageBox({ type: 'question', buttons: ['取消', '信任并连接'], defaultId: 0, cancelId: 0, title: '验证 SSH 主机', message: `${location.username}@${location.host}:${location.port}`, detail: `首次连接此主机，请核对服务器指纹：\n\n${fingerprint}\n\n仅在确认指纹正确后信任。` }); return result.response === 1;
@@ -279,7 +289,7 @@ function snapshot() {
   value.connectionStatus = locations.status(); value.running = Object.fromEntries([...running].map(([id, job]) => {
     const activeChat = chatById(id);
     const activeMessage = activeChat?.messages?.findLast?.(m => m.kind === 'assistant' && m.status === 'running' && m.plan?.length);
-    return [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId, stopAfterNode:Boolean(job.flow?.stopAfterNode), ...(activeMessage?.plan ? { plan: activeMessage.plan } : {}) }];
+    return [id, { roleId: job.roleId, round: job.round, rounds: job.rounds, compacting: !!job.compactingMessageId, phase:job.phase||'participant', stopping: job.controller.signal.aborted, workflowRunId:job.workflowRunId, stopAfterNode:Boolean(job.flow?.stopAfterNode), ...(activeMessage?.plan ? { plan: activeMessage.plan } : {}) }];
   }));
   value.inputBusy=Object.fromEntries(value.chats.map(chat=>[chat.id,inputBusy(chat.id)]));
   const terminals=interactiveAgents.list();
