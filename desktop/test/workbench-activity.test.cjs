@@ -10,7 +10,7 @@ test('Codex exposes only supplied summaries and captures command output deltas o
   assert.equal(state.thinking,'Inspect the build first.');
   assert.equal(state.terminal.match(/first\n/g).length,1); assert(state.terminal.includes('second'));
   assert(!JSON.stringify(state).includes('NEVER_DISPLAY'));
-  assert.deepEqual(state.activities,[{id:'cmd',title:'fixture-command',status:'complete'}]);
+  assert.deepEqual(state.activities,[{id:'cmd',title:'fixture-command',status:'complete',output:'first\nsecond\n',outputLines:2,outputVersion:2,exitCode:0}]);
 });
 test('Claude reasoning streams and final blocks merge, tool outputs exclude binary images', () => {
   const state = {text:''};
@@ -21,12 +21,12 @@ test('Claude reasoning streams and final blocks merge, tool outputs exclude bina
   parseEvent('claude',{type:'assistant',message:{id:'m',content:[{type:'thinking',thinking:'Checking the file.'},{type:'tool_use',id:'tool',name:'Read',input:{file_path:'/tmp/fixture'}}]}},state,emit);
   parseEvent('claude',{type:'user',message:{content:[{type:'tool_result',tool_use_id:'tool',content:[{type:'text',text:'File content'},{type:'image',source:{data:'BINARY_NOT_LOGGED'}}]}]}},state,emit);
   assert.equal(state.thinking,'Checking the file.'); assert.equal(state.terminal.match(/Checking the file/g).length,1);
-  assert.equal(state.activities[0].status,'complete'); assert.equal(state.actualModel,'fixture-claude');
+  assert.equal(state.activities[0].status,'complete'); assert.equal(state.activities[0].output,'File content'); assert.equal(state.actualModel,'fixture-claude');
   assert(state.terminal.includes('File content')); assert(!JSON.stringify(state).includes('BINARY_NOT_LOGGED'));
 });
 test('MCP text results and tool failures are visible; output buffers stay bounded', () => {
   const state = {text:''};
   parseEvent('codex',{type:'item.completed',item:{id:'mcp',type:'mcp_tool_call',server:'fixture',tool:'probe',status:'failed',result:{content:[{type:'text',text:'Tool failed'}]}}},state,emit);
-  assert.equal(state.activities[0].status,'failed'); assert(state.terminal.includes('Tool failed'));
+  assert.equal(state.activities[0].status,'failed'); assert.equal(state.activities[0].output,'Tool failed'); assert(state.terminal.includes('Tool failed'));
   terminal(state,'x'.repeat(200000)); assert.equal(state.terminal.length,128*1024);
 });

@@ -272,3 +272,21 @@ test('role setting persists and can be disabled without changing login source',t
   assert.ok(!saved.codexAppServer);
   assert.equal(saved.codexLoginSource,'desktop');
 });
+
+test('interleaved output deltas stay with their commands without replaying the aggregate',()=>{
+  const {send,events,controller}=fixture();
+  const command=(id,phase,extra={})=>send(undefined,'item/'+phase,{item:{type:'commandExecution',id,command:'cmd-'+id,...extra}});
+  command('a','started');command('b','started');
+  const delta=(itemId,delta,turnId='r')=>send(undefined,'item/commandExecution/outputDelta',{itemId,delta,turnId});
+  delta('a','first\n');delta('b','second\n');delta('a','ignore','old');delta('a','third\n');
+  command('b','completed',{exitCode:1,aggregatedOutput:null});
+  command('a','completed',{exitCode:0,aggregatedOutput:'first\nthird\nlast\n'});
+  delta('b','late');
+  const state={text:''};
+  for(const event of events) parseActivity('codex',event,state);
+  assert.deepEqual(state.activities.map(t=>[t.id,t.output,t.exitCode]),[['a','first\nthird\nlast\n',0],['b','second\n',1]]);
+  assert.match(state.terminal,/first\nsecond\nthird\n/);
+  assert.equal(state.terminal.match(/first/g).length,1);
+  assert.doesNotMatch(state.terminal,/ignore|late/);
+  controller.abort();
+});

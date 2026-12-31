@@ -17,10 +17,34 @@ function activity(state, id, title, status, paths) {
   if (files?.length) details.paths = files;
   if (item) Object.assign(item, details); else state.activities.push({ id, ...details });
   state.activities = state.activities.slice(-80);
+  return item || state.activities.at(-1);
 }
 function textContent(content) {
-  if (typeof content === 'string') return limit(content, 32000);
-  return (Array.isArray(content) ? content : []).filter(item => item.type === 'text').map(item => item.text || '').join('\n').slice(-32000);
+  if (typeof content === 'string') return content;
+  return (Array.isArray(content) ? content : []).filter(item => item?.type === 'text').map(item => item.text || '').join('\n');
+}
+
+// Keep only the tail in lazy details. The offset is private to the running process.
+const lengths = new WeakMap();
+const maxOutputBytes = 32 * 1024;
+function toolOutput(tool, text, append = false) {
+  if (typeof text !== 'string') return '';
+  const previous = tool.output || '';
+  const offset = lengths.get(tool) || 0;
+  const extendsSnapshot = !append && text.slice(offset - previous.length, offset) === previous;
+  const delta = extendsSnapshot ? text.slice(offset) : text;
+  const value = append ? previous + text : text;
+  lengths.set(tool, append ? offset + text.length : text.length);
+  const bytes = Buffer.from(value);
+  const truncated = bytes.length > maxOutputBytes || (append && tool.outputTruncated);
+  let start = Math.max(0, bytes.length - maxOutputBytes);
+  while ((bytes[start] & 0xc0) === 0x80) start++;
+  tool.output = bytes.toString('utf8', start);
+  tool.outputLines = tool.output ? tool.output.split('\n').length - Number(tool.output.endsWith('\n')) : 0;
+  if (truncated) tool.outputTruncated = true;
+  else delete tool.outputTruncated;
+  if (delta || previous !== tool.output) tool.outputVersion = (tool.outputVersion || 0) + 1;
+  return delta;
 }
 function normalizePlanStatus(raw) {
   const value = String(raw || '').toLowerCase().replace(/[\s-]+/g, '_');
@@ -87,20 +111,24 @@ function parseActivity(engine, event, state) {
       const text = item.text || item.summary?.map(part => part.text || '').join('\n');
       if (text) { thinking(state, id, text, false, event.type === 'item.completed'); changed = true; }
     } else if (item.type === 'command_execution') {
-      state.outputs ||= {}; state.commands ||= {};
-      if (!state.commands[id]) { terminal(state, '\r\n$ ' + (item.command || 'Command') + '\r\n'); state.commands[id] = true; }
-      const output = item.aggregated_output || '';
-      const previous = state.outputs[id] || '';
-      if (output !== previous) terminal(state, output.startsWith(previous) ? output.slice(previous.length) : output);
-      state.outputs[id] = limit(output, 64000);
-      activity(state, id, item.command || 'Command', event.type === 'item.completed' ? (item.exit_code ? 'failed' : 'complete') : 'running');
+      const existing = state.activities?.find(t => t.id === id);
+      const title = item.command || existing?.title || 'Command';
+      if (!existing) terminal(state, '\r\n$ ' + title + '\r\n');
+      const done = event.type === 'item.completed';
+      const tool = activity(state, id, title, done ? (item.exit_code || ['failed','declined'].includes(item.status) ? 'failed' : 'complete') : 'running');
+      if (Number.isInteger(item.exit_code)) tool.exitCode = item.exit_code;
+      if (item.output_delta) terminal(state, toolOutput(tool, item.output_delta, true));
+      else if (item.aggregated_output) terminal(state, toolOutput(tool, item.aggregated_output));
       if (event.type === 'item.completed') terminal(state, '\r\n[Exit ' + (item.exit_code ?? item.status ?? 'complete') + ']\r\n');
       changed = true;
     } else if (['mcp_tool_call', 'file_change', 'web_search'].includes(item.type)) {
       const paths = item.type === 'file_change' ? (item.changes || []).map(change => change.path) : undefined;
       const title = item.type === 'mcp_tool_call' ? [item.server, item.tool].filter(Boolean).join(' / ') : paths ? 'Files: ' + paths.join(', ') : 'Search: ' + (item.query || '');
-      activity(state, id, title, event.type === 'item.completed' ? (item.status === 'failed' || item.error ? 'failed' : 'complete') : 'running', paths);
-      terminal(state, '\r\n[' + title + ']\r\n' + textContent(item.result?.content) + '\r\n'); changed = true;
+      const tool = activity(state, id, title, event.type === 'item.completed' ? (item.status === 'failed' || item.error ? 'failed' : 'complete') : 'running', paths);
+      const result = textContent(item.result?.content ?? item.result) || item.error?.message ||
+        (typeof item.error === 'string' ? item.error : '') || paths?.join('\n') || '';
+      const delta = result ? toolOutput(tool, result) : '';
+      terminal(state, '\r\n[' + title + ']\r\n' + delta + '\r\n'); changed = true;
     }
   }
   if (engine === 'claude') {
@@ -120,18 +148,19 @@ function parseActivity(engine, event, state) {
             if (steps.length) state.plan = steps;
           }
           const detail = block.input?.command || block.input?.file_path || block.input?.path || '';
-          activity(state, block.id, block.name, 'running', [block.input?.file_path, block.input?.path]); terminal(state, '\r\n[' + block.name + '] ' + limit(detail, 4000) + '\r\n'); changed = true;
+          activity(state, block.id, block.input?.command || block.name, 'running', [block.input?.file_path, block.input?.path]); terminal(state, '\r\n[' + block.name + '] ' + limit(detail, 4000) + '\r\n'); changed = true;
         }
       }
     }
     if (event.type === 'user') for (const block of event.message?.content || []) if (block.type === 'tool_result') {
       const item = state.activities?.find(item => item.id === block.tool_use_id);
       if (item) item.status = block.is_error ? 'failed' : 'complete';
-      terminal(state, textContent(block.content) + '\r\n'); changed = true;
+      const output = textContent(block.content);
+      terminal(state, (item ? toolOutput(item, output) : output) + '\r\n'); changed = true;
     }
     if (event.type === 'system' && typeof event.model === 'string') { state.actualModel = event.model; changed = true; }
   }
   if (engine === 'opencode' && event.part?.type === 'reasoning' && event.part.text) { thinking(state, event.part.id || 'reasoning', event.part.text); changed = true; }
   return changed;
 }
-module.exports = { parseActivity, terminal, normalizePlanSteps, recordInteraction };
+module.exports = { parseActivity, terminal, toolOutput, normalizePlanSteps, recordInteraction };

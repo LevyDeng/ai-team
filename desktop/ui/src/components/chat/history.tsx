@@ -7,7 +7,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import stripAnsi from 'strip-ansi'
 import { Activity, ArrowDown, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Image, LoaderCircle, Sparkles, Terminal, Undo2, X } from 'lucide-react'
-import { actionError, desk, type Attachment, type Chat, type Message, type MessageInteraction, type Role } from '@/api/desk'
+import { actionError, desk, type ToolActivity, type Attachment, type Chat, type Message, type MessageInteraction, type Role } from '@/api/desk'
 import { Button } from '@/components/ui/button'
 import { CacheUsageDetails } from './cache-usage'
 
@@ -230,13 +230,80 @@ function previewToolTitle(raw: string) {
   return match ? { shell: true, text: match[2] } : { shell: false, text: raw }
 }
 
-function ToolCall({ title, status }: { title: string; status: string }) {
+function useActivities(chatId: string, message: Message, open: boolean, revision?: string) {
+  const [items, setItems] = useState<ToolActivity[]>([])
+  const [error, setError] = useState('')
+  const running = message.status === 'running'
+  const latest = useRef(revision)
+  useLayoutEffect(() => { latest.current = revision }, [revision])
+  useEffect(() => {
+    if (!open || !desk) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    let loaded: string | undefined
+    const refresh = async () => {
+      const version = latest.current
+      if (version === undefined || loaded !== version) {
+        try {
+          const result = await desk!['message-details'](chatId, message.id, 'activities')
+          if (!active) return
+          loaded = version
+          setItems(result)
+          setError('')
+        } catch {
+          if (!active) return
+          setError('无法读取工具输出，请重新展开。')
+        }
+      }
+      if (running) timer = setTimeout(refresh, 200)
+    }
+    void refresh()
+    return () => { active = false; clearTimeout(timer) }
+  }, [open, chatId, message.id, running])
+  return { items, error }
+}
+
+function ToolOutput({ text, truncated, running, onLog }: {
+  text: string; truncated?: boolean; running: boolean; onLog?: () => void
+}) {
+  const [wrap, setWrap] = useState(true)
+  const [feedback, setFeedback] = useState('')
+  const body = useRef<HTMLPreElement>(null)
+  const follow = useRef(running)
+  useLayoutEffect(() => {
+    const el = body.current
+    if (el && follow.current) el.scrollTop = el.scrollHeight
+  }, [text, wrap])
+  return <div className="tool-call-output">
+    <div className="tool-output-bar">
+      <strong>输出</strong>
+      <Button size="xs" variant="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>自动换行</Button>
+      <Button size="xs" variant="ghost" onClick={async () => {
+        try { await desk!.copy(text); setFeedback('已复制') }
+        catch { setFeedback('复制失败') }
+      }}>{feedback || '复制输出'}</Button>
+      {onLog && <Button size="xs" variant="ghost" onClick={onLog}>任务输出</Button>}
+    </div>
+    <pre ref={body} data-wrap={wrap} onScroll={e => {
+      const el = e.currentTarget
+      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12
+    }}>{text}</pre>
+    {truncated && <small>仅显示末尾内容，可在「任务输出」查看整轮日志。</small>}
+  </div>
+}
+
+function ToolCall({ title, status, output, outputLines, outputTruncated, exitCode, onLog, onExpand }: ToolActivity & {
+  onLog?: () => void; onExpand?: (open: boolean) => void
+}) {
   const [expanded, setExpanded] = useState(false)
+  const text = expanded && output ? stripAnsi(output) : ''
+  const lines = outputLines ?? (output ? output.split('\n').length - Number(output.endsWith('\n')) : 0)
+  const hint = exitCode ? `退出码 ${exitCode}` : status === 'failed' ? '失败' : lines ? `${lines} 行` : ''
   const [feedback, setFeedback] = useState('')
   const statusLabel = ({ running: '运行中', complete: '已完成', failed: '失败', interrupted: '已中断' })[status] || '工具活动'
   const preview = previewToolTitle(title)
   return <div className="tool-call" data-status={status} data-expanded={expanded}>
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <button type="button" aria-expanded={expanded} onClick={() => { setExpanded(!expanded); onExpand?.(!expanded) }}>
       <span className="tool-status-icon" data-status={status} aria-label={statusLabel} title={statusLabel}>
         {status === 'running'
           ? <LoaderCircle size={12} className="working" aria-hidden="true" />
@@ -247,6 +314,7 @@ function ToolCall({ title, status }: { title: string; status: string }) {
               : <Terminal size={12} aria-hidden="true" />}
       </span>
       <code className={preview.shell && !expanded ? 'tool-shell-preview' : undefined}>{expanded ? title : preview.text}</code>
+      <span className="tool-output-hint">{hint}</span>
       <ChevronDown size={13} className="tool-chevron" aria-hidden="true" />
     </button>
     {expanded && <div className="tool-call-actions">
@@ -255,30 +323,23 @@ function ToolCall({ title, status }: { title: string; status: string }) {
         catch { setFeedback('复制失败') }
       }}><Copy aria-hidden="true" />{feedback || '复制命令'}</Button>
     </div>}
+    {text && <ToolOutput text={text} truncated={outputTruncated} running={status === 'running'} onLog={onLog} />}
   </div>
 }
 
-function MessageDetails({ message, chatId }: { message: Message; chatId: string }) {
+function MessageDetails({ message, chatId, onLog }: { message: Message; chatId: string; onLog?: () => void }) {
   const [open, setOpen] = useState(false)
-  const [activity, setActivity] = useState<{ status: string; title: string }[]>()
+  const { items: activity, error: loadError } = useActivities(chatId, message, open)
   const [terminal, setTerminal] = useState<string>()
   const [error, setError] = useState('')
   const count = message.activityCount || 0
   const running = message.status === 'running'
   const failed = message.status === 'failed' || message.status === 'interrupted'
-  useEffect(() => {
-    if (!open || !desk) return
-    let active = true
-    void desk['message-details'](chatId, message.id, 'activities').then((items) => {
-      if (active) { setActivity(items); setError('') }
-    }).catch(() => { if (active) setError('无法读取工具活动。') })
-    return () => { active = false }
-  }, [open, chatId, message.id, count, running])
   return <details className="activity" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{running ? <LoaderCircle className="working" /> : failed ? <CircleAlert /> : <Check />}
       {running ? '执行中' : failed ? '已结束' : '已完成'} · {count} 项工具调用</summary>
     {open && <div className="activity-content">
-      {error && <p role="alert">{error}</p>}
+      {(loadError || error) && <p role="alert">{loadError || error}</p>}
       <div className="activity-heading">
       <Button variant="ghost" size="sm" onClick={async () => {
         if (terminal !== undefined) { setTerminal(undefined); return }
@@ -289,7 +350,7 @@ function MessageDetails({ message, chatId }: { message: Message; chatId: string 
         catch { setError('无法读取任务输出。') }
       }}>{terminal === undefined ? '查看任务输出' : '收起任务输出'}</Button></div>
       {terminal !== undefined && <pre>{terminal}</pre>}
-      {activity?.map((item, index) => <ToolCall key={index} {...item} />)}
+      {activity?.map((item, index) => <ToolCall key={item.id ?? index} {...item} onLog={onLog} />)}
     </div>}
   </details>
 }
@@ -782,7 +843,7 @@ export function MessageRow({
         ...(message.workflowPath || []).map(step => step.title + (step.round ? ' · 第 ' + step.round + ' 轮' : ''))].join(' / ')}</small>}
       {assistant && message.geminiWeb && message.status === 'running' && <GeminiTurn chatId={chatId} messageId={message.id}
         onBindChat={canOpenRole && role?.engine === 'gemini-web' ? () => onOpenRoleSettings!(message.roleId!) : undefined} />}
-      {assistant ? (timeline ? <Timeline message={message} markdown={markdown} /> : <>
+      {assistant ? (timeline ? <Timeline chatId={chatId} onLog={onTaskOutput && (() => onTaskOutput(message))} message={message} markdown={markdown} /> : <>
         {!!message.interactions?.length && <MessageInteractions interactions={message.interactions} />}
         {markdown(displayText || fallbackText)}
       </>) : (message.text ? <p className="plain-message">{message.text}</p> : null)}
@@ -805,7 +866,7 @@ export function MessageRow({
         chatId={chatId} messageId={message.id} projectId={projectId} status={message.status} kind={message.kind}
         captions={imageCaptions} openRequest={imageOpenRequest} onQuotePath={onQuotePath} />}
       {!timeline && message.thinking && <Thinking text={message.thinking} running={message.status === 'running'} />}
-      {!timeline && !!message.activityCount && <MessageDetails chatId={chatId} message={message} />}
+      {!timeline && !!message.activityCount && <MessageDetails onLog={onTaskOutput && (() => onTaskOutput(message))} chatId={chatId} message={message} />}
       {message.workflowProposal && onWorkflowProposal && <Button size="sm" variant="secondary" onClick={() => onWorkflowProposal(message)}>
         {message.workflowProposal.operation === 'create' ? '查看工作流创建稿' : '查看工作流修改稿'}
       </Button>}
@@ -1053,7 +1114,7 @@ export function History({ chat, roles, jump, showWorkflowInstructions, ...action
   </div>
 }
 
-function Timeline({ message, markdown }: { message: Message; markdown: (text: string) => ReactNode }) {
+function Timeline({ message, markdown, chatId, onLog }: { chatId: string; onLog?: () => void; message: Message; markdown: (text: string) => ReactNode }) {
   const blocks = message.blocks!
   const running = message.status === 'running'
   const last = blocks.at(-1)
@@ -1063,6 +1124,11 @@ function Timeline({ message, markdown }: { message: Message; markdown: (text: st
   const tools = steps.filter(b => b.kind === 'tool').length
   const failures = steps.filter(b => b.kind === 'tool' && b.status === 'failed').length
   const [expanded, setExpanded] = useState(false)
+  const [opened, setOpened] = useState<string[]>([])
+  const [visible, setVisible] = useState(!final)
+  const revision = steps.flatMap(b => b.kind === 'tool' && b.id && opened.includes(b.id)
+    ? [b.id, b.outputVersion, b.status] : []).join(':')
+  const { items, error } = useActivities(chatId, message, visible && opened.length > 0, revision)
   const summaryParts = [
     thoughts > 0 ? `${thoughts} 段思考` : '',
     tools > 0 ? `${tools} 项工具` : '',
@@ -1070,7 +1136,7 @@ function Timeline({ message, markdown }: { message: Message; markdown: (text: st
 
   return <div className="message-timeline">
     {steps.length > 0 && <details className="activity execution-steps" data-running={running} open={!final || expanded}
-      onToggle={e => { if (final) setExpanded(e.currentTarget.open) }}>
+      onToggle={e => { setVisible(e.currentTarget.open); if (final) setExpanded(e.currentTarget.open) }}>
       <summary>
         <span className="step-lead-icon" data-status={running ? 'running' : failures > 0 ? 'failed' : 'complete'} aria-hidden="true">
           {running
@@ -1085,8 +1151,14 @@ function Timeline({ message, markdown }: { message: Message; markdown: (text: st
         <ChevronRight size={13} className="step-chevron" aria-hidden="true" />
       </summary>
       <div className="activity-content">
+        {error && <p role="alert">{error}</p>}
         {steps.map((block, index) => {
-          if (block.kind === 'tool') return <ToolCall key={index} title={block.title} status={block.status} />
+          if (block.kind === 'tool') {
+            const id = block.id
+            const detail = id && opened.includes(id) ? items.find(item => item.id === id) : undefined
+            return <ToolCall key={id ?? index} {...block} output={detail?.output} outputTruncated={detail?.outputTruncated}
+              onLog={onLog} onExpand={id ? open => setOpened(ids => open ? [...ids, id] : ids.filter(key => key !== id)) : undefined} />
+          }
           const text = message[block.kind]?.slice(block.start, block.end) || ''
           return block.kind === 'thinking'
             ? <div key={index} className="timeline-item timeline-thinking"><Thinking text={text} running={running && block === last} /></div>

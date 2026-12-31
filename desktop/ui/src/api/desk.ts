@@ -58,8 +58,12 @@ export interface HandoffProposal {
 export interface PlanStep { title: string; status: 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed' }
 export interface MessageInteractionItem { header?: string; question: string; answers: string[]; secret?: boolean }
 export interface MessageInteraction { title: string; status: 'answered' | 'skipped'; items: MessageInteractionItem[] }
+export interface ToolActivity {
+  id?: string; title: string; status: string; exitCode?: number
+  output?: string; outputTruncated?: boolean; outputVersion?: number; outputLines?: number
+}
 export interface Message extends MessageCache {
-  blocks?: ({ kind: 'tool'; title: string; status: string } | { kind: 'thinking' | 'text'; start: number; end: number })[]
+  blocks?: (({ kind: 'tool' } & Omit<ToolActivity, 'output' | 'outputTruncated'>) | { kind: 'thinking' | 'text'; start: number; end: number })[]
   plan?: PlanStep[]
   gitChanges?: {root:string; branch:string; head?:string; base?:string; count?:number; prior:boolean; total:number;
     files:{path:string;status?:string;added?:number;deleted?:number;binary?:boolean}[]}[]
@@ -204,7 +208,7 @@ interface Desk extends ManagementDesk, WorkflowDesk {
   'chat-messages'(id: string, cursor?: { before: string }): Promise<{ messages: Message[]; older: boolean }>
   'codex-approvals'(chatId: string): Promise<CodexInteractionCard[]>
   'codex-decide'(chatId: string, id: string, decision: CodexDecision): Promise<boolean>
-  'message-details'(chatId: string, id: string, field: 'activities'): Promise<{ status: string; title: string }[]>
+  'message-details'(chatId: string, id: string, field: 'activities'): Promise<ToolActivity[]>
   'message-details'(chatId: string, id: string, field: 'terminal'): Promise<string>
   'message-details'(chatId: string, id: string, field: 'task-log'): Promise<MessageCache & { terminal: string }>
   'message-images'(chatId: string, id: string): Promise<{ path: string; name: string; thumbnail?: string; sourcePath?: string }[]>

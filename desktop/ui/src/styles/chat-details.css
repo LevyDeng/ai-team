@@ -240,6 +240,7 @@ button.markdown-image-ref:hover svg { color: var(--brand); }
 .activity .activity-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; background: none; padding: 0; }
 .activity-heading { justify-content: flex-end; }
 .tool-call {
+  min-width: 0; overflow: hidden;
   background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--border-subtle) 88%, transparent);
   border-radius: var(--radius-md);
@@ -254,7 +255,7 @@ button.markdown-image-ref:hover svg { color: var(--brand); }
   background: color-mix(in srgb, var(--danger-soft) 32%, var(--bg-surface));
 }
 .tool-call > button:first-child {
-  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center;
   gap: 8px; padding: 6px 10px; cursor: pointer; text-align: left; font-size: 12px; line-height: 18px;
 }
 .tool-call[data-expanded=true] > button:first-child { align-items: start; }
@@ -521,3 +522,15 @@ button.markdown-image-ref:hover svg { color: var(--brand); }
   line-height: 1.5;
   color: var(--text-muted);
 }
+
+.tool-output-hint { font: 11px/18px var(--font-mono, monospace); color: var(--text-muted); white-space: nowrap; }
+.tool-call[data-status=failed] .tool-output-hint { color: var(--danger); }
+.tool-call-output { border-top: 1px solid var(--border-subtle); background: color-mix(in srgb, black 5%, transparent); }
+.tool-output-bar { display: flex; align-items: center; flex-wrap: wrap; padding: 5px 6px 4px 12px; gap: 2px; }
+.tool-output-bar strong { margin-right: auto; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.tool-output-bar button { font-size: 11px; padding: 3px 6px; min-height: 26px; }
+.tool-output-bar [aria-pressed=true] { color: var(--brand); background: color-mix(in srgb, var(--brand) 9%, transparent); }
+.tool-call-output pre { margin: 0; padding: 6px 12px 12px; max-height: min(36dvh, 260px); overflow: auto; white-space: pre; font-size: 12px; line-height: 1.6; color: var(--text-primary); }
+.tool-call-output pre[data-wrap=true] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-call-output small { display: block; padding: 0 12px 10px; color: var(--text-muted); }
+@media (pointer: coarse) { .tool-output-bar button { min-height: 34px; } }

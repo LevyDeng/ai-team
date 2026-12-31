@@ -222,6 +222,9 @@ function connect(child, {role, session, cwd, prompt, event, approvals, chatId, r
     }
     if (!turnId || p.threadId!==threadId || (p.turnId && p.turnId!==turnId)) return;
     if (method==='serverRequest/resolved') requests.get(p.requestId)?.();
+    if (method==='item/commandExecution/outputDelta' && items.get(p.itemId)?.type==='commandExecution' && typeof p.delta==='string') {
+      event({type:'item.updated',item:{id:p.itemId,type:'command_execution',output_delta:p.delta}});
+    }
     if (method==='item/agentMessage/delta') {
       event({type:'assistant.delta',id:p.itemId,delta:p.delta});
     }

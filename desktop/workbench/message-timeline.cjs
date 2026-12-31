@@ -22,12 +22,14 @@ function record(state, partial = '', textId) {
 }
 function blocks(state,message) {
   const t=state.timeline;
-  if (!t || t.invalid || t.text!==message.text || t.thinking!==(message.thinking||'') || t.blocks.length<2) return;
+  if (!t || t.invalid || t.text!==message.text || t.thinking!==(message.thinking||'') || (t.blocks.length<2 && !t.tools.size)) return;
   const tools=new Map(message.activities.map(tool=>[tool.id,tool]));
   return t.blocks.flatMap(b=>{
     if (b.kind!=='tool') return [{...b}];
     const item=tools.get(b.id);
-    return item ? [{kind:'tool',title:item.title,status:item.status}] : [];
+    if (!item) return [];
+    const {id,title,status,exitCode,outputVersion,outputLines} = item;
+    return [{kind:'tool',id,title,status,exitCode,outputVersion,outputLines}];
   });
 }
 module.exports={record,blocks};

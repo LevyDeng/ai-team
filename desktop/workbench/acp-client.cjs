@@ -1,6 +1,6 @@
 const { StringDecoder } = require('node:string_decoder');
 const { addAbortListener } = require('node:events');
-const { terminal, normalizePlanSteps, recordInteraction } = require('./activity.cjs');
+const { terminal, toolOutput, normalizePlanSteps, recordInteraction } = require('./activity.cjs');
 const { parseCursorModel, formatCursorModel } = require('./chat-settings.js');
 function reasoningOption(options) {
   const selects = (Array.isArray(options) ? options : []).filter(option => Array.isArray(option?.options));
@@ -375,8 +375,18 @@ class AcpClient {
         if(!tool){tool={id:item.toolCallId,title:item.title || item.kind || 'Tool',status:'running'};this.state.activities.push(tool);}
         if(item.title)tool.title=item.title;if(item.status)tool.status=({pending:'running',in_progress:'running',completed:'complete',failed:'failed'})[item.status] || item.status;
         this.state.activities=this.state.activities.slice(-80);
-        const output=(Array.isArray(item.content)?item.content:[]).filter(block=>block.type==='content' && block.content?.type==='text').map(block=>block.content.text).join('\n');
-        terminal(this.state,'\r\n['+tool.title+' · '+tool.status+']\r\n'+output.slice(-32000)+'\r\n');
+        // ACP content arrays replace the previous snapshot. Status-only updates retain it.
+        const content = Array.isArray(item.content) ? item.content.flatMap(block => {
+          if (block.type === 'content' && block.content?.type === 'text') return [block.content.text];
+          if (block.type === 'diff') return [block.path];
+          return [];
+        }).join('\n') : undefined;
+        const raw = item.rawOutput;
+        const fallback = typeof raw === 'string' ? raw : [raw?.stdout, raw?.stderr, raw?.output, raw?.text]
+          .filter(value => typeof value === 'string').join('\n');
+        const delta = toolOutput(tool, content || fallback || content);
+        if (Number.isInteger(raw?.exitCode)) tool.exitCode = raw.exitCode;
+        terminal(this.state,'\r\n['+tool.title+' · '+tool.status+']\r\n'+delta+'\r\n');
       }
       require('./message-timeline.cjs').record(this.state);
       this.update();return;

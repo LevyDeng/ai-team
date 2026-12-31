@@ -399,7 +399,7 @@ class Agents {
       message.note = redact(message.note); message.activity = state.activity; message.thinking = redact(state.thinking);
       const terminalView = discussion.project(state.terminal || '', context.discussion).text;
       message.terminal = redact(invitations.project(terminalView, context.invitationOffer).text);
-      message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.paths && { paths: item.paths.map(redact) }) }));
+      message.activities = (state.activities || []).map(item => ({ ...item, title: redact(item.title), ...(item.output && {output: redact(item.output)}), ...(item.paths && { paths: item.paths.map(redact) }) }));
       if (state.plan?.length) message.plan = state.plan.map(step => ({ title: redact(step.title), status: step.status }));
       if (state.interactions?.length) {
         message.interactions = state.interactions.map(entry => ({
