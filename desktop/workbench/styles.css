@@ -1,3 +1,4 @@
+@import "./session-recovery.css";
 :root { color-scheme:light;--green:#17a74e;--green-dark:#108339;--primary-hover:#108339;--green-soft:#e5f5e9;--ink:#20242b;--muted:#7c828c;--line:#e8eaee;--side:#fafbfc;--bubble:#f4f5f7;--canvas:#fff;--rail:#f6f7f9;--surface:#fafbfc;--raised:#f4f5f7;--border:#dfe3e7;--hover:#f2f5f3;--selected:#e0f4e6;--user-bubble:#dff5e4;--accent-ink:#27613e;--muted-green:#617066;--accent-border:#cbe4d3;--code:#e6e9ed;--warning:#9e6335;--warning-bg:#fff7ed;--banner:#f4f9f5;--focus-ring:#60bd7d; }
 .input-queue { border:1px solid var(--border);border-radius:9px;background:var(--surface);margin:0 0 8px;padding:6px 10px; }
 .file-entry { display:flex;align-items:center;gap:4px; }

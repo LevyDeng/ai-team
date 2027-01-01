@@ -1,0 +1,20 @@
+button.reset-failed-session {
+  background: #117342;
+  border: 1px solid light-dark(transparent, #65ba89);
+  color: #fff;
+  font-weight: 600;
+}
+
+button.reset-failed-session:enabled:hover {
+  background: #0c6036;
+}
+
+.message-footer:has(.reset-failed-session:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.message-footer button.reset-failed-session {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 13px;
+}

@@ -111,7 +111,7 @@ export function RunConversation({ chat, run, roles, onTaskOutput, close }: {
         </details>}
         {detail.terminal && <details><summary>查看完整任务输出</summary><pre>{stripAnsi(detail.terminal)}</pre></details>}
         {canResetSession && <div className="workflow-actions">
-          <Button type="button" size="sm" variant="outline" disabled={loading || sessionReset} onClick={async () => {
+          <Button type="button" size="sm" className="reset-failed-session" disabled={loading || sessionReset} onClick={async () => {
             if (!desk || !detail.message.nativeSession?.id) return
             setDetailError(''); setDetailNotice('')
             try {

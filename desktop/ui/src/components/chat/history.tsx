@@ -682,7 +682,7 @@ export function MessageRow({
         </Button>}
         {showModelAction && <Button type="button" size="sm" variant="outline" disabled={actionBusy}
           onClick={() => onOpenRoleSettings!(message.roleId!)}>选择本对话模型</Button>}
-        {showSessionResetAction && <Button type="button" size="sm" variant="outline" disabled={actionBusy}
+        {showSessionResetAction && <Button type="button" size="sm" className="reset-failed-session" disabled={actionBusy}
           onClick={() => void handleSessionReset()}>重新建立原生会话</Button>}
       </div>}
       {actionStatus && <p role="status">{actionStatus}</p>}

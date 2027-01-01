@@ -447,6 +447,13 @@ async function verifyEmptyCodexSession(page, store, emit, chat) {
   try {
     await untilPage(page, message + '?.textContent.includes("Codex 会话文件为空")');
     await untilPage(page, 'Boolean(' + button + ')');
+    assert(await page(`(() => {
+      const reset = ${button};
+      const style = getComputedStyle(reset);
+      const [r, g, b] = style.backgroundColor.match(/[0-9]+/g).map(Number);
+      return g > r && g > b && style.color === 'rgb(255, 255, 255)' &&
+        reset.getBoundingClientRect().height >= 28 && !reset.disabled;
+    })()`), 'Session recovery should be a visible green action with white text');
     await page('window.fixtureSessionConfirm = window.confirm; window.confirm = () => false; void 0;');
     await page('(' + button + ').click()');
     assert.equal(chat.nativeSessions[roleId].id, id);
@@ -1576,6 +1583,13 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--session-recovery-only')) {
+    const { chat } = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
+    emit();
+    await verifyEmptyCodexSession(evaluate, store, emit, chat);
+    console.log('Session recovery smoke passed (' + mode + ')');
+    return;
+  }
   if (process.argv.includes('--phone-expiry-only')) {
     require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
     emit();

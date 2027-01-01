@@ -596,7 +596,7 @@ function renderMessages() {
         login.onclick = () => action(() => loginRole(m.roleId)); element.querySelector('.message-footer').append(login);
         const model = document.createElement('button'); model.type = 'button'; model.className = 'quiet select-task-model'; model.textContent = '选择本对话模型'; model.hidden = true;
         model.onclick = () => openChatRole(m.roleId); element.querySelector('.message-footer').append(model);
-        const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'quiet reset-failed-session'; reset.textContent = '重新建立原生会话'; reset.hidden = true;
+        const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'reset-failed-session'; reset.textContent = '重新建立原生会话'; reset.hidden = true;
         reset.onclick = () => action(async () => {
           const expected = reset.dataset.sessionId;
           if (!expected || !confirm(`为「${m.roleName}」重新建立本对话的原生会话？聊天记录会保留，下次手动发送时使用新会话。`)) return;
@@ -3661,7 +3661,7 @@ async function openWorkflowMessageDetails(view,id) {
   }
   if (message.nativeSession?.id&&['NATIVE_SESSION_MISSING','NATIVE_SESSION_MISMATCH','NATIVE_SESSION_EMPTY'].includes(message.errorCode)) {
     const button=document.createElement('button');
-    button.type='button';button.textContent='重新建立本次运行的会话';
+    button.type='button';button.className='reset-failed-session';button.textContent='重新建立本次运行的会话';
     button.onclick=()=>action(async()=>{
       if (!view.current()) return;
       await invokeWorkflow('group-session-reset',c.id,runId,id,message.nativeSession.id);

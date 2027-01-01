@@ -37,6 +37,7 @@ import './styles/workspace-tools.css'
 import './styles/mobile-v2.css'
 import './styles/git.css'
 import '../../workbench/resource-ui.css'
+import '../../workbench/session-recovery.css'
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function subscribeColorScheme(notify: () => void) {
