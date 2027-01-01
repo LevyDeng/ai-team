@@ -40,6 +40,7 @@
     return Math.floor(seconds/60)+' 分 '+seconds%60+' 秒';
   };
   const who=t=>[t.projectName,t.chatName,t.roleName].filter(Boolean).join(' · ')||'未关联的任务';
+  const waitingHint='资源充足时自动放行';
   const section=(title,...children)=>wrap('section',el('h3','heading',title),...children);
   const notice=(label,detail,grade)=>{
     const box=wrap('notice',el('strong',null,label),detail && hint(detail));
@@ -202,9 +203,12 @@
   }
   function queue(ui) {
     const {active,waiting}=ui.data;
-    return wrap('stack',section('等待中 · '+waiting.length,...(waiting.length?waiting.map(q=>requestRow(ui,q,true)):[hint('没有正在等待的预约。')])),
+    const pending=wrap('section',wrap('row',el('h3','heading','等待中 · '+waiting.length),waiting.length>0 && hint(waitingHint)));
+    if (waiting.length) pending.append(...waiting.map(q=>requestRow(ui,q,true)));
+    else pending.append(hint('没有正在等待的预约。'));
+    return wrap('stack',pending,
       section('使用中 · '+active.length,...(active.length?active.map(q=>requestRow(ui,q,false)):[hint('当前没有生效的预约。')])),
-      hint('预约只协调参与排队的任务。其他程序仍可使用硬件，工作台不会强制暂停或关闭它们。'));
+      hint('预约仅协调排队任务，不会暂停或关闭其他程序。'));
   }
 
   function reports(ui) {
@@ -419,7 +423,9 @@
         if (banner) {
           banner.hidden=!delay;
           if (delay) {
-            banner.textContent=(delay.roleName || '当前任务')+' 正在等待资源 · '+(names[delay.type]||'任务')+' · '+delay.reason+'　查看队列';
+            banner.textContent=waitingHint;
+            banner.setAttribute('aria-haspopup','dialog');
+            banner.title=[delay.roleName || '当前任务',names[delay.type] || '任务',delay.reason,'查看预约队列'].filter(Boolean).join(' · ');
             banner.onclick=()=>open(delay.locationId,'queue');
           }
         }

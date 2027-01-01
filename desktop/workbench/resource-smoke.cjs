@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {setTimeout:wait} = require('node:timers/promises');
 const {createResourceTools} = require('./resource-tools.cjs');
+const waitingHint='资源充足时自动放行';
+const queueHints=async page=>(await page('[...document.querySelectorAll(".rs-body .rs-hint")].map(e=>e.textContent)'))
+  .filter(text=>text===waitingHint).length;
 
 async function until(page,expression) {
   for (let i=0;i<200;i++) {
@@ -22,7 +25,7 @@ const layout=async page=>{
 
 async function phoneTest(bridge,mode,shot) {
   const {BrowserWindow}=require('electron');
-  const connection=await bridge.start({port:0,bindHost:'127.0.0.1',persist:false});
+  const connection=await bridge.start({port:Number(process.env.AI_TEAM_RESOURCE_SMOKE_PORT || 0),bindHost:'127.0.0.1',persist:false});
   const base='http://127.0.0.1:'+connection.port;
   const pair=await bridge.createPairing({mode:'lan',baseUrl:base});
   const win=new BrowserWindow({show:false,frame:false,width:390,height:844,useContentSize:true,
@@ -59,6 +62,7 @@ async function phoneTest(bridge,mode,shot) {
       for (const key of ['tasks','queue','reports','machines']) {
         await tab(page,key);
         await layout(page);
+        if (key==='queue') assert.equal(await queueHints(page),1);
       }
       const close=await page('(()=>{const b=document.querySelector(".rs-close"),r=b.getBoundingClientRect();'+
         'return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()');
@@ -186,7 +190,7 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
   store.save();
   emit();
   const make=(source,role)=>createResourceTools({store,center,chatId:source.id,projectId:project.id,role});
-  const a=make(peer,roles[0]),b=make(chat,roles[1]);
+  const a=make(peer,roles[0]),b=make(chat,roles[1]),c=make(chat,roles[2]);
   const errors=[];
   window.webContents.on('console-message',event=>{if (event.level==='error') errors.push(event.message);});
   try {
@@ -196,12 +200,19 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
     const pending=await b.call('resource_request',{type:'custom',resources:['keyboard','screen'],reason:'Check game UI',waitSeconds:0});
     assert.equal(start.status,'active');
     assert.equal(pending.status,'waiting');
+    const second=await c.call('resource_request',{type:'desktop',waitSeconds:0});
+    assert.equal(second.status,'waiting');
     await until(page,'!document.querySelector("#resource-delay").hidden');
+    assert.equal(await page('document.querySelector("#resource-delay").textContent'),waitingHint);
+    assert.ok((await page('document.querySelector("#resource-delay").title')).includes(pending.reasons[0]));
     await shot('entry');
     await click(page,'#resource-delay');
-    await until(page,'!!document.querySelector(".rs-warning")');
+    await until(page,'document.querySelectorAll(".rs-warning").length===2');
+    assert.equal(await queueHints(page),1);
     await layout(page);
     await shot('queue');
+    await phoneTest(phoneBridge,mode,shot);
+    await c.call('resource_release',{id:second.id});
     await click(page,'[data-key$=priority]');
     await click(page,'.rs-confirm-action');
     await until(page,'document.querySelector(".rs-body").textContent.includes("恢复顺序")');
@@ -211,6 +222,7 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
     await click(page,'[data-key$=cancel]');
     await click(page,'.rs-confirm-action');
     await until(page,'!document.querySelector(".rs-warning")');
+    assert.equal(await queueHints(page),0);
     await a.call('resource_release',{id:start.id});
     const test=await b.call('resource_request',{type:'benchmark',reason:'Frame rate fixture',waitSeconds:0});
     if (test.status==='waiting') await center.rpc({action:'start',id:test.id,confirm:true});
@@ -244,7 +256,6 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
       await tab(page,'overview');
       await shot('overview');
     }
-    await phoneTest(phoneBridge,mode,shot);
     await page('window.desk["theme-set"]("dark")');
     await wait(400);
     await shot('dark');
@@ -256,6 +267,6 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
     console.error('Resource center renderer errors:',errors);
     await shot('failure');
     throw error;
-  } finally {a.session.close();b.session.close();center.close();}
+  } finally {a.session.close();b.session.close();c.session.close();center.close();}
 }
 module.exports={run};
