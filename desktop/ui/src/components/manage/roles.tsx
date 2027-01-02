@@ -33,9 +33,9 @@ const dutyExamples = [
 ]
 const engineLabel = (id?: string) => engines.find(([value]) => value === id)?.[1] || id
 
-export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
+export function RolesPage({ snapshot, openLogin, openUsage, startTrial, onSelectRole }: {
   snapshot: WorkspaceSnapshot; openLogin: (result: LoginResult) => void; openUsage?: (roleName: string) => void;
-  startTrial?: (roleId: string) => Promise<void>
+  startTrial?: (roleId: string) => Promise<void>; onSelectRole?: (roleId?: string) => void
 }) {
   const [priorities, setPriorities] = useState(false)
   const [{ selected, version: editorVersion }, setSelection] = useState<{ selected?: string; version: number }>({ version: 0 })
@@ -47,6 +47,7 @@ export function RolesPage({ snapshot, openLogin, openUsage, startTrial }: {
     setSelection((current) => current.version === editorVersion ? { ...current, selected: id } : current)
   }
   const role = selected === '' ? undefined : snapshot.roles.find((item) => item.id === selected) || snapshot.roles[0]
+  useEffect(() => { onSelectRole?.(role?.id) }, [role?.id, onSelectRole])
   // Reset the form when deletion selects a fallback, but keep it mounted when a new role gets its ID.
   const editorKey = selected === '' || selected === role?.id ? editorVersion : editorVersion + ':' + (role?.id || '')
   return <>

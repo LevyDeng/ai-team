@@ -13,6 +13,23 @@ const { createGatewayServer } = require('../../server/mcp-oauth-gateway/gateway.
 const HTTP = 'http' + '://';
 const HTTPS = 'https' + '://';
 const LOCAL_HOST = '127.0.0.1';
+// WHATWG Fetch blocks these ports even on loopback, which can flake ephemeral port:0 tests.
+const FETCH_BLOCKED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
+  101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
+  389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+  636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+  6665, 6666, 6667, 6668, 6669, 6697, 10080,
+]);
+
+async function startFetchableBridge(bridge, options = {}) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await bridge.start({ port: 0, bindHost: LOCAL_HOST, ...options });
+    if (!FETCH_BLOCKED_PORTS.has(bridge.listeningPort)) return;
+    await bridge.stop({ persist: false });
+  }
+  throw new Error('Could not bind a fetch-compatible ephemeral port.');
+}
 
 async function drain(res) {
   await res.body?.cancel().catch(() => {});
@@ -198,7 +215,7 @@ test('PhoneBridge caches LAN address enumeration across status() calls and refre
 
 test('PhoneBridge pairing, undefined RPC arg restoration, method guards, and WebSocket revocation', async t => {
   const { bridge, calls } = createTestBridge(t);
-  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(bridge);
   const port = bridge.listeningPort;
   const base = `${HTTP}${LOCAL_HOST}:${port}`;
 
@@ -349,7 +366,7 @@ test('PhoneBridge public tunnel sync and MCP gateway /app/ HTTP + WebSocket prox
     },
   };
   const { bridge, dir } = createTestBridge(t, { mcpTunnels: fakeMcpTunnels });
-  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(bridge);
 
   // Configure public domain & generate public HTTPS pairing URL
   const domain = `${HTTPS}mcp.example.invalid`;
@@ -451,7 +468,7 @@ test('PhoneBridge keys survive a restart, warn before expiry, and renew without 
   await bridge.close();
 
   const { bridge: restarted } = createTestBridge(t, { data: dir });
-  await restarted.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(restarted);
   const port = restarted.listeningPort;
   const base = `${HTTP}${LOCAL_HOST}:${port}`;
   const login = value => fetch(`${base}/api/key-login`, {
@@ -487,8 +504,9 @@ test('PhoneBridge keys survive a restart, warn before expiry, and renew without 
   assert.equal((await drain(await login(key))).status, 403);
   assert.equal((await fetch(`${base}/api/session`, { headers: { Cookie: cookie } }).then(res => res.json())).authenticated, false);
 
+  const beforeRenew = Date.now();
   const renewed = restarted.renewDeviceKey(id).devices.find(row => row.id === id);
-  assert.ok(renewed.expiresAt >= Date.now() + 30 * day - 100);
+  assert.ok(renewed.expiresAt >= beforeRenew + 30 * day - 100);
   const extended = restarted.renewDeviceKey(id, 2).devices.find(row => row.id === id);
   assert.equal(extended.expiresAt - renewed.expiresAt, 2 * day);
   assert.equal((await drain(await login(key))).status, 200);
@@ -502,7 +520,7 @@ test('PhoneBridge dismisses only the displayed expiry and limits phones to their
   const { id, expiresAt } = bridge.createDeviceKey({ name: 'Other Phone', days: 1 });
   const other = { id, expiresAt };
   const notice = (instance, id) => instance.status().devices.find(device => device.id === id);
-  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(bridge);
   const port = bridge.listeningPort;
   const base = `${HTTP}${LOCAL_HOST}:${port}`;
   const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
@@ -548,7 +566,7 @@ test('PhoneBridge migrates existing device credentials to a fixed expiry', async
   const [device] = bridge.status().devices;
   assert.ok(device.expiresAt > Date.now());
   assert.equal(JSON.parse(fs.readFileSync(configFile, 'utf8')).devices[0].expiresAt, device.expiresAt);
-  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(bridge);
   const response = await fetch(`${HTTP}${LOCAL_HOST}:${bridge.listeningPort}/api/session`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -571,7 +589,7 @@ test('Paired phones stream only videos linked by replies in local project roots'
     { id: 'm', kind: 'assistant', text: 'Result [clip](clip.mp4) [bad](invalid.mp4) [outside](../outside.mp4)' },
     { id: 'other', kind: 'assistant', text: 'No video here.' },
   ] });
-  await bridge.start({ port: 0, bindHost: LOCAL_HOST });
+  await startFetchableBridge(bridge);
   const base = HTTP + LOCAL_HOST + ':' + bridge.listeningPort;
   const pairing = await bridge.createPairing({ mode: 'lan' });
   const paired = await fetch(base + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' },

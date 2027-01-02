@@ -79,7 +79,7 @@ function argumentsFor(role,session,openCodeFlags) {
   if (role.engine === 'codex') {
     const permission = role.permission || 'workspace-write';
     if (!['read-only', 'workspace-write', 'danger-full-access'].includes(permission)) throw new Error('Unsupported Codex permission mode.');
-    const args = session?.resumed?['-a','never','-c','sandbox_mode='+JSON.stringify(permission),'exec','resume',session.id,'--json','--skip-git-repo-check']:['-a', 'never', 'exec', '--json', '--skip-git-repo-check', ...(session?[]:['--ephemeral']), '--sandbox', permission];
+    const args = session?.resumed?['-a','never','-c','sandbox_mode='+JSON.stringify(permission),'exec','resume',session.id,'--json','--skip-git-repo-check','-c','approval_policy="never"']:['-a', 'never', 'exec', '--json', '--skip-git-repo-check', ...(session?[]:['--ephemeral']), '--sandbox', permission];
     // Native account WebSockets may bypass HTTP proxy handling. Use the supported HTTP/SSE transport per invocation.
     if (!role.provider || role.provider === 'native') args.unshift('-c', 'model_provider="relay_native_http"', '-c', 'model_providers.relay_native_http.name="OpenAI"', '-c', 'model_providers.relay_native_http.requires_openai_auth=true', '-c', 'model_providers.relay_native_http.wire_api="responses"', '-c', 'model_providers.relay_native_http.supports_websockets=false');
     if(role.provider==='native'&&(session?.disableRequestCompression||session?.record?.disableRequestCompression))args.unshift('-c','features.enable_request_compression=false');

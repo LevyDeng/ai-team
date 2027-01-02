@@ -440,6 +440,7 @@ code, pre { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace
 .rail { align-content: start; padding: 10px 4px; gap: 5px; }
 @media (min-width: 961px) {
   .rail:has(> :is(.rail-phone, .rail-landscape)) { grid-template-rows: repeat(5, max-content) minmax(46px, 1fr); }
+  .rail:has(> .rail-memory):has(> :is(.rail-phone, .rail-landscape)) { grid-template-rows: repeat(6, max-content) minmax(46px, 1fr); }
   .rail > :is(.rail-phone, .rail-landscape) { align-self: end; }
 }
 .rail button { width: 46px; height: 46px; flex-direction: column; gap: 2px; padding: 0; font-size: 11px; }

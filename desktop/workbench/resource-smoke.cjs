@@ -238,6 +238,13 @@ async function run({window,mode,store,emit,agents,phoneBridge,evaluate:page}) {
     await layout(page);
     await click(page,'.rs-close');
     await until(page,'!document.querySelector(".rs-center")');
+    if (mode==='v2') {
+      await click(page,'.tools-buttons button[title=任务输出]');
+      await until(page,'!!document.querySelector(".tools-drawer")');
+      assert.equal(await page('getComputedStyle(document.querySelector(".rs-toggle .rs-now")).display'),'none');
+      await click(page,'.tools-buttons button[aria-expanded]');
+      await until(page,'!document.querySelector(".tools-drawer")');
+    }
     await click(page,'.rs-toggle');
     await until(page,'document.querySelector(".rs-tabs [data-key=overview]")?.getAttribute("aria-pressed")==="true"');
     await until(page,'!!document.querySelector(".rs-plot svg path")');

@@ -445,6 +445,7 @@
       text.remove();
       count.remove();
     };
+    clear.refresh=()=>{void update();};
     window.addEventListener('pagehide',clear,{once:true});
     return clear;
   }

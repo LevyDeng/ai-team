@@ -32,6 +32,26 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
           document.querySelector('#phone-connect-open').getBoundingClientRect().bottom<=innerHeight &&
           !!document.querySelector('#sidebar-bottom #usage-center-open')`),true);
       } finally { window.setContentSize(...size); }
+    } else {
+      const size=window.getContentSize();
+      try {
+        window.setContentSize(size[0],650);
+        await until('window.innerHeight<=660');
+        assert.equal(await evaluate(`document.querySelectorAll('button[aria-label="记忆中心"]').length===1 &&
+          !!document.querySelector('.rail button[title="位置"] + .rail-memory + button[title="设置"]') &&
+          !document.querySelector('.titlebar button[aria-label="记忆中心"]') &&
+          document.querySelector('.rail .rail-phone').getBoundingClientRect().bottom<=innerHeight`),true);
+      } finally { window.setContentSize(...size); }
+      await evaluate('document.querySelector(".rail button[title=角色]").click()');
+      await until('!!document.querySelector(".role-tree")');
+      await evaluate('document.querySelector(".rail .rail-memory").click()');
+      await done('本会话角色');
+      assert.equal(await evaluate(dialog+'.querySelector(".mem-tabs button[aria-pressed=true]")?.textContent'),'生效范围');
+      assert.equal(await evaluate(dialog+'.querySelector("select[aria-label=选择角色]")?.value'),roles[0].id);
+      await press('关闭');
+      await until('!document.querySelector("dialog.mem-center")');
+      await evaluate('document.querySelector(".rail button[title=项目]").click()');
+      await until('!document.querySelector(".project-workspace").hidden');
     }
     await evaluate('document.querySelector("'+entry+'").click()');
     await done('总开关已关闭');

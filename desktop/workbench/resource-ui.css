@@ -121,7 +121,7 @@ dialog.rs-confirm { height:auto; max-height:90dvh; overflow:auto; width:min(390p
   .rs-toggle .rs-now { display:none }
   .rs-toggle .rs-count { position:absolute; top:-4px; right:-4px }
 }
-body:has(#tools-panel:not([hidden])) .rs-now { display:none }
+body:has(#tools-panel:not([hidden]), .tools-drawer) .rs-now { display:none }
 @media(max-width:720px) {
   .titlebar>.rs-toggle { display:none }
   dialog.rs-center { width:100vw; height:100dvh; max-width:100%; max-height:100%; border:0; border-radius:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) }

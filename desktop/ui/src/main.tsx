@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, Brain } from 'lucide-react'
 import '../../workbench/memory-policy.js'
@@ -75,6 +75,7 @@ function App() {
   const [query, setQuery] = useState('')
   const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
   const [page, setPage] = useState<Page>('projects')
+  const [selectedRoleId, setSelectedRoleId] = useState<string>()
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
   const [login, setLogin] = useState<LoginResult>()
   const [mobilePhoneKey, setMobilePhoneKey] = useState<PhoneKeyState | null>(null)
@@ -135,9 +136,20 @@ function App() {
         .some(value => value.toLowerCase().includes(needle))))
   const chat = chats.find((item) => item.id === selectedChat) || filtered[0] || chats[0]
   const resourceTrigger = useRef<HTMLButtonElement>(null)
+  const resourceChat = useRef<string | undefined>(undefined)
+  resourceChat.current = showingChat ? chat?.id : undefined
+  const resourceRefresh = useRef<(() => void) | undefined>(undefined)
   useEffect(() => {
     if (connection !== 'ready' || !resourceTrigger.current) return
-    return window.deskResources.mount(resourceTrigger.current, () => showingChat ? chat?.id : undefined)
+    const cleanup = window.deskResources.mount(resourceTrigger.current, () => resourceChat.current)
+    resourceRefresh.current = cleanup?.refresh
+    return () => {
+      resourceRefresh.current = undefined
+      cleanup?.()
+    }
+  }, [connection])
+  useEffect(() => {
+    if (connection === 'ready') resourceRefresh.current?.()
   }, [connection, showingChat, chat?.id])
   // Keep the current workspace stable when concurrent Git tasks reorder the conversation list.
   useEffect(() => {
@@ -383,19 +395,29 @@ function App() {
       {desk?.isMobileWeb && showingChat && chat && <Button ref={mobileReading.readingToggle} variant="ghost" size="icon-sm"
         aria-label="阅读模式" title="阅读模式" aria-pressed={mobileReading.reading}
         onClick={() => { setSidebarOpen(false); mobileReading.toggleReading(true) }}><BookOpen aria-hidden="true" /></Button>}
-      {desk?.memory && !desk.isMobileWeb && <Button variant="ghost" size="icon-sm" title="记忆中心" aria-label="记忆中心"
-        aria-haspopup="dialog" onClick={() => window.deskMemory.open({ projectId: project?.id, chatId: chat?.id })}><Brain /></Button>}
       <WorkbenchMenu settings={snapshot?.settings} triggerRef={menuTrigger} openUsage={() => openUsage()} />
       {mobileLayout && showingChat && <div className="mobile-tools-slot" ref={setToolsSlot} inert={sidebarOpen} />}
     </header>
     <nav className="rail" aria-label="工作区">
-      {pages.map(({ id, label, Icon }) => <Button key={id} variant="ghost" title={label}
-        aria-label={id === 'settings' && settingsHasUpdate ? label + (sourceUpdateAvailable ? '，有应用更新' : '，有可用更新') : undefined}
-        aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
-        onClick={() => navigate(id)}>
-        <Icon aria-hidden="true" /><span>{label}</span>
-        {id === 'settings' && settingsHasUpdate && <i className="source-update-dot" aria-hidden="true" />}
-      </Button>)}
+      {pages.map(({ id, label, Icon }) => <Fragment key={id}>
+        {id === 'settings' && desk?.memory && !desk.isMobileWeb && <Button className="rail-memory" variant="ghost"
+          title="记忆中心" aria-label="记忆中心" aria-haspopup="dialog"
+          onClick={() => window.deskMemory.open({
+            projectId: project?.id,
+            chatId: chat?.id,
+            roleId: page === 'roles' ? (selectedRoleId || snapshot?.roles[0]?.id) : undefined,
+            tab: page === 'roles' ? 'scope' : 'library',
+          })}>
+          <Brain aria-hidden="true" /><span>记忆</span>
+        </Button>}
+        <Button variant="ghost" title={label}
+          aria-label={id === 'settings' && settingsHasUpdate ? label + (sourceUpdateAvailable ? '，有应用更新' : '，有可用更新') : undefined}
+          aria-current={page === id && !(id === 'settings' && settingsSection === 'phone' && !desk?.isMobileWeb) ? 'page' : undefined}
+          onClick={() => navigate(id)}>
+          <Icon aria-hidden="true" /><span>{label}</span>
+          {id === 'settings' && settingsHasUpdate && <i className="source-update-dot" aria-hidden="true" />}
+        </Button>
+      </Fragment>)}
       {desk?.isMobileWeb ? <MobileLandscapeButton /> : <Button className="rail-phone" variant="ghost" title="手机连接" aria-label="手机连接"
         aria-current={page === 'settings' && settingsSection === 'phone' ? 'page' : undefined}
         onClick={() => navigate('settings', 'phone')}>
@@ -408,7 +430,7 @@ function App() {
       onClick={event => {
         if (sidebarOpen && (event.target as Element).closest('.management-list button:not(.role-tree-control)')) setSidebarOpen(false)
       }}>
-      {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} />}
+      {page === 'roles' && <RolesPage snapshot={snapshot} openLogin={(result) => void openLogin(result)} openUsage={openUsage} startTrial={startTrial} onSelectRole={setSelectedRoleId} />}
       {page === 'skills' && <SkillsPage snapshot={snapshot} />}
       {page === 'locations' && <LocationsPage snapshot={snapshot} />}
       {page === 'settings' && <SettingsPage snapshot={snapshot}
