@@ -196,12 +196,25 @@ async function diff(repo, state, input) {
   }
   if (!['staged','working','untracked'].includes(scope)) throw new Error('请选择要查看的变更。');
   const file = path === undefined ? null : fileFrom(state, path);
+  // The status token describes the index and file states, not the contents of
+  // an already dirty file. Keep a separate digest of the full, uncut diff.
+  const options = [...diffOptions,'--full-index','--src-prefix=a/','--dst-prefix=b/','--unified=3'];
+  let patch;
   if (scope === 'untracked') {
     if (!file?.untracked) throw new Error(stale);
-    return preview(repo, ['diff','--no-index', ...diffOptions,'--','/dev/null',file.path], {accept:[0,1]});
+    // Even after "--", diff --no-index interprets a lone dash as stdin.
+    const filename = file.path === '-' ? './-' : file.path;
+    patch = await preview(repo, ['diff','--no-index', ...options,'--','/dev/null',filename], {accept:[0,1]});
+  } else {
+    const staged = scope === 'staged';
+    if (file && (file.untracked || (staged ? file.x === '.' || file.conflict : file.y === '.' && !file.conflict))) throw new Error(stale);
+    // A combined conflict diff can be identical for either parent's resolution.
+    // Compare with HEAD so the preview shows the actual result to be committed.
+    const base = staged ? ['--cached'] : file?.conflict && state.head ? [state.head] : [];
+    const paths = !staged && file ? [file.path] : diffPaths(file);
+    patch = await preview(repo, ['diff', ...options, ...base,'--', ...paths]);
   }
-  const staged = scope === 'staged' ? ['--cached'] : [];
-  return preview(repo, ['diff', ...diffOptions, ...staged,'--', ...diffPaths(file)]);
+  return {...patch, token:state.token};
 }
 
 async function compare(repo, base, head, direct = false) {
@@ -243,6 +256,21 @@ async function mutate(repo, state, input) {
     const file = fileFrom(state, input.path);
     if (action === 'stage') {
       if (file.conflict) confirmed(input);
+      if (input.digest !== undefined) {
+        const patch = await diff(repo, state, {scope:file.untracked ? 'untracked' : 'working',path:file.path});
+        if (patch.digest !== input.digest) {
+          throw new Error('文件内容已变化，未暂存。请刷新并重新查看差异后再暂存。');
+        }
+        // Apply only the bytes produced by Git here, never a client-supplied patch.
+        // A concurrent save after validation stays unstaged. Conflict resolution,
+        // gitlinks and patches that cannot round-trip as text need native git add.
+        if (!file.conflict && !file.submodule && !patch.truncated && patch.text &&
+            !/^Binary files .* differ$/m.test(patch.text) && hash(patch.text) === patch.digest) {
+          const strip = file.untracked && file.path === '-' ? '-p2' : '-p1';
+          await repo.read(['apply','--cached','--whitespace=nowarn',strip,'-'],{input:patch.text});
+          return {ok:true};
+        }
+      }
       await repo.read(['add','--',file.path]);
     } else if (action === 'unstage') {
       if (file.x === '.' || file.untracked || file.conflict) throw new Error('请选择已暂存的文件。');

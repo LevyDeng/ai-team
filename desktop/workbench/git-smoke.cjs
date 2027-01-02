@@ -12,6 +12,57 @@ async function untilPage(page,expression) {
   throw new Error('Git UI timeout: ' + expression + '\n' + await page('document.body.innerText.slice(-1000)'));
 }
 
+async function verifyPreviewStage(page,root,cli) {
+  const file = path.join(root,'index.ts');
+  const original = fs.readFileSync(file,'utf8');
+  const click = async selector => {
+    const button = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    await untilPage(page,button + '?.disabled === false');
+    await page(button + '.click()');
+  };
+  const view = value => untilPage(page,'document.querySelector(".git-diff")?.textContent.includes(' + JSON.stringify(value) + ')');
+  const rejected = async selector => {
+    await click(selector);
+    await untilPage(page,'document.querySelector(".git-notice[role=alert]")?.textContent.includes("未暂存")');
+    assert.equal(cli('diff','--cached'),'');
+  };
+  await click('.git-file');
+  await view('enabled');
+  fs.writeFileSync(file,'export const later = true\n');
+  await rejected('.git-detail button[title=暂存]');
+  await click('.git-summary button[title="刷新 Git 状态"]');
+  await view('later');
+  assert.equal(await page('document.querySelector(".git-diff").textContent.includes("enabled")'),false);
+  await click('.git-detail button');
+  fs.writeFileSync(file,original);
+  await rejected('.git-files button[title=暂存]');
+  await click('.git-file');
+  await view('enabled');
+  await click('.git-detail button');
+  await untilPage(page,'!!document.querySelector(".git-file")');
+  const other = path.join(root,'other.ts');
+  fs.writeFileSync(other,'export const other = 2\n');
+  await click('.git-summary button[title="刷新 Git 状态"]');
+  await untilPage(page,'!!document.querySelector(\'.git-files button[aria-label="暂存 other.ts"]\')');
+  const all = '[...document.querySelectorAll(".git-panel button")].find(b=>b.textContent==="查看全部差异")';
+  await page(all+'.click()');
+  await view('enabled');
+  await view('other = 2');
+  await click('.git-detail button');
+  fs.writeFileSync(file,'export const afterReview = true\n');
+  await rejected('.git-files button[title=暂存]');
+  await click('.git-files button[aria-label="暂存 other.ts"]');
+  await untilPage(page,'!!document.querySelector(\'.git-files button[aria-label="取消暂存 other.ts"]\')');
+  assert.equal(cli('diff','--cached','--name-only'),'other.ts');
+  await click('.git-files button[aria-label="取消暂存 other.ts"]');
+  await untilPage(page,'!!document.querySelector(\'.git-files button[aria-label="暂存 other.ts"]\')');
+  fs.writeFileSync(file,original);
+  fs.writeFileSync(other,'export const other = 1\n');
+  await click('.git-summary button[title="刷新 Git 状态"]');
+  await untilPage(page,'!document.querySelector(\'.git-files button[aria-label="暂存 other.ts"]\')');
+  assert.equal(cli('diff','--cached'),'');
+}
+
 async function phoneTest(bridge,shot) {
   const {BrowserWindow} = require('electron');
   const status = await bridge.start({port:0,bindHost:'127.0.0.1',persist:false});
@@ -187,7 +238,8 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
     cli('config','user.name','Fixture');cli('config','user.email','test@example.invalid');
     cli('config','commit.gpgSign','false');cli('config','core.hooksPath',path.join(base,'empty-hooks'));
     fs.writeFileSync(path.join(root,'index.ts'),'export const version = 1\n');
-    cli('add','index.ts');cli('commit','-m','feat: initial example');
+    fs.writeFileSync(path.join(root,'other.ts'),'export const other = 1\n');
+    cli('add','index.ts','other.ts');cli('commit','-m','feat: initial example');
     fs.writeFileSync(path.join(root,'index.ts'),'export const version = 2\nexport const enabled = true\n');
     fs.writeFileSync(path.join(root,'例子 文档.md'),'# Example\n');
     const {chat,project,roles} = require('./fixtures.cjs').seed(store,root);
@@ -216,6 +268,7 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
       await page('document.querySelector("#tool-git").click()');
       await until('document.querySelector("#git-tools")?.textContent.includes("index.ts")');
       await until('document.querySelector("#git-tools .git-pages")?.textContent.includes("贮藏")');
+      await verifyPreviewStage(page,root,cli);
       await page('document.querySelectorAll("#git-tools .git-pages button")[3].click()');
       await until('!!document.querySelector("#git-tools .git-tree")');
       await until('!!document.querySelector("#git-tools .git-node-select[aria-current=true]")');
@@ -252,8 +305,40 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
       assert.equal(linked.messages.filter(m=>m.worktreeSwitch).length,2);
       await shot('legacy-visits');
       const basicTarget = JSON.stringify({...target,chatId:linked.id});
+      const basicRoot = linked.gitWorktrees[0].root;
+      const basicFile = path.join(basicRoot,'index.ts');
+      const saved = fs.readFileSync(basicFile);
+      fs.writeFileSync(basicFile,'// first revision\n');
       await page('window.deskGit.render(document.getElementById("git-tools"),window.desk,' + basicTarget +
         ',{id:' + JSON.stringify(linked.id) + '},' + JSON.stringify(project.directories[0]) + ',{enabled:false})');
+      await page('document.querySelector("#git-tools .git-file button").click()');
+      await untilPage(page,'document.querySelector("#git-tools pre")?.textContent.includes("first revision")');
+      fs.writeFileSync(basicFile,'// second revision\n');
+      await page('[...document.querySelectorAll("#git-tools .tool-actions button")].find(b=>b.textContent==="刷新").click()');
+      await untilPage(page,'document.querySelector("#git-tools pre")?.textContent.includes("second revision")');
+      await page('document.querySelector("#git-tools .git-body button").click()');
+      fs.writeFileSync(basicFile,'// third revision\n');
+      const newlyAdded = path.join(basicRoot,'after-review.ts');
+      fs.writeFileSync(newlyAdded,'// another edit\n');
+      await page('[...document.querySelectorAll("#git-tools .tool-actions button")].find(b=>b.textContent==="刷新").click()');
+      await untilPage(page,'document.querySelector("#git-tools .git-body")?.textContent.includes("after-review.ts")');
+      const fileAction = name => '[...document.querySelectorAll("#git-tools .git-file")].find(row=>row.firstChild.textContent===' +
+        JSON.stringify(name) + ')?.lastChild';
+      const blocked = async expected => {
+        await page(fileAction('index.ts')+'.click()');
+        await untilPage(page,'document.querySelector("#git-tools .git-notice")?.textContent.includes("未暂存") || '+
+          fileAction('index.ts')+'?.textContent === "取消暂存"');
+        assert.equal(runGit(basicRoot,'diff','--cached','--name-only'),expected);
+        assert.match(await page('document.querySelector("#git-tools .git-notice").textContent'),/未暂存/);
+      };
+      await blocked('');
+      await page(fileAction('after-review.ts')+'.click()');
+      await untilPage(page,fileAction('after-review.ts')+'?.textContent === "取消暂存"');
+      await blocked('after-review.ts');
+      await page(fileAction('after-review.ts')+'.click()');
+      await untilPage(page,fileAction('after-review.ts')+'?.textContent === "暂存"');
+      fs.unlinkSync(newlyAdded);
+      fs.writeFileSync(basicFile,saved);
       await page('document.querySelectorAll("#git-tools .tool-actions button")[2].click()');
       await untilPage(page,'document.querySelector("#git-tools .git-basic-children")?.textContent.includes("legacy/branch")');
       assert(await page('document.querySelector(".git-basic-visits")?.textContent.includes("切回")'));
@@ -269,6 +354,7 @@ async function run({window,mode,store,emit,agents,interactiveAgents,phoneBridge,
     await until('!!document.querySelector(".tools-buttons button[title=Git]")');
     await page('window.confirm=()=>true;document.querySelector(".tools-buttons button[title=Git]").click()');
     await untilPage(page,'document.querySelector(".git-panel")?.textContent.includes("index.ts")');
+    await verifyPreviewStage(page,root,cli);
     const within = (selector,label) => '[...document.querySelectorAll(' + JSON.stringify(selector) +
       ')].find(b => b.innerText.trim() === ' + JSON.stringify(label) + ')';
     const click = async (label,selector = '.git-panel button') => {

@@ -49,7 +49,7 @@ export type GitChange = {
 }
 export type DiffScope = 'working' | 'untracked' | 'staged' | 'commit' | 'compare' | 'stash' | 'worktree'
 export type GitPatch = {
-  text: string; truncated: boolean; digest: string; message?: string
+  text: string; truncated: boolean; digest: string; token?: string; message?: string
   added?: number; removed?: number; files?: { path: string; original?: string; added: number; removed: number; binary?: boolean }[]; count?: number
   commits?: GitCommit[]; more?: boolean; summary?: GitChange; committedOnly?: boolean
 }

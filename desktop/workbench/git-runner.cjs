@@ -31,7 +31,7 @@ function failure(error) {
 }
 
 // Keep stdout and stderr separate. Porcelain output contains NULs and can span multiple SSH packets.
-function collect(proc, remote, { timeout = 20000, maxBytes = 4 * 1024 * 1024, preview = false, accept = [0] }) {
+function collect(proc, remote, { timeout = 20000, maxBytes = 4 * 1024 * 1024, preview = false, accept = [0], input }) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     const digest = preview ? createHash('sha256') : null;
@@ -65,14 +65,22 @@ function collect(proc, remote, { timeout = 20000, maxBytes = 4 * 1024 * 1024, pr
       if (!accept.includes(code)) reject(failure({code, stderr:stderr || output || 'exit ' + code}));
       else resolve({ output, truncated, code, digest:digest?.digest('hex') });
     });
-    if (remote) proc.end();
+    if (remote) proc.end(input);
+    else if (input !== undefined) {
+      proc.stdin.on('error', error => {
+        // When Git rejects a patch early, preserve the diagnostic on stderr.
+        if (error.code !== 'EPIPE') stop(failure(error));
+      });
+      proc.stdin.end(input);
+    }
   });
 }
 
 function localGit(args, options = {}) {
   const env = { ...process.env, ...environment };
   for (const name of inherited) delete env[name];
-  return collect(spawn('git', args, { env, windowsHide:true, stdio:['ignore', 'pipe', 'pipe'] }), false, options);
+  const stdin = options.input === undefined ? 'ignore' : 'pipe';
+  return collect(spawn('git', args, { env, windowsHide:true, stdio:[stdin, 'pipe', 'pipe'] }), false, options);
 }
 
 async function remoteGit(locations, id, args, options) {

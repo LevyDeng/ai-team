@@ -14,7 +14,8 @@ export function GitFileAction({model,file,scope,detail,done}:{
   return <Button type="button" size={detail ? 'sm' : 'icon-sm'} variant={detail ? 'secondary' : 'ghost'}
     disabled={model.busy || model.readOnly} title={verb} aria-label={verb + ' ' + file.path} onClick={async () => {
       if (file.conflict && !confirm('请确认「' + file.path + '」中的冲突已处理完毕。将暂存文件并标记为已解决。')) return
-      if (await model.write(action,{path:file.path},file.path + ' 已' + verb)) done?.()
+      const digest = !staged && detail ? detail.patch.digest : undefined
+      if (await model.write(action,{path:file.path,digest},file.path + ' 已' + verb)) done?.()
     }}>{file.conflict ? <Check /> : staged ? <Minus /> : <Plus />}{detail && verb}</Button>
 }
 

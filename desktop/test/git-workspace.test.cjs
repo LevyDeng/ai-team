@@ -105,6 +105,68 @@ test('Git stages literal untracked files before the first commit, refreshes and 
   await assert.rejects(change('commit',{message:'changed',token:state.token}),/状态已改变/);
 });
 
+test('Staging a reviewed diff rejects later edits even with the same status and keeps the original index', async t => {
+  const {write,git,rpc,status} = fixture(t);
+  const path = 'one.txt';
+  write(path,'already staged\n');
+  git('add','--',path);
+  write(path,'first change\n');
+  const patch = await rpc('diff',{scope:'working',path});
+  assert.equal(patch.token,(await status()).token);
+  write(path,'later change\n');
+  assert.equal(patch.token,(await status()).token);
+  await assert.rejects(rpc('stage',{path,token:patch.token,digest:patch.digest}),/文件内容已变化/);
+  assert.equal(git('show',':one.txt'),'already staged');
+  assert.match(git('diff'),/later change/);
+  const updated = await rpc('diff',{scope:'working',path});
+  assert.match(updated.text,/later change/);
+  await rpc('stage',{path,token:updated.token,digest:updated.digest});
+  assert.equal(git('show',':one.txt'),'later change');
+  await assert.rejects(rpc('diff',{scope:'working',path}),/刷新/);
+});
+
+test('A save during staging stays in the working tree without replacing the reviewed text', async t => {
+  const {root,write,git} = fixture(t);
+  const at = await require('../workbench/git-runner.cjs').gitRunner({type:'local'});
+  const repo = at(root);
+  const repository = require('../workbench/git-repository.cjs');
+  git('config','diff.noprefix','true');
+  git('config','core.autocrlf','true');
+  for (const [file,scope] of [['one.txt','working'],['-new [1].txt','untracked'],['-','untracked']]) {
+    write(file,'reviewed\r\n');
+    const state = await repository.status(repo);
+    const patch = await repository.diff(repo,state,{scope,path:file});
+    const concurrent = {...repo,read(args,options) {
+      if (args[0] === 'apply' || args[0] === 'add') write(file,'late save\r\n');
+      return repo.read(args,options);
+    }};
+    await repository.mutate(concurrent,state,{action:'stage',path:file,token:state.token,digest:patch.digest,text:'ignored'});
+    assert.equal(git('show',':'+file),'reviewed');
+    assert.match(git('diff','--',file),/late save/);
+  }
+});
+
+test('Untracked, binary and truncated previews check the full file before staging', async t => {
+  const {write,git,rpc,status} = fixture(t);
+  const path = '-[new file].txt';
+  const large = 'x'.repeat(400*1024);
+  for (const [prefix,scope] of [[large,'untracked'],['\0binary','untracked'],['\0binary2','working']]) {
+    write(path,prefix+'a');
+    const patch = await rpc('diff',{scope,path});
+    if (prefix === large) assert.ok(patch.truncated);
+    write(path,prefix+'b');
+    assert.equal((await status()).token,patch.token);
+    await assert.rejects(rpc('stage',{path,token:patch.token,digest:patch.digest}),/文件内容已变化/);
+    assert.equal(git('diff','--cached'),'');
+    if (prefix !== large) {
+      const fresh = await rpc('diff',{scope,path});
+      await rpc('stage',{path,token:fresh.token,digest:fresh.digest});
+      assert.equal(git('show',':'+path),prefix+'b');
+      git('commit','-m','save binary');
+    }
+  }
+});
+
 test('Branch creation does not track main, compares history, preflights conflicts and deletes only merged branches', async t => {
   const {write,git,change,rpc,status,ref} = fixture(t);
   await assert.rejects(change('branch-create',{name:'--orphan'}),/分支名/);
@@ -130,6 +192,15 @@ test('Branch creation does not track main, compares history, preflights conflict
   assert.ok((await status()).files[0].conflict);
   assert.match((await rpc('diff',{scope:'working',path:'one.txt'})).text,/change a/);
   await assert.rejects(change('stage',{path:'one.txt',confirm:false}),/确认/);
+  write('one.txt','change b\n');
+  const ours = await rpc('diff',{scope:'working',path:'one.txt'});
+  write('one.txt','change a\n');
+  const theirs = await rpc('diff',{scope:'working',path:'one.txt'});
+  assert.notEqual(ours.digest,theirs.digest);
+  await assert.rejects(change('stage',{path:'one.txt',digest:ours.digest}),/文件内容已变化/);
+  assert.ok((await status()).files[0].conflict);
+  await change('stage',{path:'one.txt',digest:theirs.digest});
+  assert.equal(git('show',':one.txt'),'change a');
 });
 
 test('Stash includes new files, restores the index, keeps a copy and checks the selected object before deletion', async t => {

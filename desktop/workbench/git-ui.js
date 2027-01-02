@@ -51,22 +51,48 @@
       };
       return node;
     };
-    let state,view = 0;
+    let state,view = 0,selectedDiff;
+    const previews = new Map();
+    function updateStatus(next) {
+      state = next;
+      info.textContent = (state.branch || '分离头指针') + ' · ' + state.files.length + ' 个变更' +
+        (state.upstream ? ' · 领先 ' + state.ahead + ' · 落后 ' + state.behind : '');
+    }
+    async function refreshChanges() {
+      if (!state) return refresh();
+      const at = view;
+      const latest = await get('status');
+      if (!current() || view !== at) return;
+      updateStatus(latest);
+      // Reload in place so refreshing the list keeps previews of other files.
+      if (selectedDiff) return diff(selectedDiff,changes);
+      changes();
+    }
     const write = async (action,values,question) => {
       if (!current() || chat?.disbandedAt || question && !confirm(question)) return;
       const result = await get(action,{token:state?.token,confirm:true,...values});
       if (result?.blocked) throw new Error('合并已停止，请先处理冲突文件。\n' + result.conflicts.join('\n'));
-      if (current()) await refresh();
+      if (!current()) return;
+      if (action === 'stage' || action === 'unstage' || action === 'commit') {
+        if (values.path) previews.delete(values.path);
+        await refreshChanges();
+      } else await refresh();
     };
     const diff = async (params,back) => {
       const at = ++view;
-      const value = await get('diff',params);
+      const value = await get('diff',params).catch(reason => {
+        if (current() && view === at && params === selectedDiff) changes();
+        throw reason;
+      });
       if (!current() || view !== at) return;
+      if (params.path && ['working','untracked'].includes(params.scope)) previews.set(params.path,value.digest);
+      selectedDiff = params.path ? params : undefined;
       panel.replaceChildren(button('返回',back),el('pre',value.text || '没有可展示的差异。'));
       if (value.truncated) panel.append(el('p','差异过长，请在终端查看完整内容。','hint'));
     };
     function changes() {
       view++;
+      selectedDiff = undefined;
       panel.replaceChildren();
       const groups = [
         ['冲突','working',f => f.conflict],
@@ -90,7 +116,7 @@
           const staged = scope === 'staged';
           const label = file.conflict ? '标记解决' : staged ? '取消暂存' : '暂存';
           row.append(button(file.path,()=>diff({scope,path:file.path},changes)));
-          if (!chat?.disbandedAt) row.append(button(label,()=>write(staged ? 'unstage' : 'stage',{path:file.path},
+          if (!chat?.disbandedAt) row.append(button(label,()=>write(staged ? 'unstage' : 'stage',{path:file.path,digest:previews.get(file.path)},
             file.conflict ? '确认冲突已解决，暂存此文件？' : '')));
           panel.append(row);
         }
@@ -98,6 +124,7 @@
       }
     }
     async function history() {
+      selectedDiff = undefined;
       const at = ++view;
       const {commits} = await get('log');
       if (!current() || at !== view) return;
@@ -106,6 +133,7 @@
         ()=>diff({scope:'commit',commit:commit.id},history)));
     }
     async function trees() {
+      selectedDiff = undefined;
       const at = ++view;
       const {entries,history=[],mixed,switchBlocked} = await get('trees');
       if (!current() || at !== view) return;
@@ -222,15 +250,14 @@
       }
     }
     host.replaceChildren(info,tabs,notice,panel);
-    tabs.append(button('刷新',refresh));
+    tabs.append(button('刷新',refreshChanges));
     if (chat?.gitWorktrees?.some(item => item.locationId === config.locationId && item.projectPath === config.path) && !chat.disbandedAt) {
       tabs.append(button('解除绑定',()=>write('bind',{},'恢复项目默认目录？工作树文件将保留，下次发言将建立新的原生会话。')));
     }
     try {
-      state = await get('status');
+      const latest = await get('status');
       if (!current()) return;
-      info.textContent = (state.branch || '分离头指针') + ' · ' + state.files.length + ' 个变更' +
-        (state.upstream ? ' · 领先 ' + state.ahead + ' · 落后 ' + state.behind : '');
+      updateStatus(latest);
       tabs.prepend(button('变更',changes),button('历史',history),button('工作树',trees));
       changes();
     } catch (reason) { info.textContent = '无法读取 Git 状态。';error(reason); }

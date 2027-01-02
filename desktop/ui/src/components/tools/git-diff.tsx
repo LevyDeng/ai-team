@@ -33,16 +33,18 @@ export function DiffView({detail,model,back,done}:{detail: Detail; model: GitMod
   const lines = useMemo(() => patchLines(patch.text),[patch.text])
   const file = model.state.files.find(f => f.path === detail.path)
   const fresh = detail.token === model.state.token
+  const localChange = scope === 'working' || scope === 'untracked' || scope === 'staged'
   return <div className="git-detail">
     <div className="git-actions">
-      <Button size="sm" variant="ghost" onClick={back}><ArrowLeft />返回</Button>
+      <Button size="sm" variant="ghost" disabled={model.busy} onClick={back}><ArrowLeft />返回</Button>
       <Button size="icon-sm" variant="ghost" aria-label="自动换行" title="自动换行" aria-pressed={wrap}
         onClick={() => setWrap(value => !value)}><WrapText /></Button>
       <Button size="icon-sm" variant="ghost" aria-label="复制差异" title="复制差异" disabled={!patch.text}
         onClick={() => void desk?.copy(patch.text).then(() => model.report('已复制差异')).catch(() => model.report('无法复制差异。',true))}><Copy /></Button>
-      {model.canReview && <Button className="git-submit" size="sm" variant="outline" onClick={() => model.review(detail)}>邀请审查</Button>}
+      {model.canReview && <Button className="git-submit" size="sm" variant="outline" disabled={model.busy} onClick={() => model.review(detail)}>邀请审查</Button>}
     </div>
     <h3>{detail.title}</h3>
+    {file?.conflict && scope === 'working' && <p className="git-hint">正在对比冲突文件与当前分支的最新提交。确认冲突已解决后再暂存。</p>}
     {scope === 'worktree' && <p className="git-hint">仅对比已提交的改动，不包含工作区文件。{short(detail.targetHead)} → {short(detail.sourceHead)}</p>}
     {patch.message && <p className="git-commit-body">{patch.message}</p>}
     {patch.summary && <p className="git-hint">起始版本 {short(patch.summary.base)} · 结束版本 {short(patch.summary.head)}
@@ -57,12 +59,12 @@ export function DiffView({detail,model,back,done}:{detail: Detail; model: GitMod
     </div>}
     {!!patch.commits?.length && <details><summary>本次提交 · {patch.commits.length}{patch.more && '（最近 40 条）'}</summary>
       <CommitRows commits={patch.commits} model={model} /></details>}
-    {file && fresh && scope !== 'task' && <div className="git-actions">
+    {file && fresh && localChange && <div className="git-actions">
       <GitFileAction model={model} scope={scope} file={file} detail={detail} done={done} />
       <Discard model={model} file={file} detail={detail} done={done} />
     </div>}
-    {!fresh && ['staged','working','untracked'].includes(scope) &&
-      <p className="git-warning">文件状态已变化，请返回后重新选择。</p>}
+    {!fresh && localChange &&
+      <p className="git-warning">文件状态已变化，请点击「刷新 Git 状态」重新查看差异。</p>}
     {patch.truncated && <p className="git-warning">差异过长，仅展示前 384 KiB。完整内容请在终端查看。</p>}
     {patch.text ? <div className="git-diff" data-wrap={wrap || undefined} tabIndex={0} role="region" aria-label="代码差异">
       <pre>{lines.slice(0,limit).map(({line,kind,old,next},index) => <span key={index} data-kind={kind}>

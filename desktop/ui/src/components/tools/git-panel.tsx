@@ -34,6 +34,8 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
   },[page,path,viewKey])
   const [revision,setRevision] = useState(0)
   const [details,setDetails] = useState<Detail[]>([])
+  // Going back to the file list must not bypass a preview the user just read.
+  const previews = useRef(new Map<string,string | Set<string>>())
   const [review,setReview] = useState<{detail?: Detail}>()
   const [refs,setRefs] = useState<GitRefs>()
   const [trees,setTrees] = useState<GitTrees>()
@@ -88,25 +90,63 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
             values = {...values,ignoredToken:info.ignoredToken}
           }
         }
+        const file = typeof values.path === 'string' ? values.path : undefined
+        if (action === 'stage' && file && values.digest === undefined) {
+          const seen = previews.current.get(file)
+          if (seen instanceof Set) {
+            const single = await git(target,'diff',{scope:'working',path:file})
+            if (single.truncated || !seen.has(single.text)) {
+              throw new Error('文件已变化或差异未完整显示，未暂存。请单独查看该文件的差异后再暂存。')
+            }
+            values = {...values,digest:single.digest}
+          } else values = {...values,digest:seen}
+        }
         const result = await git(target,action,{ ...values,token:state?.token,confirm:true })
         if (result.blocked) {
           report('合并已停止，工作区未改动。请在终端处理以下冲突文件。\n' + result.conflicts?.join('\n'),true)
           return
         }
-        if (action === 'switch' || action === 'branch-create') setMessage('')
+        if (file) previews.current.delete(file)
+        if (action === 'switch' || action === 'branch-create') {
+          previews.current.clear()
+          setMessage('')
+        }
         report(result.warning || success,!!result.warning)
         return result
       } finally { refresh() }
     })
   }
-  function show(request: DiffRequest) {
+  function show(request: DiffRequest, replace = false) {
     if (!state) return
     void perform('正在读取差异…',async () => {
-      const patch = await git(target,request.scope === 'task' ? 'task' : 'diff',request)
-      const next = {...request,patch,token:state.token}
-      setDetails(stack => [...stack,next])
+      const patch = await git(target,request.scope === 'task' ? 'task' : 'diff',request).catch(reason => {
+        if (replace) setDetails([])
+        throw reason
+      })
+      if (request.path && (request.scope === 'working' || request.scope === 'untracked')) {
+        previews.current.set(request.path,patch.digest)
+      } else if (request.scope === 'working') {
+        // A hunk line always has a prefix. Keep each complete file's diff so
+        // staging one file doesn't invalidate the others in "View all".
+        const sections = patch.text.split(/(?=^diff --(?:git|cc|combined) )/m)
+        if (patch.truncated) sections.pop()
+        const viewed = new Set(sections)
+        for (const file of state.files) {
+          if (!file.untracked && !file.conflict && file.y !== '.') previews.current.set(file.path,viewed)
+        }
+      }
+      const next = {...request,patch,token:patch.token ?? state.token}
+      setDetails(stack => [...(replace ? stack.slice(0,-1) : stack),next])
       if (request.review && canReview) setReview({detail:next})
     })
+  }
+  function refreshPanel() {
+    setNotice(undefined)
+    refresh()
+    if (detail && !review && ['working','untracked','staged'].includes(detail.scope)) {
+      const {title,scope,path} = detail
+      show({title,scope,path},true)
+    }
   }
   function generate(roleId: string) {
     return perform('正在生成提交说明…',async () => {
@@ -143,7 +183,7 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
           state.upstream ? '↑' + state.ahead + ' ↓' + state.behind : ''].filter(Boolean).join(' · ') : path}</small>
       </div>
       <Button variant="ghost" size="icon-sm" disabled={busy} title="刷新 Git 状态" aria-label="刷新 Git 状态"
-        onClick={() => { setNotice(undefined);refresh() }}><RefreshCw /></Button>
+        onClick={refreshPanel}><RefreshCw /></Button>
     </div>
     {model && <nav className="git-pages" aria-label="Git 视图">
       {pages.map(([value,label]) => <button key={value} type="button" aria-pressed={page === value && !detail && !review}
@@ -162,7 +202,7 @@ export function GitPanel({project,chat,roles,directory,initial,openTree,openChat
       {state.relative && <p className="git-hint">项目位于子目录，Git 操作范围为整个仓库 <bdi>{state.root}</bdi></p>}
       {review && insertReview ? <div className="git-scroll"><Review model={model} detail={review.detail} back={() => setReview(undefined)}
         insert={value => { insertReview(value); setReview(undefined) }} /></div> :
-        detail ? <DiffView key={details.length} model={model} detail={detail} back={() => setDetails(items => items.slice(0,-1))}
+        detail ? <DiffView key={details.length + ':' + detail.patch.digest} model={model} detail={detail} back={() => setDetails(items => items.slice(0,-1))}
           done={() => setDetails([])} /> :
         page === 'trees' ? null : <div className="git-scroll" key={page}>
           {page === 'changes' && <Changes model={model} message={message} setMessage={setMessage} />}

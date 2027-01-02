@@ -32,6 +32,7 @@ async function loopback(t, run) {
         if (!expected.delete(info.command)) return reject();
         const channel = accept();
         const child = run(info.command);
+        channel.pipe(child.stdin);
         child.stdout.pipe(channel,{end:false});
         child.stderr.pipe(channel.stderr,{end:false});
         channel.on('close',()=>{ if (child.exitCode === null) child.kill(); });
@@ -39,7 +40,7 @@ async function loopback(t, run) {
       });
     });
   });
-  server.listen(0,'127.0.0.1');
+  server.listen(Number(process.env.AI_TEAM_TEST_SSH_PORT) || 0,'127.0.0.1');
   await once(server,'listening');
   const client = new Client();
   t.after(()=>{client.end();server.close();});
@@ -61,7 +62,7 @@ test('Linux SSH uses literal arguments, preserves NUL records, and isolates chat
   const base = fs.mkdtempSync(path.join(root,'ssh-git-'));
   t.after(()=>fs.rmSync(base,{recursive:true,force:true,maxRetries:4,retryDelay:80}));
   const cwd = base;
-  const run = command => spawn(bin,[...args,'-c',command],{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  const run = command => spawn(bin,[...args,'-c',command],{cwd,windowsHide:true,stdio:'pipe'});
   const direct = command => execFileSync(bin,[...args,'-c',command],{cwd,windowsHide:true,encoding:'utf8',stdio:'pipe'}).trim();
   const remoteDir = direct('pwd');
   const nativeWindows = process.platform === 'win32' && !process.env.AI_TEAM_GIT_WSL;
@@ -79,7 +80,11 @@ test('Linux SSH uses literal arguments, preserves NUL records, and isolates chat
   assert.equal(state.files[0].path,file);
   const patch = await repository.diff(repo,state,{scope:'untracked',path:file});
   assert.match(patch.text,/\+one/);
-  await repository.mutate(repo,state,{action:'stage',path:file,token:state.token});
+  fs.writeFileSync(path.join(base,name,file),'two\n');
+  await assert.rejects(repository.mutate(repo,state,{action:'stage',path:file,token:state.token,digest:patch.digest}),/文件内容已变化/);
+  const updated = await repository.diff(repo,state,{scope:'untracked',path:file});
+  await repository.mutate(repo,state,{action:'stage',path:file,token:state.token,digest:updated.digest});
+  assert.equal((await repo.read(['show',':'+file])).trim(),'two');
   const staged = await repository.status(repo);
   const message = "feat: quote ' and $(echo literal)";
   await repository.mutate(repo,staged,{action:'commit',message,token:staged.token});
