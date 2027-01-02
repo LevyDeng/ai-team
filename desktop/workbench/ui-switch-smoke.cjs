@@ -59,6 +59,76 @@ async function verifyWorkflowEntry(page, mobile = false) {
   await untilPage(page, '!' + drawer);
 }
 
+async function verifyWorkflowDestination(page,store,emit,mode) {
+  const legacy = mode === 'legacy';
+  const {roles} = require('./fixtures.cjs').seed(store,path.resolve(__dirname,'../..'));
+  const [group,direct,other,closed] = store.state.chats;
+  closed.disbandedAt = Date.now();
+  direct.workflowDefinitions = [{id:'existing',type:'teams',title:'Previous plan',
+    teams:{implement:[roles[0].id],review:[roles[1].id]}}];
+  direct.workflowRuns = [{id:'previous-run',type:'teams',definitionId:'existing',title:'Previous plan',status:'complete',attempts:[]}];
+  store.save();
+  emit();
+  const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = async selector => {
+    await untilPage(page,element(selector)+'?.offsetWidth > 0 && !'+element(selector)+'.disabled');
+    await page(element(selector)+'.click()');
+  };
+  const title = element(legacy ? '#chat-title' : '.title-chat h1');
+  const picker = legacy ? '#group-workflow-destination' : 'dialog[open] select[name=destination]';
+  const submit = legacy ? '#dialog-submit' : 'dialog[open] button[type=submit]';
+  const create = legacy ? '#chat-new[title=新建工作流]' : '.projects header button[aria-label=新建工作流]';
+  const workflow = legacy ? '[data-filter=workflow]' : '.filters button:last-child';
+  const board = legacy ? '#group-workflow-board .graph-canvas' : '.workflow-panel .graph-canvas';
+  const selection = legacy ? '#group-workflow-select' : '.workflow-panel > label select';
+  const check = async chat => {
+    await untilPage(page,title+'?.textContent === '+JSON.stringify(chat.name)+' && '+element(board)+'?.offsetWidth > 0');
+    assert.equal(await page(element(selection)+'.value'),'');
+    assert.equal(await page('!!document.querySelector("dialog[open]")'),false);
+    assert.equal(chat.workflowRuns?.some(run => run.status === 'running') || false,false);
+    await click(legacy ? '#tools-close' : '.tools-buttons button[aria-expanded=true]');
+  };
+  await untilPage(page,title+'?.textContent === '+JSON.stringify(group.name));
+  await click(workflow);
+  await click(create);
+  await untilPage(page,'!!'+element(picker));
+  assert.deepEqual(await page('Array.from('+element(picker)+'.options,o=>o.value)'),[group.id,direct.id,other.id]);
+  await click(legacy ? '#dialog-cancel' : '.workspace-dialog-close');
+  await untilPage(page,'!document.querySelector("dialog[open]")');
+  assert.equal(store.state.chats.length,4);
+  await click(create);
+  await untilPage(page,'!!'+element(picker));
+  await fieldValue(page,picker,direct.id);
+  await click(submit);
+  await check(direct);
+  assert.equal(direct.workflowDefinitions[0].title,'Previous plan');
+  assert.equal(direct.workflowDefinitions.length,1);
+  if (!legacy) {
+    await click('.tools-buttons button[aria-label=工作流]');
+    await untilPage(page,'document.querySelector(".workflow-panel > label select")?.value === "previous-run"');
+    await click('.tools-buttons button[aria-expanded=true]');
+  }
+  store.state.chats=[group,closed];
+  store.save();
+  emit();
+  await untilPage(page,title+'?.textContent === '+JSON.stringify(group.name));
+  await click(workflow);
+  await click(create);
+  await check(group);
+  store.state.chats=[];
+  store.save();
+  emit();
+  await untilPage(page,element(legacy ? '#empty-create' : '.chat-empty button')+'?.offsetWidth > 0');
+  await click(workflow);
+  await click(legacy ? '#empty-create' : '.chat-empty button');
+  await click(legacy ? '#chat-role-picker .role-option input' : '.chat-role-choices [role=checkbox]');
+  await click(submit);
+  await untilPage(page,element(board)+'?.offsetWidth > 0');
+  assert.equal(store.state.chats.length,1);
+  await check(store.state.chats[0]);
+  console.log('Workflow creation with multiple, one and no destinations passed ('+mode+').');
+}
+
 async function verifyWorkflowLifecycle(page, store, emit, agents, sourceChat) {
   const chat = store.createChat({ projectId: sourceChat.projectId, name: '工作流回归测试', roleIds: sourceChat.roleIds });
   const runAgent = agents.run;
@@ -1583,6 +1653,9 @@ async function run(window, { mode, store, emit, phoneBridge, agents, interactive
   });
   const until = expression => untilPage(evaluate, expression);
   const stage = process.env.AI_TEAM_UI_TEST_STAGE || '1';
+  if (process.argv.includes('--workflow-destination-only')) {
+    return verifyWorkflowDestination(evaluate,store,emit,mode);
+  }
   if (process.argv.includes('--session-recovery-only')) {
     const { chat } = require('./fixtures.cjs').seed(store, path.resolve(__dirname, '../..'));
     emit();

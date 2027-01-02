@@ -24,11 +24,11 @@ function handoffText(text: string, chat: Chat, project: Project, roles: Role[]) 
 }
 
 
-export function NewChat({ project, roles, onCreated, close, chat, initialRoleId, snapshot, onOpenChat, onOpenRoleSettings, onRemoved, getDraft }: {
+export function NewChat({ project, roles, onCreated, close, chat, initialRoleId, snapshot, onOpenChat, onOpenRoleSettings, onRemoved, getDraft, forWorkflow }: {
   project: Project; roles: Role[]; onCreated: (id: string) => void; close: () => void; chat?: Chat; initialRoleId?: string
   snapshot?: WorkspaceSnapshot; onOpenChat?: (result: ChatDestination) => void | Promise<void>
   onOpenRoleSettings?: (roleId: string) => void
-  onRemoved?: (id: string) => void; getDraft?: () => string
+  onRemoved?: (id: string) => void; getDraft?: () => string; forWorkflow?: boolean
 }) {
   const [selected, setSelected] = useState<string[]>(chat?.roleIds ?? (initialRoleId ? [initialRoleId] : []))
   const [defaults, setDefaults] = useState<string[]>(chat?.defaultReplyRoleIds ?? [])
@@ -102,7 +102,8 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
       close()
     }, chat ? '无法保存对话设置。' : '无法创建对话。')
   }}>
-    <h2>{chat?.disbandedAt ? '群聊已解散' : chat ? '对话设置' : '新建对话'}</h2>
+    <h2>{chat?.disbandedAt ? '群聊已解散' : chat ? '对话设置' : forWorkflow ? '为工作流新建对话' : '新建对话'}</h2>
+    {forWorkflow && <p className="tool-empty">请先选择参与角色。创建对话后会自动打开工作流画板。</p>}
     {desk?.memory && !desk.isMobileWeb && !chat?.disbandedAt && (chat ?
       <Button type="button" size="sm" variant="outline" onClick={() => window.deskMemory.open({
         projectId:project.id, chatId:chat.id, tab:'scope' })}>会话与角色记忆设置</Button> :
@@ -217,7 +218,7 @@ export function NewChat({ project, roles, onCreated, close, chat, initialRoleId,
     {error && <p role="alert">{error}</p>}
     <footer><Button type="button" variant="ghost" onClick={close}>{chat?.disbandedAt ? '关闭' : '取消'}</Button>
       {!chat?.disbandedAt && <Button type="submit" disabled={!selected.length || pending} aria-busy={!chat && pending}>
-        {chat ? '保存设置' : pending ? <><LoaderCircle className="working" aria-hidden="true" />创建中…</> : '创建对话'}
+        {chat ? '保存设置' : pending ? <><LoaderCircle className="working" aria-hidden="true" />创建中…</> : forWorkflow ? '创建并打开画板' : '创建对话'}
       </Button>}</footer>
   </form>
 }

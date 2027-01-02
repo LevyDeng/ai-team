@@ -517,7 +517,7 @@ function activateChat({ targetMessageId } = {}) {
   if (toolMode==='workflow'&&!$('tools-panel').hidden) renderGroupWorkflows();
   const workflowFilter = filter === 'workflow';
   $('empty-chat').querySelector('h2').textContent = workflowFilter ? '还没有工作流' : '让想法在这里碰面';
-  $('empty-chat').querySelector('p').textContent = workflowFilter ? '新工作流在群聊的右栏里保存和启动。' : '与一个角色深入交流，或邀请多个角色一起讨论。';
+  $('empty-chat').querySelector('p').textContent = workflowFilter ? '选择对话后，可在右侧画板保存并启动工作流。' : '与一个角色深入交流，或邀请多个角色一起讨论。';
   $('empty-create').innerHTML = icon('plus') + (workflowFilter ? '新建工作流' : '新建对话');
   $('chat-settings').hidden = !has; $('participants').innerHTML = has && !c.disbandedAt ? c.roleIds.map(id => roleButton(id)).join('') : '';
   $('chat-avatar').innerHTML = has ? (c.roleIds.length > 1 ? group() : roleButton(c.roleIds[0])) : group();
@@ -3928,7 +3928,7 @@ function openGroupWorkflowDestination(graph) {
   const candidates=chats().filter(item=>!item.workflow&&!item.disbandedAt);
   const open=async target=>{
     await openConversationResult(target);
-    if (graph) groupWorkflowSelection.set(target.id,'');
+    groupWorkflowSelection.set(target.id,'');
     await openTools('workflow');
     if (graph) mountGroupWorkflow(target,groupWorkflowEditor.key,graph,false);
   };
@@ -3937,7 +3937,7 @@ function openGroupWorkflowDestination(graph) {
     return;
   }
   if (candidates.length===1) {action(()=>open(candidates[0]));return;}
-  dialog(`<h2>选择工作流所在群聊</h2><label>群聊<select id="group-workflow-destination">${options(candidates.map(item=>[item.id,item.name]))}</select></label>`,
+  dialog(`<h2>选择工作流所在对话</h2><label>对话<select id="group-workflow-destination">${options(candidates.map(item=>[item.id,item.name]))}</select></label>`,
     ()=>open(candidates.find(item=>item.id===$('group-workflow-destination').value)),'打开画板');
 }
 

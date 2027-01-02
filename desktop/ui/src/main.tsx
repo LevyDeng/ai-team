@@ -47,6 +47,11 @@ function subscribeColorScheme(notify: () => void) {
 
 const filters = [['all', '全部'], ['direct', '单聊'], ['group', '群聊'], ['workflow', '工作流']] as const
 type Filter = typeof filters[number][0]
+const dialogLabels = {
+  new: '新建对话', 'workflow-chat': '为工作流新建对话', 'workflow-destination': '选择工作流所在对话',
+  import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息',
+  'chat-settings': '对话设置', 'skill-handoff': '确认技能转交', usage: '帐号用量',
+}
 
 const pages = [
   { id: 'projects', label: '项目', Icon: Folder }, { id: 'roles', label: '角色', Icon: Users },
@@ -70,7 +75,7 @@ function App() {
   }, [])
   const [selectedProject, setProject] = useState('')
   const [selectedChat, setChat] = useState('')
-  const [workflowRequest, setWorkflowRequest] = useState<{ chatId: string; proposal: Message; sequence: number }>()
+  const [workflowRequest, setWorkflowRequest] = useState<{ chatId: string; proposal?: Message; sequence: number; newBoard?: boolean }>()
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
   const [sendShortcut, setSendShortcut] = useState(readSendShortcut)
@@ -89,7 +94,7 @@ function App() {
   const sourceUpdateAvailable = !desk?.isMobileWeb && snapshot?.sourceAppUpdate?.status === 'available'
   const cliUpdateAvailable = !desk?.isMobileWeb && snapshot?.cliUpdates?.reminders !== false && (snapshot?.cliUpdates?.count || 0) > 0
   const settingsHasUpdate = sourceUpdateAvailable || cliUpdateAvailable
-  const [dialog, setDialog] = useState<'new' | 'import' | 'new-project' | 'project-settings' | 'message-search' | 'chat-settings' | 'skill-handoff' | 'usage'>()
+  const [dialog, setDialog] = useState<keyof typeof dialogLabels>()
   const [messageJump, setMessageJump] = useState<MessageJump>()
   const [chatRoleId, setChatRoleId] = useState('')
   const roleDialog = useRef<HTMLDialogElement>(null)
@@ -157,6 +162,7 @@ function App() {
   }, [chat?.id,selectedChat])
   const canOpenWorkflow = Boolean(chat && !chat.disbandedAt)
   const currentWorkflowRequest = workflowRequest?.chatId === chat?.id ? workflowRequest : undefined
+  const workflowDestinations = chats.filter(item => !item.workflow && !item.disbandedAt)
   const openWorkflowProposal = (proposal: Message) => {
     if (!chat || chat.disbandedAt) return
     setWorkflowRequest(previous => ({ chatId: chat.id, proposal, sequence: (previous?.sequence || 0) + 1 }))
@@ -171,8 +177,10 @@ function App() {
   }) || []
   const workflowSources = snapshot?.chats.map(item => ({ ...item, name: item.id === chat?.id ? '本群 · ' + item.name :
     (snapshot.projects.find(candidate => candidate.id === item.projectId)?.name || '') + ' / ' + item.name })) || []
-  const workflow = chat && snapshot && (canOpenWorkflow || currentWorkflowRequest) ? <WorkflowPanel
+  const workflow = chat && snapshot && canOpenWorkflow ? <WorkflowPanel
     finishing={!!snapshot.running[chat.id]?.workflowRunId}
+    onNewBoardOpened={currentWorkflowRequest?.newBoard ? () => setWorkflowRequest(request =>
+      request === currentWorkflowRequest ? { ...request, newBoard: false } : request) : undefined}
     key={chat.id + ':' + (currentWorkflowRequest?.sequence || 0)}
     chat={chat} roles={workflowRoles} chats={workflowSources}
     proposalMessage={currentWorkflowRequest?.proposal} templates={snapshot.workflowTemplates || []}
@@ -292,9 +300,19 @@ function App() {
     setDialog('new')
   }
 
+  function openNewWorkflow(chatId: string) {
+    if (!project) return
+    setRunView(undefined)
+    void openChatSelection({ id: chatId, projectId: project.id })
+    setWorkflowRequest(previous => ({ chatId, newBoard: true, sequence: (previous?.sequence || 0) + 1 }))
+  }
+
+  const createLabel = filter === 'workflow' ? '新建工作流' : '新建对话'
   function openNewChat() {
     setTrialRole(undefined)
-    setDialog('new')
+    if (filter !== 'workflow') return setDialog('new')
+    if (workflowDestinations.length === 1) return openNewWorkflow(workflowDestinations[0].id)
+    setDialog(workflowDestinations.length ? 'workflow-destination' : 'workflow-chat')
   }
 
   function navigate(id: Page, section: SettingsSection = 'general') {
@@ -312,8 +330,6 @@ function App() {
     localStorage.setItem(sendShortcutKey, value)
     setSendShortcut(value)
   }
-
-  const dialogLabels = { new: '新建对话', import: '导入项目', 'new-project': '新建项目', 'project-settings': '项目设置', 'message-search': '搜索消息', 'chat-settings': '对话设置', 'skill-handoff': '确认技能转交', usage: '帐号用量' }
 
   const runningByProject = new Map<string, number>()
   const totalRunning = Object.keys(snapshot?.running || {}).length
@@ -440,7 +456,7 @@ function App() {
       {connection === 'connecting' ? '正在连接工作台…' : '未连接到工作台'}</p></main>}
     <div className="project-workspace" hidden={!showingChat} data-mobile-tools={mobileLayout || undefined}>
     <aside className="projects" id="chat-sidebar" aria-label="会话列表" tabIndex={-1} data-mobile-open={showingChat && sidebarOpen}>
-      <header><h2>会话</h2><Button variant="ghost" size="icon-sm" aria-label="新建对话" disabled={!project} onClick={openNewChat}><Plus /></Button></header>
+      <header><h2>会话</h2><Button variant="ghost" size="icon-sm" title={createLabel} aria-label={createLabel} disabled={!project} onClick={openNewChat}><Plus /></Button></header>
       <div className="drawer-project-picker">{projectPicker}</div>
       <ProjectOrderControls {...projectOrder} />
       <label className="chat-filter"><Search size={15} aria-hidden="true" />
@@ -499,8 +515,8 @@ function App() {
           reviewDraft={reviewDraft?.chatId === chat.id ? reviewDraft.text : undefined} reviewInserted={() => setReviewDraft(undefined)}
           changeShortcut={changeSendShortcut} restoreRequest={restoreRequest?.chatId === chat.id ? restoreRequest : undefined}
           quoteRequest={quoteRequest?.chatId === chat.id ? quoteRequest : undefined} />}</> :
-        <div className="chat-empty"><MessageCircle /><h2>开始一段对话</h2>
-          {project && <Button size="sm" variant="secondary" onClick={openNewChat}>新建对话</Button>}</div>}
+        <div className="chat-empty"><MessageCircle /><h2>{filter === 'workflow' ? '还没有工作流' : '开始一段对话'}</h2>
+          {project && <Button size="sm" variant="secondary" onClick={openNewChat}>{createLabel}</Button>}</div>}
     </main>
     <ToolsDrawer key={(project?.id || 'tools') + (login?.terminalId || '')} project={project} chat={chat}
       roles={snapshot?.roles || []} locations={snapshot?.locations} runningRoleId={chat ? snapshot?.running?.[chat.id]?.roleId : undefined}
@@ -534,13 +550,29 @@ function App() {
         preferredRecipients={handoffMessage.handoff.recipientIds} back={closeWorkspaceDialog}
         open={async result => { closeWorkspaceDialog(); await openChatSelection(result) }} />}
       {dialog === 'usage' && snapshot && <UsageDialog snapshot={snapshot} focusRole={usageFocus} chatRoleIds={chat?.roleIds} close={closeWorkspaceDialog} />}
-      {(dialog === 'new' || dialog === 'chat-settings') && project && snapshot && <NewChat
+      {dialog === 'workflow-destination' && <form onSubmit={event => {
+        event.preventDefault()
+        const id = new FormData(event.currentTarget).get('destination')
+        if (typeof id !== 'string' || !workflowDestinations.some(item => item.id === id)) return
+        closeWorkspaceDialog()
+        openNewWorkflow(id)
+      }}>
+        <h2>{dialogLabels[dialog]}</h2>
+        <label className="dialog-field">对话<select name="destination" required defaultValue={chat?.id}>
+          {workflowDestinations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        {!workflowDestinations.length && <p role="alert">暂无可用对话，请先新建对话。</p>}
+        <footer><Button type="button" variant="ghost" onClick={closeWorkspaceDialog}>取消</Button>
+          <Button type="submit" disabled={!workflowDestinations.length}>打开画板</Button></footer>
+      </form>}
+      {(dialog === 'new' || dialog === 'workflow-chat' || dialog === 'chat-settings') && project && snapshot && <NewChat
         project={project} roles={snapshot.roles} snapshot={snapshot} chat={dialog === 'chat-settings' ? chat : undefined}
+        forWorkflow={dialog === 'workflow-chat'}
         onOpenRoleSettings={desk?.isMobileWeb ? setChatRoleId : undefined}
         initialRoleId={dialog === 'new' ? trialRole : undefined} close={closeWorkspaceDialog}
         onOpenChat={openChatSelection} onRemoved={id => { if (id === chat?.id) setChat('') }}
         getDraft={chat ? () => readComposerDraft(chat) : undefined}
-        onCreated={id => { setFilter('all'); setQuery(''); setChat(id); setSidebarOpen(false) }} />}
+        onCreated={dialog === 'workflow-chat' ? openNewWorkflow : id => void openChatSelection({ id, projectId: project.id })} />}
     </dialog>}
     {chat && project && chatRole && <dialog ref={roleDialog} className="workspace-dialog" aria-label="本对话角色设置"
       onClose={event => { if (event.currentTarget === roleDialog.current) setChatRoleId('') }}>

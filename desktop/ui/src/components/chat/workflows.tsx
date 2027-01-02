@@ -97,8 +97,8 @@ function requestId() {
   return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-')
 }
 
-export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, openRun, finishing }: {
-  finishing?: boolean
+export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, openRun, finishing, onNewBoardOpened }: {
+  finishing?: boolean; onNewBoardOpened?: () => void
   chat: Chat; roles: Role[]; chats: Chat[]; proposalMessage?: Message
   templates: WorkflowDefinition[]; openRun: (id: string) => void
 }) {
@@ -107,8 +107,11 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, 
   const runs = chat.workflowRuns || []
   const enabledRoles = roles.filter((role) => role.enabled !== false)
   const roster = enabledRoles.filter((role) => chat.roleIds.includes(role.id))
-  const [tab, setTab] = useState<'runs' | 'saved' | 'goal'>(proposal ? 'saved' : runs.length || chat.workflow ? 'runs' : 'saved')
-  const [selection, setSelection] = useState(proposal?.definitionId || (proposal ? '' : definitions[0]?.id || ''))
+  // Consume the sidebar shortcut once. Reopening the drawer should show saved runs as usual.
+  const [newBoard] = useState(Boolean(onNewBoardOpened))
+  useEffect(() => { onNewBoardOpened?.() }, [onNewBoardOpened])
+  const [tab, setTab] = useState<'runs' | 'saved' | 'goal'>(proposal || newBoard ? 'saved' : runs.length || chat.workflow ? 'runs' : 'saved')
+  const [selection, setSelection] = useState(proposal?.definitionId || (proposal || newBoard ? '' : definitions[0]?.id || ''))
   const [review, setReview] = useState(Boolean(proposal))
   const [runId, setRunId] = useState('')
   const [templateId, setTemplateId] = useState('')
@@ -225,7 +228,7 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, 
           </div>
         </details>}
         <DefinitionForm key={review ? proposalMessage?.id : selection + ':' + (loaded?.version || 0)} chat={chat}
-          roles={enabledRoles} chats={chats} definition={definition} template={loaded?.value}
+          roles={enabledRoles} chats={chats} definition={definition} template={loaded?.value} newBoard={newBoard}
           proposalMessage={review ? proposalMessage : undefined} onSave={(id) => { setLoaded(undefined); setSelection(id); setReview(false) }} working={working}
           onRun={(id) => { setRunId(id); setTab('runs') }} />
       </>}
@@ -244,14 +247,15 @@ export function WorkflowPanel({ chat, roles, chats, proposalMessage, templates, 
   </div>
 }
 
-function DefinitionForm({ chat, roles, chats, definition, template, proposalMessage, working, onSave, onRun }: {
+function DefinitionForm({ chat, roles, chats, definition, template, proposalMessage, working, onSave, onRun, newBoard }: {
+  newBoard?: boolean
   chat: Chat; roles: Role[]; chats: Chat[]; definition?: WorkflowDefinition; proposalMessage?: Message; working: boolean; template?: WorkflowDefinition
   onSave: (id: string) => void; onRun: (id: string) => void
 }) {
   const action = useManagementAction()
   const proposal = proposalMessage?.workflowProposal
   const existing = proposal?.draft || definition || (template ? Object.fromEntries(Object.entries(template).filter(([key]) => key !== 'id')) : undefined)
-  const [advanced, setAdvanced] = useState(Boolean(existing))
+  const [advanced, setAdvanced] = useState(Boolean(existing || newBoard))
   const graph = (existing?.type !== 'teams' && existing?.type !== 'generated')
   const graphReader = useRef<ReadGraph | null>(null)
   const [title, setTitle] = useState(String(existing?.title || ''))
