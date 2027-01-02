@@ -224,6 +224,8 @@ async function run({evaluate,until,fixture,mode,window,agents}) {
       projectId:project.id,name:'No memory',roleIds:[roles[0].id],withoutMemory:true
     })+')');
     assert.ok((await view()).config.privateChats.includes(privateChat.id));
+    const fork = await evaluate('desk["chat-branch"]('+JSON.stringify(privateChat.id)+',"Private fork",[])');
+    assert.ok((await view()).config.privateChats.includes(fork.id));
     console.log('Memory smoke passed:',mode);
   } catch (error) {
     console.error('Memory smoke failed:',mode,errors,await evaluate(dialog+'?.innerText'));

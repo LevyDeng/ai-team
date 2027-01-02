@@ -7,6 +7,7 @@ const {randomUUID} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {PassThrough} = require('node:stream');
 const {Store} = require('../workbench/store.cjs');
+const {branch} = require('../workbench/chat-branch.cjs');
 const {Agents} = require('../workbench/agents.cjs');
 const {create} = require('../workbench/memory-service.cjs');
 const {resolve} = require('../workbench/memory-policy.js');
@@ -530,6 +531,56 @@ test('Verifier quota exhaustion retains a manual checkpoint instead of accepting
   assert.deepEqual(phases,['extract','verify','verify']);
   assert.equal(f.list()[0].text,text);
 });
+test('A memory-free chat passes privacy to every branch, independently of later changes and restarts',async t=>{
+  const f=fixture(t);
+  f.global({});
+  f.change({text:'Pinned project knowledge',pinned:true});
+  const source=f.store.createChat({projectId:f.project.id,roleIds:[f.a.id],withoutMemory:true});
+  f.store.message(source.id,{kind:'user',status:'accepted',text:'Original excerpt'});
+  const child=branch(f.store,source,'First fork');
+  const nested=branch(f.store,child,'Nested fork');
+  const ordinary=branch(f.store,f.chat,'Ordinary fork');
+  assert.match(child.messages[0].text,/Original excerpt/);
+  const scope=chat=>({...f.ctx,chatId:chat.id});
+  assert.equal((await select(f.library,scope(ordinary),'test')).refs.length,1);
+  for (const chat of [source,child,nested]) {
+    assert.equal((await prepare(f.library,scope(chat),'test')).key,'');
+    assert.equal(f.organizer.historyBlock(chat,f.library.config()),'无记忆会话');
+    const message=f.store.message(chat.id,{kind:'user',status:'accepted',text:'A new private message'});
+    f.organizer.begin(chat,[f.a.id],message);
+    f.organizer.finish(chat);
+    assert.throws(()=>f.change({...scope(chat),messageId:message.id}),/不可保存/);
+  }
+  assert.equal(f.organizer.status(f.project.id).pending,0);
+  f.settings('private',{private:false,chatId:child.id});
+  assert.equal((await select(f.library,scope(child),'test')).refs.length,1);
+  assert.deepEqual(f.library.config().privateChats,[source.id,nested.id]);
+  f.store.close();
+  const reopened=new Store(f.dir,f.dir);
+  try {
+    const {configFor}=require('../workbench/memory-library.cjs');
+    assert.deepEqual(reopened.database.use(configFor).privateChats,[source.id,nested.id]);
+    assert.equal(reopened.get('chats',nested.id).sourceChatId,child.id);
+  } finally { reopened.close(); }
+});
+
+test('A failed privacy write rolls back the new chat, project membership and branch together',t=>{
+  const f=fixture(t);
+  f.settings('private',{private:true});
+  f.project.roleIds=[f.a.id];
+  f.store.save();
+  const before=f.store.persisted(), config=f.library.config();
+  f.store.database.use(db=>db.exec(`CREATE TRIGGER reject_privacy BEFORE INSERT ON memory_config
+    BEGIN SELECT RAISE(ABORT,'Fixture storage error'); END`));
+  assert.throws(()=>branch(f.store,f.chat,'Private fork'),/未能保存新会话/);
+  assert.throws(()=>f.store.createChat({projectId:f.project.id,roleIds:[f.b.id],withoutMemory:true}),/未能保存新会话/);
+  assert.deepEqual(f.store.persisted(),before);
+  assert.deepEqual(f.project.roleIds,[f.a.id]);
+  assert.deepEqual(f.store.state.chats,[f.chat]);
+  assert.deepEqual(f.library.config(),config);
+  assert.ok(branch(f.store,f.store.createChat({projectId:f.project.id,roleIds:[f.a.id]}),'Ordinary fork'));
+});
+
 test('Master, chat privacy, per-chat roles, chat, project and role defaults resolve without overwriting each other',t=>{
   const f=fixture(t);
   const mode = () => resolve(f.library.config(),f.ctx).mode;

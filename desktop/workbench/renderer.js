@@ -2365,7 +2365,7 @@ function renderWorkflowStatus(c){
 }
 
 function openBranch(source) {
-  dialog(`<h2>新建会话分支</h2><label>分支名称<input id="branch-name" maxlength="100" required value="${esc(source.name.slice(0,94)+' · 分支')}"></label><p class="hint">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。</p>`,async()=>{
+  dialog(`<h2>新建会话分支</h2><label>分支名称<input id="branch-name" maxlength="100" required value="${esc(source.name.slice(0,94)+' · 分支')}"></label><p class="hint">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。无记忆会话的分支默认也不使用记忆。</p>`,async()=>{
     const result=await api['chat-branch'](source.id,$('branch-name').value,choices());
     await openConversationResult(result);
   },'创建分支');

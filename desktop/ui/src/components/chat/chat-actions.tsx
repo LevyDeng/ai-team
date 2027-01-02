@@ -72,7 +72,7 @@ export function ChatAction({ action, source, targets, projects, roles, initialTe
     <fieldset disabled={pending}>{branch ? <>
       <label className="dialog-field">分支名称<input maxLength={100} required value={name}
         onChange={event => setName(event.currentTarget.value)} /></label>
-      <p className="tool-empty">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。</p>
+      <p className="tool-empty">带入可用的压缩摘要和最近消息。没有摘要时，只带入最近消息片段。无记忆会话的分支默认也不使用记忆。</p>
       <WorktreeChooser project={projects.find(p => p.id === source.projectId)} source={source} choices={gitChoices} onChange={setGitChoices} />
     </> : <>
       <label className="dialog-field">目标会话<select value={target?.id || ''} required onChange={event => {

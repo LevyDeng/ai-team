@@ -19,6 +19,18 @@ const transaction = (db, action) => {
 const defaults = { version: 0, enabled: false, collectWhileOff: false, mode: 'full', preferences: false,
   overrides: {}, privateChats: [], modelRoleId: '', dailyLimit: 0, endpoint: '', embeddingModel: '' };
 const configFor = db => JSON.parse(db.prepare('SELECT data FROM memory_config WHERE id=1').get()?.data || 'null') || defaults;
+function saveConfig(db, value) {
+  value.version++;
+  db.prepare('INSERT OR REPLACE INTO memory_config VALUES(1,?)').run(JSON.stringify(value));
+  return value;
+}
+// Run inside the chat creation transaction. A branch gets its own copy of the
+// privacy flag, so later changes to either conversation do not affect the other.
+function initializeChatMemory(db, chat, withoutMemory) {
+  const config = configFor(db);
+  if (!withoutMemory && !config.privateChats.includes(chat.sourceChatId)) return;
+  saveConfig(db, { ...config, privateChats: [...config.privateChats, chat.id] });
+}
 const entryFor = (db, id) => JSON.parse(db.prepare('SELECT data FROM memory_items WHERE id=?').get(id)?.data || 'null');
 const entriesFor = (db, projectId) => db.prepare("SELECT data FROM memory_items WHERE project=? OR project=''").all(projectId)
   .map(row => JSON.parse(row.data));
@@ -97,7 +109,6 @@ class MemoryLibrary {
   constructor({ store, vault, fetch = globalThis.fetch, readOnly = false }) {
     Object.assign(this, {store, vault, fetch, readOnly});
     if (!readOnly) store.database.use(db => db.exec([
-      'CREATE TABLE IF NOT EXISTS memory_config (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)',
       'CREATE TABLE IF NOT EXISTS memory_items (id TEXT PRIMARY KEY, project TEXT NOT NULL, data TEXT NOT NULL, vectors TEXT)',
       'CREATE INDEX IF NOT EXISTS memory_by_project ON memory_items(project)',
       'CREATE TABLE IF NOT EXISTS memory_requests (id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL)',
@@ -206,9 +217,7 @@ class MemoryLibrary {
         if (mode) value.overrides[key] = mode;
         else delete value.overrides[key];
       }
-      value.version++;
-      db.prepare('INSERT OR REPLACE INTO memory_config VALUES(1,?)').run(JSON.stringify(value));
-      return value;
+      return saveConfig(db, value);
     }));
     this.onChange?.(updated);
     return updated;
@@ -304,5 +313,5 @@ class MemoryLibrary {
     }));
   }
 }
-module.exports = { MemoryLibrary, configFor, entryFor, entriesFor, put, transaction, sourceFor, suppressed, remember, automatic, archive, validateBody,
+module.exports = { MemoryLibrary, initializeChatMemory, configFor, entryFor, entriesFor, put, transaction, sourceFor, suppressed, remember, automatic, archive, validateBody,
   visible, normalize, tokens, overlap, secret, digest, forgotten };

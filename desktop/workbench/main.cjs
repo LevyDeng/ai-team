@@ -815,15 +815,6 @@ handle('project-delete', async id => {
 });
 handle('chat-add', value => gitWorkspace.createChat(value.projectId, value.gitChoices, null, gitWorktrees => {
   const chat = store.createChat(value,gitWorktrees.length ? {gitWorktrees} : {});
-  if (value.withoutMemory === true) {
-    try {
-      memory.library.configure({scope:'private',private:true,chatId:chat.id,version:memory.library.config().version});
-    } catch {
-      store.state.chats = store.state.chats.filter(c => c.id !== chat.id);
-      store.save();
-      throw new Error('无法启用无记忆模式，未创建会话。请检查工作区存储。');
-    }
-  }
   emit(); return chat;
 }));
 const workflowEngine=require('./workflow.cjs');

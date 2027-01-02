@@ -47,6 +47,7 @@ class WorkspaceDatabase {
           PRAGMA journal_mode = WAL;
           BEGIN;
           CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS memory_config (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS entities (
             kind TEXT, id TEXT, position INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id)
           ) WITHOUT ROWID;
@@ -155,7 +156,7 @@ class WorkspaceDatabase {
     return this.rows.get(JSON.stringify(['chats', chatId]))?.revision || 0;
   }
 
-  save(state) {
+  save(state, beforeCommit) {
     const { projects, roles, locations, chats, ...workspace } = state;
     const next = new Map();
     const bindings = [];
@@ -242,6 +243,7 @@ class WorkspaceDatabase {
           if (kind === 'chats') removeChat.run(id);
           else removeEntity.run(kind, id);
         }
+        beforeCommit?.(db);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');

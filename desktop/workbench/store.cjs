@@ -137,8 +137,8 @@ class Store {
       throw error;
     }
   }
-  save() {
-    this.database.save(this.state);
+  save(beforeCommit) {
+    this.database.save(this.state, beforeCommit);
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
   }
@@ -551,8 +551,20 @@ class Store {
     Object.assign(chat, seed);
     if (value.aiInvites !== undefined) chat.aiInvites = collaboration.normalizePolicy(value.aiInvites);
     conversations.initialize(chat, this.state.roles);
-    project.roleIds = [...new Set([...project.roleIds, ...roleIds])];
-    this.state.chats.unshift(chat); this.save(); return chat;
+    const previousRoles = project.roleIds;
+    project.roleIds = [...new Set([...previousRoles, ...roleIds])];
+    this.state.chats.unshift(chat);
+    try {
+      const withoutMemory = value.withoutMemory === true;
+      this.save(withoutMemory || chat.sourceChatId
+        ? db => require('./memory-library.cjs').initializeChatMemory(db, chat, withoutMemory)
+        : undefined);
+    } catch (error) {
+      this.state.chats.shift();
+      project.roleIds = previousRoles;
+      throw new Error('未能保存新会话及其设置，请检查本机存储后重试。', { cause: error });
+    }
+    return chat;
   }
   chatRoles(values, retained = []) {
     if (!Array.isArray(values) || !values.length || values.length > 100 || values.some(value => typeof value !== 'string' || !this.state.roles.some(role => role.id === value))) throw new Error('Choose at least one existing role.');
