@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { test } = require('node:test');
+const { listenHttp } = require('../http-ports.cjs');
 const { platformArtifact, downloadArtifact } = require('../workbench/codex-download.cjs');
 
 const payload = Buffer.from('first fragment | second fragment | third fragment');
@@ -15,7 +16,7 @@ const npmArtifact = 'https://registry.npmjs.org/@openai/codex/-/codex-1.2.3-win3
 async function fixture(t, handle) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-download-'));
   const server = http.createServer(handle);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await listenHttp(server);
   t.after(async () => {
     await new Promise(resolve => {
       server.close(resolve);

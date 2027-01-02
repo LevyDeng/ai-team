@@ -3,6 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { parseEnv, shellQuote } = require('../config.cjs');
 const reverseRoutes = require('../reverse-routes.cjs');
+const { forwardHttp } = require('../http-ports.cjs');
 const { DirectoryAccess, createDirectoryAccessBridge } = require('./directory-access.cjs');
 const { ProjectCommandAccess } = require('./project-command-access.cjs');
 
@@ -202,9 +203,7 @@ class McpTunnels {
       entry.phoneForward.close();
       entry.phoneForward = null;
     }
-    const remotePort = await new Promise((resolve, reject) =>
-      entry.client.forwardIn('127.0.0.1', 0, (err, port) => err ? reject(err) : resolve(port))
-    );
+    const remotePort = await forwardHttp(entry.client);
     const remove = reverseRoutes.add(entry.client, remotePort, target.localPort);
     let closed = false;
     entry.phoneForward = {

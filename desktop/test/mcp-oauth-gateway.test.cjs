@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { once } = require('node:events');
+const { listenHttp } = require('../http-ports.cjs');
 const { createGatewayServer, sha256Hex } = require('../../server/mcp-oauth-gateway/gateway.cjs');
 const { DirectoryAccess, createDirectoryAccessBridge } = require('../workbench/directory-access.cjs');
 const { ProjectCommandAccess } = require('../workbench/project-command-access.cjs');
@@ -56,8 +56,7 @@ test('MCP OAuth gateway enforces PKCE + passphrase auth and filters tools to the
     tunnelEnvFile,
     fetch: fakeFetch,
   });
-  server.listen(0, LOCAL_HOST);
-  await once(server, 'listening');
+  await listenHttp(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `${HTTP}${LOCAL_HOST}:${server.address().port}`;
 
@@ -234,8 +233,7 @@ test('remote directory access requires a local grant, survives token refresh and
       return Promise.resolve(Response.json({ id: message.id, result: { tools: [{ name: 'ControlStatus' }, { name: 'FileSystem' }] } }));
     },
   });
-  server.listen(0, LOCAL_HOST);
-  await once(server, 'listening');
+  await listenHttp(server);
   t.after(() => { bridge.close(); server.close(); server.closeAllConnections(); });
   const base = `${HTTP}${LOCAL_HOST}:${server.address().port}`;
   const mcp = (method, params, token = 'initial-token') => fetch(base + '/mcp', {
@@ -335,8 +333,7 @@ test('remote project commands require a separate approval, replay only approved 
       return Promise.resolve(Response.json({ id: message.id, result: { tools: [{ name: 'ControlStatus' }, { name: 'PowerShell' }] } }));
     },
   });
-  server.listen(0, LOCAL_HOST);
-  await once(server, 'listening');
+  await listenHttp(server);
   t.after(() => {
     bridge.close(); server.close(); server.closeAllConnections();
     fs.rmSync(project, { recursive: true, force: true });

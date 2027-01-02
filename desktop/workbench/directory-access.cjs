@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const http = require('node:http');
+const { listenHttp } = require('../http-ports.cjs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
@@ -295,10 +296,7 @@ async function createDirectoryAccessBridge(access, commands) {
         ? '无法处理远程 MCP 请求，请检查参数和本机状态。' : error.message });
     }
   });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
+  await listenHttp(server);
   return { token, url: 'http://127.0.0.1:' + server.address().port + '/rpc', close() {
     access.close();
     commands?.close();

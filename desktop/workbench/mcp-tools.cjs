@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 const { StringDecoder } = require('node:string_decoder');
 const { shellQuote } = require('../config.cjs');
+const { listenHttp } = require('../http-ports.cjs');
 async function createTools(project, store, locations, skillContext) {
   const allowed = [...new Set(project.directories.map(d => d.locationId))].map(id => store.get('locations', id)).filter(l => l.type === 'ssh' && l.control === 'ssh');
   const { workflow, overview, worktrees, resources } = skillContext || {};
@@ -54,7 +55,7 @@ async function createTools(project, store, locations, skillContext) {
       response.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
     } catch { response.writeHead(400); response.end(JSON.stringify({ error: 'Invalid tool request.' })); }
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  await listenHttp(server);
   let closed=false;return { url: `http://127.0.0.1:${server.address().port}/rpc`, token, close: () => {if(closed)return;closed=true;server.closeAllConnections(); server.close(); } };
 }
 async function client() {

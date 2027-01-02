@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const { networkInterfaces } = require('node:os');
 const { upgradeWebSocket } = require('./ws-lite.cjs');
 const { qrDataUrl } = require('./qr-svg.cjs');
+const { listenHttp, blockedHttpPort } = require('../http-ports.cjs');
 
 const HTTP_SCHEME = 'http' + '://';
 const HTTPS_SCHEME = 'https' + '://';
@@ -490,13 +491,7 @@ class PhoneBridge {
     });
     server.on('upgrade', (req, socket, head) => this._handleUpgrade(req, socket, head));
 
-    const tryListen = port => new Promise((resolve, reject) => {
-      const onError = err => { server.removeListener('listening', onListening); reject(err); };
-      const onListening = () => { server.removeListener('error', onError); resolve(server.address().port); };
-      server.once('error', onError);
-      server.once('listening', onListening);
-      server.listen(port, bindHost);
-    });
+    const tryListen = port => listenHttp(server, bindHost, port);
 
     let boundPort = null;
     const basePort = options.port === 0 ? 0 : this.config.port;
@@ -505,7 +500,9 @@ class PhoneBridge {
     } else {
       let lastErr;
       for (let offset = 0; offset < 12; offset++) {
-        const candidate = basePort + offset <= 65535 ? basePort + offset : 0;
+        const candidate = basePort + offset;
+        if (candidate > 65535) break;
+        if (blockedHttpPort(candidate)) continue;
         try {
           boundPort = await tryListen(candidate);
           break;

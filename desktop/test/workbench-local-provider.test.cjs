@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const { once } = require('node:events');
+const { listenHttp } = require('../http-ports.cjs');
 const test = require('node:test');
 const { Agents } = require('../workbench/agents.cjs');
 const { ModelCatalogs } = require('../workbench/model-catalogs.cjs');
@@ -49,8 +49,7 @@ test('Keyless loopback roles save, discover models and stream through both Codex
       ? 'data: {"choices":[{"delta":{"content":"Local fixture"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
       : 'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Local fixture"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{}}\n\n');
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  await listenHttp(server);
   t.after(() => server.close());
   const store = new Store(directory, directory);
   const vault = { get: () => '' };
